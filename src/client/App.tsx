@@ -1,0 +1,587 @@
+import { AlertTriangle, X } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { getTodayIstIso } from '../shared/date';
+import { getLocaleConfig } from '../shared/languages';
+import type {
+  ClarificationDTO,
+  DemoPresetId,
+  ReminderItemDTO,
+  ShopDTO,
+  ShopStatsDTO,
+  SupportedLocale,
+  TransactionDTO,
+  TransactionType,
+  VoiceTurnResponse,
+} from '../shared/types';
+import { ClarificationCard } from './components/ClarificationCard';
+import { DemoPresetsBar } from './components/DemoPresetsBar';
+import { EditTransactionModal } from './components/EditTransactionModal';
+import { HeaderBar } from './components/HeaderBar';
+import { LedgerList } from './components/LedgerList';
+import { ReminderSheet } from './components/ReminderSheet';
+import { StatsStrip } from './components/StatsStrip';
+import { UndoToast } from './components/UndoToast';
+import { VoiceDock, type VoiceUiState } from './components/VoiceDock';
+import { VoiceTranscriptBanner } from './components/VoiceTranscriptBanner';
+import { useAudioPlayer } from './hooks/useAudioPlayer';
+import { useOfflineSync } from './hooks/useOfflineSync';
+import { type RecordedClip, useVoiceRecorder } from './hooks/useVoiceRecorder';
+import {
+  ApiRequestError,
+  fetchBootstrap,
+  patchTransaction,
+  resetDemoShop,
+  sendClarifyChip,
+  sendDemoPreset,
+  sendVoiceTurn,
+  undoTransaction,
+  updateShopUpi,
+} from './lib/api';
+
+const SHOP_ID = 'demo_shop_1';
+
+export function App() {
+  const [shop, setShop] = useState<ShopDTO | null>(null);
+  const [stats, setStats] = useState<ShopStatsDTO | null>(null);
+  const [transactions, setTransactions] = useState<TransactionDTO[]>([]);
+  const [dueReminders, setDueReminders] = useState<ReminderItemDTO[]>([]);
+  const [detectedLanguage, setDetectedLanguage] =
+    useState<SupportedLocale>('hi-IN');
+
+  const [uiState, setUiState] = useState<VoiceUiState>('IDLE');
+  const [latestTurn, setLatestTurn] = useState<VoiceTurnResponse | null>(null);
+  const [clarification, setClarification] = useState<ClarificationDTO | null>(
+    null,
+  );
+  const [undoTarget, setUndoTarget] = useState<{
+    tx: TransactionDTO;
+    expiresAt: number;
+  } | null>(null);
+  const [highlightedTxId, setHighlightedTxId] = useState<string | null>(null);
+  const [highlightSummary, setHighlightSummary] = useState(false);
+
+  const [reminderSheetOpen, setReminderSheetOpen] = useState(false);
+  const [editingTx, setEditingTx] = useState<TransactionDTO | null>(null);
+  const [isSavingEdit, setIsSavingEdit] = useState(false);
+  const [isUndoing, setIsUndoing] = useState(false);
+  const [isResetting, setIsResetting] = useState(false);
+  const [activePreset, setActivePreset] = useState<DemoPresetId | null>(null);
+  const [bannerError, setBannerError] = useState<string | null>(null);
+  const [isBootstrapping, setIsBootstrapping] = useState(true);
+
+  const undoTimerRef = useRef<number | null>(null);
+  const summaryTimerRef = useRef<number | null>(null);
+
+  const { isSpeaking, unlockAudio, playReply, stopPlayback } = useAudioPlayer();
+
+  const clearUndoWindow = useCallback(() => {
+    if (undoTimerRef.current !== null) {
+      window.clearTimeout(undoTimerRef.current);
+      undoTimerRef.current = null;
+    }
+    setUndoTarget(null);
+  }, []);
+
+  const refreshBootstrap = useCallback(async () => {
+    const data = await fetchBootstrap(SHOP_ID);
+    setShop(data.shop);
+    setStats(data.stats);
+    setTransactions(data.transactions);
+    setDueReminders(data.dueReminders);
+    setDetectedLanguage(data.shop.defaultLanguage);
+  }, []);
+
+  useEffect(() => {
+    refreshBootstrap()
+      .catch((err) => {
+        setBannerError(
+          err instanceof Error
+            ? err.message
+            : 'Unable to load demo shop ledger.',
+        );
+      })
+      .finally(() => setIsBootstrapping(false));
+  }, [refreshBootstrap]);
+
+  useEffect(() => {
+    return () => {
+      if (undoTimerRef.current !== null) {
+        window.clearTimeout(undoTimerRef.current);
+      }
+      if (summaryTimerRef.current !== null) {
+        window.clearTimeout(summaryTimerRef.current);
+      }
+    };
+  }, []);
+
+  const applyTurnResponse = useCallback(
+    async (res: VoiceTurnResponse) => {
+      setBannerError(null);
+      setLatestTurn(res);
+      setDetectedLanguage(res.detectedLanguage);
+      setStats(res.updatedStats);
+      setDueReminders(res.reminders);
+
+      if (res.affectedTransaction) {
+        setHighlightedTxId(res.affectedTransaction.id);
+        // Refresh full ledger so settled udhaar / patches / ordering stay 100% consistent
+        fetchBootstrap(SHOP_ID)
+          .then((boot) => {
+            setTransactions(boot.transactions);
+            setStats(boot.stats);
+            setDueReminders(boot.dueReminders);
+          })
+          .catch(() => {});
+      }
+
+      if (res.state === 'AWAITING_CLARIFICATION' && res.clarification) {
+        setClarification(res.clarification);
+        clearUndoWindow();
+        setUiState('AWAITING_CLARIFICATION');
+      } else {
+        setClarification(null);
+        if (
+          res.state === 'COMMITTED' &&
+          res.affectedTransaction &&
+          res.undoExpiresAt &&
+          res.intent !== 'UNDO_LAST'
+        ) {
+          clearUndoWindow();
+          setUndoTarget({
+            tx: res.affectedTransaction,
+            expiresAt: res.undoExpiresAt,
+          });
+          const remaining = Math.max(500, res.undoExpiresAt - Date.now());
+          undoTimerRef.current = window.setTimeout(() => {
+            setUndoTarget(null);
+            setUiState((curr) => (curr === 'UNDO_WINDOW' ? 'IDLE' : curr));
+          }, remaining);
+        } else {
+          clearUndoWindow();
+        }
+      }
+
+      if (res.openReminderSheet) {
+        setReminderSheetOpen(true);
+      }
+
+      if (res.intent === 'QUERY_SUMMARY') {
+        setHighlightSummary(true);
+        if (summaryTimerRef.current !== null) {
+          window.clearTimeout(summaryTimerRef.current);
+        }
+        summaryTimerRef.current = window.setTimeout(() => {
+          setHighlightSummary(false);
+        }, 4200);
+      }
+
+      setUiState('SPEAKING');
+      await playReply({
+        audioBase64: res.ttsAudioBase64,
+        mimeType: res.ttsMimeType,
+        fallbackText: res.spokenReply,
+        locale: res.detectedLanguage,
+      });
+
+      setUiState((curr) => {
+        if (curr === 'RECORDING' || curr === 'PROCESSING') return curr;
+        if (res.state === 'AWAITING_CLARIFICATION' && res.clarification) {
+          return 'AWAITING_CLARIFICATION';
+        }
+        if (
+          res.state === 'COMMITTED' &&
+          res.undoExpiresAt &&
+          res.undoExpiresAt > Date.now() &&
+          res.intent !== 'UNDO_LAST'
+        ) {
+          return 'UNDO_WINDOW';
+        }
+        return 'IDLE';
+      });
+    },
+    [clearUndoWindow, playReply],
+  );
+
+  const { isOnline, queuedCount, isSyncing, enqueueClip, drainQueue } =
+    useOfflineSync({
+      onClipSynced: async (res) => {
+        await applyTurnResponse(res);
+      },
+    });
+
+  const handleClipReady = useCallback(
+    async (clip: RecordedClip) => {
+      setBannerError(null);
+
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        await enqueueClip({
+          blob: clip.blob,
+          mimeType: clip.mimeType,
+          shopId: SHOP_ID,
+          pendingTurnId: clarification?.pendingTurnId ?? null,
+          clientNoiseDb: clip.peakDb,
+        });
+        setUiState('IDLE');
+        setBannerError(
+          'Offline — voice entry saved locally and will auto-sync when signal returns.',
+        );
+        return;
+      }
+
+      setUiState('PROCESSING');
+      try {
+        const res = await sendVoiceTurn({
+          blob: clip.blob,
+          mimeType: clip.mimeType,
+          shopId: SHOP_ID,
+          pendingTurnId: clarification?.pendingTurnId ?? null,
+          clientNoiseDb: clip.peakDb,
+        });
+        await applyTurnResponse(res);
+      } catch (err) {
+        if (err instanceof ApiRequestError && err.isNetworkError) {
+          await enqueueClip({
+            blob: clip.blob,
+            mimeType: clip.mimeType,
+            shopId: SHOP_ID,
+            pendingTurnId: clarification?.pendingTurnId ?? null,
+            clientNoiseDb: clip.peakDb,
+          });
+          setUiState('IDLE');
+          setBannerError(
+            'Network dropped — voice entry saved offline and will auto-sync.',
+          );
+          return;
+        }
+        setUiState('ERROR');
+        setBannerError(
+          err instanceof Error ? err.message : 'Failed to process voice turn.',
+        );
+      }
+    },
+    [applyTurnResponse, clarification?.pendingTurnId, enqueueClip],
+  );
+
+  const handleSilentOrShort = useCallback(() => {
+    const promptText = getLocaleConfig(detectedLanguage).silencePromptText;
+    setUiState('SPEAKING');
+    playReply({
+      audioBase64: null,
+      mimeType: null,
+      fallbackText: promptText,
+      locale: detectedLanguage,
+    }).finally(() => {
+      setUiState(clarification ? 'AWAITING_CLARIFICATION' : 'IDLE');
+    });
+  }, [clarification, detectedLanguage, playReply]);
+
+  const handleRecorderError = useCallback((message: string) => {
+    setBannerError(message);
+    setUiState('ERROR');
+  }, []);
+
+  const { isRecording, audioLevel, startRecording, stopRecording } =
+    useVoiceRecorder({
+      onClipReady: handleClipReady,
+      onSilentOrShort: handleSilentOrShort,
+      onError: handleRecorderError,
+    });
+
+  useEffect(() => {
+    if (isRecording) {
+      setUiState('RECORDING');
+    }
+  }, [isRecording]);
+
+  const handleMicPress = () => {
+    // Synchronously unlock browser audio inside user gesture
+    unlockAudio();
+
+    if (isRecording) {
+      stopRecording();
+      return;
+    }
+
+    if (isSpeaking) {
+      stopPlayback();
+    }
+
+    setBannerError(null);
+    startRecording();
+  };
+
+  const handleSelectClarifyChip = async (chipValue: string) => {
+    if (!clarification) return;
+    unlockAudio();
+    setBannerError(null);
+    setUiState('PROCESSING');
+    try {
+      const res = await sendClarifyChip({
+        shopId: SHOP_ID,
+        pendingTurnId: clarification.pendingTurnId,
+        chipValue,
+      });
+      await applyTurnResponse(res);
+    } catch (err) {
+      setUiState('AWAITING_CLARIFICATION');
+      setBannerError(
+        err instanceof Error ? err.message : 'Could not apply clarification.',
+      );
+    }
+  };
+
+  const handleRunPreset = async (presetId: DemoPresetId) => {
+    unlockAudio();
+    setBannerError(null);
+    setActivePreset(presetId);
+    setUiState('PROCESSING');
+    try {
+      const res = await sendDemoPreset({
+        shopId: SHOP_ID,
+        presetId,
+        pendingTurnId: clarification?.pendingTurnId ?? null,
+      });
+      await applyTurnResponse(res);
+    } catch (err) {
+      setUiState('ERROR');
+      setBannerError(
+        err instanceof Error ? err.message : 'Demo preset failed.',
+      );
+    } finally {
+      setActivePreset(null);
+    }
+  };
+
+  const handleUndo = async () => {
+    if (!undoTarget || isUndoing) return;
+    unlockAudio();
+    setIsUndoing(true);
+    try {
+      const res = await undoTransaction(undoTarget.tx.id, SHOP_ID);
+      setStats(res.stats);
+      setTransactions(res.transactions);
+      setDueReminders(res.dueReminders);
+      clearUndoWindow();
+      setUiState('SPEAKING');
+      await playReply({
+        audioBase64: res.ttsAudioBase64,
+        mimeType: res.ttsMimeType,
+        fallbackText: res.spokenReply,
+        locale: detectedLanguage,
+      });
+      setUiState('IDLE');
+    } catch (err) {
+      setBannerError(
+        err instanceof Error ? err.message : 'Could not undo entry.',
+      );
+    } finally {
+      setIsUndoing(false);
+    }
+  };
+
+  const handleSaveManualEdit = async (payload: {
+    txId: string;
+    customerName: string;
+    totalAmount: number;
+    type: TransactionType;
+    dueDate: string | null;
+  }) => {
+    setIsSavingEdit(true);
+    try {
+      const res = await patchTransaction(payload.txId, {
+        shopId: SHOP_ID,
+        customerName: payload.customerName,
+        totalAmount: payload.totalAmount,
+        type: payload.type,
+        dueDate: payload.dueDate,
+      });
+      setStats(res.stats);
+      setTransactions(res.transactions);
+      setDueReminders(res.dueReminders);
+      setHighlightedTxId(res.transaction.id);
+      setEditingTx(null);
+    } catch (err) {
+      setBannerError(
+        err instanceof Error ? err.message : 'Failed to save changes.',
+      );
+    } finally {
+      setIsSavingEdit(false);
+    }
+  };
+
+  const handlePersistShopUpi = async (upiId: string) => {
+    try {
+      const res = await updateShopUpi(SHOP_ID, upiId);
+      setShop(res.shop);
+      setTransactions(res.transactions);
+      setDueReminders(res.dueReminders);
+    } catch (err) {
+      setBannerError(
+        err instanceof Error ? err.message : 'Failed to update Shop UPI ID.',
+      );
+    }
+  };
+
+  const handleResetDemo = async () => {
+    if (isResetting) return;
+    stopPlayback();
+    clearUndoWindow();
+    setClarification(null);
+    setLatestTurn(null);
+    setHighlightedTxId(null);
+    setBannerError(null);
+    setIsResetting(true);
+    try {
+      const data = await resetDemoShop(SHOP_ID);
+      setShop(data.shop);
+      setStats(data.stats);
+      setTransactions(data.transactions);
+      setDueReminders(data.dueReminders);
+      setDetectedLanguage(data.shop.defaultLanguage);
+      setUiState('IDLE');
+    } catch (err) {
+      setBannerError(
+        err instanceof Error ? err.message : 'Failed to reset demo shop.',
+      );
+    } finally {
+      setIsResetting(false);
+    }
+  };
+
+  const handleReplayAudio = () => {
+    if (!latestTurn) return;
+    unlockAudio();
+    playReply({
+      audioBase64: latestTurn.ttsAudioBase64,
+      mimeType: latestTurn.ttsMimeType,
+      fallbackText: latestTurn.spokenReply,
+      locale: latestTurn.detectedLanguage,
+    });
+  };
+
+  const todayIst = stats?.todayIst || getTodayIstIso();
+
+  return (
+    <div className="min-h-dvh bg-slate-200">
+      {/* Sunlight-Readable Handheld Mobile Frame */}
+      <div className="relative mx-auto min-h-dvh w-full max-w-[460px] bg-[#F8FAFC] md:border-x md:border-slate-300 md:shadow-2xl">
+        <HeaderBar
+          shop={shop}
+          detectedLanguage={detectedLanguage}
+          dueTodayCount={stats?.dueTodayCount ?? 0}
+          isOnline={isOnline}
+          queuedCount={queuedCount}
+          isSyncing={isSyncing}
+          isResetting={isResetting}
+          onOpenReminders={() => setReminderSheetOpen(true)}
+          onSyncNow={() => drainQueue()}
+          onResetDemo={handleResetDemo}
+        />
+
+        <main>
+          {bannerError && (
+            <div
+              role="alert"
+              className="mx-3 mt-3 flex items-start justify-between gap-2 rounded-2xl border border-amber-400 bg-amber-50 px-3.5 py-2.5 text-xs font-bold text-amber-950"
+            >
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                <span>{bannerError}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBannerError(null)}
+                aria-label="Dismiss alert"
+                className="rounded-lg p-1 text-amber-800 hover:bg-amber-200/60"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          )}
+
+          <StatsStrip
+            stats={stats}
+            highlightSummary={highlightSummary}
+            onOpenReminders={() => setReminderSheetOpen(true)}
+          />
+
+          {latestTurn && (
+            <VoiceTranscriptBanner
+              turn={latestTurn}
+              isSpeaking={isSpeaking}
+              onReplay={handleReplayAudio}
+            />
+          )}
+
+          {clarification && (
+            <ClarificationCard
+              clarification={clarification}
+              disabled={uiState === 'PROCESSING'}
+              onSelectChip={handleSelectClarifyChip}
+            />
+          )}
+
+          <DemoPresetsBar
+            activePreset={activePreset}
+            disabled={uiState === 'PROCESSING' || isRecording}
+            onRunPreset={handleRunPreset}
+          />
+
+          {isBootstrapping ? (
+            <div className="space-y-2.5 px-3 pt-4">
+              <div className="h-28 animate-pulse rounded-2xl border border-slate-200 bg-white" />
+              <div className="h-28 animate-pulse rounded-2xl border border-slate-200 bg-white" />
+            </div>
+          ) : (
+            <LedgerList
+              transactions={transactions}
+              todayIst={todayIst}
+              highlightedTxId={highlightedTxId}
+              onEditTransaction={(tx) => setEditingTx(tx)}
+            />
+          )}
+        </main>
+
+        {/* Sticky Bottom Undo Toast + Hero Voice Dock */}
+        <div className="pointer-events-none fixed right-0 bottom-0 left-0 z-30 mx-auto max-w-[460px]">
+          {undoTarget && (
+            <UndoToast
+              transaction={undoTarget.tx}
+              expiresAt={undoTarget.expiresAt}
+              isUndoing={isUndoing}
+              onUndo={handleUndo}
+            />
+          )}
+          <div className="pointer-events-auto">
+            <VoiceDock
+              uiState={uiState}
+              audioLevel={audioLevel}
+              disabled={isBootstrapping}
+              onMicPress={handleMicPress}
+            />
+          </div>
+        </div>
+
+        <ReminderSheet
+          isOpen={reminderSheetOpen}
+          shop={shop}
+          reminders={dueReminders}
+          todayIst={todayIst}
+          onClose={() => setReminderSheetOpen(false)}
+          onPersistShopUpi={handlePersistShopUpi}
+        />
+
+        {editingTx && (
+          <EditTransactionModal
+            transaction={editingTx}
+            isSaving={isSavingEdit}
+            onClose={() => setEditingTx(null)}
+            onSave={handleSaveManualEdit}
+          />
+        )}
+      </div>
+    </div>
+  );
+}
+
+export default App;
