@@ -1,6 +1,6 @@
 import { getLocaleConfig, normalizeLocale } from '../../shared/languages';
 import type { SupportedLocale } from '../../shared/types';
-import type { Env } from '../env';
+import { type Env, hasConfiguredApiKey } from '../env';
 import { pcm16ToWavBase64 } from '../utils/encoding';
 
 export interface TtsResult {
@@ -193,8 +193,7 @@ export async function synthesizeSpeech(
   }
 
   const shouldTryGcpFirst =
-    Boolean(env.GCP_TTS_API_KEY && env.GCP_TTS_API_KEY.trim().length > 0) &&
-    mode !== 'gemini_tts';
+    hasConfiguredApiKey(env.GCP_TTS_API_KEY) && mode !== 'gemini_tts';
 
   if (shouldTryGcpFirst && env.GCP_TTS_API_KEY) {
     const gcpRes = await synthesizeWithGcpChirp3(
@@ -212,7 +211,7 @@ export async function synthesizeSpeech(
     }
   }
 
-  if (env.GEMINI_API_KEY && env.GEMINI_API_KEY.trim().length > 0) {
+  if (hasConfiguredApiKey(env.GEMINI_API_KEY)) {
     const gemRes = await synthesizeWithGeminiTts(env, text, locale);
     if (gemRes) {
       return {

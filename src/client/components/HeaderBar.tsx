@@ -1,9 +1,14 @@
-import { Bell, RefreshCw, WifiOff } from 'lucide-react';
+import { Bell, Cpu, RefreshCw, Sparkles, WifiOff } from 'lucide-react';
 import { getLocaleConfig } from '../../shared/languages';
-import type { ShopDTO, SupportedLocale } from '../../shared/types';
+import type {
+  RuntimeCapabilities,
+  ShopDTO,
+  SupportedLocale,
+} from '../../shared/types';
 
 interface HeaderBarProps {
   shop: ShopDTO | null;
+  capabilities: RuntimeCapabilities | null;
   detectedLanguage: SupportedLocale;
   dueTodayCount: number;
   isOnline: boolean;
@@ -17,6 +22,7 @@ interface HeaderBarProps {
 
 export function HeaderBar({
   shop,
+  capabilities,
   detectedLanguage,
   dueTodayCount,
   isOnline,
@@ -28,6 +34,13 @@ export function HeaderBar({
   onResetDemo,
 }: HeaderBarProps) {
   const langInfo = getLocaleConfig(detectedLanguage);
+  const isPrototype = capabilities?.aiMode !== 'gemini_live';
+  const storageLabel =
+    capabilities?.storageMode === 'sqlite'
+      ? 'SQLite'
+      : capabilities?.storageMode === 'd1'
+        ? 'Cloudflare D1'
+        : 'Edge Demo Store';
 
   return (
     <header className="sticky top-0 z-20 border-b border-slate-300 bg-white/95 px-3.5 py-2.5 backdrop-blur-md">
@@ -110,11 +123,33 @@ export function HeaderBar({
         </div>
       </div>
 
-      {/* Sub-bar showing detected auto-language */}
-      <div className="mt-1.5 flex items-center justify-between text-[11px] font-semibold text-slate-500">
-        <span>
-          Auto-Voice:{' '}
-          <span className="font-bold text-slate-700">{langInfo.label}</span>
+      {/* Sub-bar showing detected auto-language + engine mode */}
+      <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1.5 text-[11px] font-semibold text-slate-500">
+        <span className="inline-flex items-center gap-1.5">
+          <span>
+            Auto-Voice:{' '}
+            <span className="font-bold text-slate-700">{langInfo.label}</span>
+          </span>
+          {capabilities && (
+            <span
+              title={capabilities.statusMessage}
+              className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.2 text-[10px] font-bold ${
+                isPrototype
+                  ? 'border-amber-300 bg-amber-50 text-amber-900'
+                  : 'border-emerald-300 bg-emerald-50 text-emerald-800'
+              }`}
+            >
+              {isPrototype ? (
+                <Cpu className="h-2.5 w-2.5" />
+              ) : (
+                <Sparkles className="h-2.5 w-2.5" />
+              )}
+              <span>
+                {isPrototype ? 'Prototype AI (No Key)' : 'Gemini Live'} ·{' '}
+                {storageLabel}
+              </span>
+            </span>
+          )}
         </span>
         <span className="truncate font-mono text-[10px] text-slate-500">
           UPI: {shop?.upiId || 'sharmaauto@okicici'}

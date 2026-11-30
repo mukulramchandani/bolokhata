@@ -9,6 +9,7 @@ export interface QueuedAudioClip {
   shopId: string;
   pendingTurnId: string | null;
   clientNoiseDb: number;
+  browserTranscript?: string;
   createdAt: number;
 }
 

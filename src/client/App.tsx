@@ -6,6 +6,7 @@ import type {
   ClarificationDTO,
   DemoPresetId,
   ReminderItemDTO,
+  RuntimeCapabilities,
   ShopDTO,
   ShopStatsDTO,
   SupportedLocale,
@@ -28,11 +29,16 @@ import { useOfflineSync } from './hooks/useOfflineSync';
 import { type RecordedClip, useVoiceRecorder } from './hooks/useVoiceRecorder';
 import {
   ApiRequestError,
+  clearMemorySnapshot,
   fetchBootstrap,
+  hydrateDemoShop,
+  loadMemorySnapshot,
   patchTransaction,
   resetDemoShop,
+  saveMemorySnapshot,
   sendClarifyChip,
   sendDemoPreset,
+  sendVoiceText,
   sendVoiceTurn,
   undoTransaction,
   updateShopUpi,
@@ -42,6 +48,9 @@ const SHOP_ID = 'demo_shop_1';
 
 export function App() {
   const [shop, setShop] = useState<ShopDTO | null>(null);
+  const [capabilities, setCapabilities] = useState<RuntimeCapabilities | null>(
+    null,
+  );
   const [stats, setStats] = useState<ShopStatsDTO | null>(null);
   const [transactions, setTransactions] = useState<TransactionDTO[]>([]);
   const [dueReminders, setDueReminders] = useState<ReminderItemDTO[]>([]);
@@ -66,6 +75,7 @@ export function App() {
   const [isUndoing, setIsUndoing] = useState(false);
   const [isResetting, setIsResetting] = useState(false);
   const [activePreset, setActivePreset] = useState<DemoPresetId | null>(null);
+  const [isSubmittingText, setIsSubmittingText] = useState(false);
   const [bannerError, setBannerError] = useState<string | null>(null);
   const [isBootstrapping, setIsBootstrapping] = useState(true);
 
@@ -83,8 +93,17 @@ export function App() {
   }, []);
 
   const refreshBootstrap = useCallback(async () => {
-    const data = await fetchBootstrap(SHOP_ID);
+    let data = await fetchBootstrap(SHOP_ID);
+    if (data.capabilities?.storageMode === 'memory') {
+      const saved = loadMemorySnapshot(SHOP_ID);
+      if (saved) {
+        data = await hydrateDemoShop(SHOP_ID, saved);
+      } else {
+        saveMemorySnapshot(SHOP_ID, data.memorySnapshot);
+      }
+    }
     setShop(data.shop);
+    setCapabilities(data.capabilities);
     setStats(data.stats);
     setTransactions(data.transactions);
     setDueReminders(data.dueReminders);
@@ -122,16 +141,25 @@ export function App() {
       setStats(res.updatedStats);
       setDueReminders(res.reminders);
 
+      if (res.memorySnapshot) {
+        saveMemorySnapshot(SHOP_ID, res.memorySnapshot);
+      }
+
+      if (res.transactions) {
+        setTransactions(res.transactions);
+      }
+
       if (res.affectedTransaction) {
         setHighlightedTxId(res.affectedTransaction.id);
-        // Refresh full ledger so settled udhaar / patches / ordering stay 100% consistent
-        fetchBootstrap(SHOP_ID)
-          .then((boot) => {
-            setTransactions(boot.transactions);
-            setStats(boot.stats);
-            setDueReminders(boot.dueReminders);
-          })
-          .catch(() => {});
+        if (!res.transactions) {
+          fetchBootstrap(SHOP_ID)
+            .then((boot) => {
+              setTransactions(boot.transactions);
+              setStats(boot.stats);
+              setDueReminders(boot.dueReminders);
+            })
+            .catch(() => {});
+        }
       }
 
       if (res.state === 'AWAITING_CLARIFICATION' && res.clarification) {
@@ -220,6 +248,7 @@ export function App() {
           shopId: SHOP_ID,
           pendingTurnId: clarification?.pendingTurnId ?? null,
           clientNoiseDb: clip.peakDb,
+          browserTranscript: clip.browserTranscript,
         });
         setUiState('IDLE');
         setBannerError(
@@ -236,6 +265,7 @@ export function App() {
           shopId: SHOP_ID,
           pendingTurnId: clarification?.pendingTurnId ?? null,
           clientNoiseDb: clip.peakDb,
+          browserTranscript: clip.browserTranscript,
         });
         await applyTurnResponse(res);
       } catch (err) {
@@ -246,6 +276,7 @@ export function App() {
             shopId: SHOP_ID,
             pendingTurnId: clarification?.pendingTurnId ?? null,
             clientNoiseDb: clip.peakDb,
+            browserTranscript: clip.browserTranscript,
           });
           setUiState('IDLE');
           setBannerError(
@@ -352,12 +383,35 @@ export function App() {
     }
   };
 
+  const handleRunTextCommand = async (textInput: string) => {
+    unlockAudio();
+    setBannerError(null);
+    setIsSubmittingText(true);
+    setUiState('PROCESSING');
+    try {
+      const res = await sendVoiceText({
+        shopId: SHOP_ID,
+        textInput,
+        pendingTurnId: clarification?.pendingTurnId ?? null,
+      });
+      await applyTurnResponse(res);
+    } catch (err) {
+      setUiState('ERROR');
+      setBannerError(
+        err instanceof Error ? err.message : 'Voice simulator command failed.',
+      );
+    } finally {
+      setIsSubmittingText(false);
+    }
+  };
+
   const handleUndo = async () => {
     if (!undoTarget || isUndoing) return;
     unlockAudio();
     setIsUndoing(true);
     try {
       const res = await undoTransaction(undoTarget.tx.id, SHOP_ID);
+      if (res.memorySnapshot) saveMemorySnapshot(SHOP_ID, res.memorySnapshot);
       setStats(res.stats);
       setTransactions(res.transactions);
       setDueReminders(res.dueReminders);
@@ -395,6 +449,7 @@ export function App() {
         type: payload.type,
         dueDate: payload.dueDate,
       });
+      if (res.memorySnapshot) saveMemorySnapshot(SHOP_ID, res.memorySnapshot);
       setStats(res.stats);
       setTransactions(res.transactions);
       setDueReminders(res.dueReminders);
@@ -412,6 +467,7 @@ export function App() {
   const handlePersistShopUpi = async (upiId: string) => {
     try {
       const res = await updateShopUpi(SHOP_ID, upiId);
+      if (res.memorySnapshot) saveMemorySnapshot(SHOP_ID, res.memorySnapshot);
       setShop(res.shop);
       setTransactions(res.transactions);
       setDueReminders(res.dueReminders);
@@ -426,6 +482,7 @@ export function App() {
     if (isResetting) return;
     stopPlayback();
     clearUndoWindow();
+    clearMemorySnapshot(SHOP_ID);
     setClarification(null);
     setLatestTurn(null);
     setHighlightedTxId(null);
@@ -433,7 +490,9 @@ export function App() {
     setIsResetting(true);
     try {
       const data = await resetDemoShop(SHOP_ID);
+      if (data.memorySnapshot) saveMemorySnapshot(SHOP_ID, data.memorySnapshot);
       setShop(data.shop);
+      setCapabilities(data.capabilities);
       setStats(data.stats);
       setTransactions(data.transactions);
       setDueReminders(data.dueReminders);
@@ -467,6 +526,7 @@ export function App() {
       <div className="relative mx-auto min-h-dvh w-full max-w-[460px] bg-[#F8FAFC] md:border-x md:border-slate-300 md:shadow-2xl">
         <HeaderBar
           shop={shop}
+          capabilities={capabilities}
           detectedLanguage={detectedLanguage}
           dueTodayCount={stats?.dueTodayCount ?? 0}
           isOnline={isOnline}
@@ -523,8 +583,11 @@ export function App() {
 
           <DemoPresetsBar
             activePreset={activePreset}
+            isSubmittingText={isSubmittingText}
             disabled={uiState === 'PROCESSING' || isRecording}
+            capabilities={capabilities}
             onRunPreset={handleRunPreset}
+            onRunTextCommand={handleRunTextCommand}
           />
 
           {isBootstrapping ? (

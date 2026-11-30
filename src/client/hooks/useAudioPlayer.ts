@@ -89,17 +89,33 @@ export function useAudioPlayer() {
           }
 
           setIsSpeaking(true);
+          let hasStarted = false;
+          const startWatchdog = window.setTimeout(() => {
+            if (!hasStarted) {
+              window.speechSynthesis.cancel();
+              setIsSpeaking(false);
+              resolve();
+            }
+          }, 1200);
+
           const safetyTimer = window.setTimeout(() => {
+            window.clearTimeout(startWatchdog);
             setIsSpeaking(false);
             resolve();
           }, 8000);
 
+          utterance.onstart = () => {
+            hasStarted = true;
+            window.clearTimeout(startWatchdog);
+          };
           utterance.onend = () => {
+            window.clearTimeout(startWatchdog);
             window.clearTimeout(safetyTimer);
             setIsSpeaking(false);
             resolve();
           };
           utterance.onerror = () => {
+            window.clearTimeout(startWatchdog);
             window.clearTimeout(safetyTimer);
             setIsSpeaking(false);
             resolve();

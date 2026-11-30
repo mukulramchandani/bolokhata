@@ -2,6 +2,7 @@ import type {
   BootstrapResponse,
   DemoPresetId,
   LineItem,
+  MemorySnapshotDTO,
   PatchTransactionResponse,
   ReminderItemDTO,
   ShopDTO,
@@ -47,7 +48,10 @@ async function parseJsonResponse<T>(res: Response): Promise<T> {
   return data as T;
 }
 
-async function safeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+async function safeFetch(
+  input: RequestInfo | URL,
+  init?: RequestInit,
+): Promise<Response> {
   try {
     return await fetch(input, init);
   } catch (err) {
@@ -57,12 +61,63 @@ async function safeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
   }
 }
 
+const SNAPSHOT_KEY_PREFIX = 'bolokhata_demo_snapshot_v1_';
+
+export function loadMemorySnapshot(shopId: string): MemorySnapshotDTO | null {
+  try {
+    if (typeof localStorage === 'undefined') return null;
+    const raw = localStorage.getItem(`${SNAPSHOT_KEY_PREFIX}${shopId}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as MemorySnapshotDTO;
+    return parsed?.shop?.id === shopId ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveMemorySnapshot(
+  shopId: string,
+  snapshot?: MemorySnapshotDTO,
+): void {
+  if (!snapshot) return;
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(
+      `${SNAPSHOT_KEY_PREFIX}${shopId}`,
+      JSON.stringify(snapshot),
+    );
+  } catch {
+    // Ignore quota errors
+  }
+}
+
+export function clearMemorySnapshot(shopId: string): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.removeItem(`${SNAPSHOT_KEY_PREFIX}${shopId}`);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export async function fetchBootstrap(
   shopId = 'demo_shop_1',
 ): Promise<BootstrapResponse> {
   const res = await safeFetch(
     `/api/bootstrap?shopId=${encodeURIComponent(shopId)}`,
   );
+  return parseJsonResponse<BootstrapResponse>(res);
+}
+
+export async function hydrateDemoShop(
+  shopId: string,
+  snapshot: MemorySnapshotDTO,
+): Promise<BootstrapResponse> {
+  const res = await safeFetch('/api/demo/hydrate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ shopId, snapshot }),
+  });
   return parseJsonResponse<BootstrapResponse>(res);
 }
 
@@ -84,6 +139,7 @@ export async function updateShopUpi(
   shop: ShopDTO;
   transactions: TransactionDTO[];
   dueReminders: ReminderItemDTO[];
+  memorySnapshot?: MemorySnapshotDTO;
 }> {
   const res = await safeFetch('/api/shop', {
     method: 'PATCH',
@@ -99,6 +155,7 @@ export async function sendVoiceTurn(params: {
   shopId: string;
   pendingTurnId?: string | null;
   clientNoiseDb?: number;
+  browserTranscript?: string;
 }): Promise<VoiceTurnResponse> {
   const form = new FormData();
   const ext = params.mimeType.includes('mp4')
@@ -114,10 +171,26 @@ export async function sendVoiceTurn(params: {
   if (typeof params.clientNoiseDb === 'number') {
     form.append('clientNoiseDb', String(Math.round(params.clientNoiseDb)));
   }
+  if (params.browserTranscript && params.browserTranscript.trim()) {
+    form.append('browserTranscript', params.browserTranscript.trim());
+  }
 
   const res = await safeFetch('/api/voice/turn', {
     method: 'POST',
     body: form,
+  });
+  return parseJsonResponse<VoiceTurnResponse>(res);
+}
+
+export async function sendVoiceText(params: {
+  shopId: string;
+  textInput: string;
+  pendingTurnId?: string | null;
+}): Promise<VoiceTurnResponse> {
+  const res = await safeFetch('/api/voice/text', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
   });
   return parseJsonResponse<VoiceTurnResponse>(res);
 }
@@ -152,11 +225,14 @@ export async function undoTransaction(
   txId: string,
   shopId: string,
 ): Promise<UndoTransactionResponse> {
-  const res = await safeFetch(`/api/transactions/${encodeURIComponent(txId)}/undo`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ shopId }),
-  });
+  const res = await safeFetch(
+    `/api/transactions/${encodeURIComponent(txId)}/undo`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ shopId }),
+    },
+  );
   return parseJsonResponse<UndoTransactionResponse>(res);
 }
 
@@ -171,10 +247,13 @@ export async function patchTransaction(
     items?: LineItem[];
   },
 ): Promise<PatchTransactionResponse> {
-  const res = await safeFetch(`/api/transactions/${encodeURIComponent(txId)}`, {
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
+  const res = await safeFetch(
+    `/api/transactions/${encodeURIComponent(txId)}`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    },
+  );
   return parseJsonResponse<PatchTransactionResponse>(res);
 }

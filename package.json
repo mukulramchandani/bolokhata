@@ -5,9 +5,13 @@
   "type": "module",
   "scripts": {
     "dev": "concurrently -k -n api,web -c blue,green \"wrangler dev --local --port 8787\" \"vite --port 5173\"",
-    "build": "vite build",
-    "typecheck": "tsc -p tsconfig.client.json --noEmit && tsc -p tsconfig.worker.json --noEmit",
-    "deploy": "npm run build && wrangler deploy",
+    "dev:node": "npm run build && node dist-server/server.mjs",
+    "build": "vite build && npm run build:server",
+    "build:client": "vite build",
+    "build:server": "esbuild src/server/nodeServer.ts --bundle --platform=node --format=esm --outfile=dist-server/server.mjs --external:node:*",
+    "start": "node dist-server/server.mjs",
+    "typecheck": "tsc -p tsconfig.client.json --noEmit && tsc -p tsconfig.worker.json --noEmit && tsc -p tsconfig.server.json --noEmit",
+    "deploy": "vite build && wrangler deploy",
     "db:migrate:local": "wrangler d1 migrations apply bolokhata-db --local",
     "db:migrate:remote": "wrangler d1 migrations apply bolokhata-db --remote"
   },

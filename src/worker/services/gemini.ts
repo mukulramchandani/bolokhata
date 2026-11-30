@@ -1,17 +1,29 @@
 import { normalizeLocale } from '../../shared/languages';
 import type {
+  AiMode,
   GeminiExtractedTurn,
   LineItem,
   PatchField,
   TransactionType,
   VoiceIntent,
 } from '../../shared/types';
-import type { Env } from '../env';
+import { type Env, isLiveGeminiEnabled } from '../env';
 import { sanitizeAudioMimeType } from '../utils/encoding';
-import { buildSystemPrompt, type PromptContext, VOICE_TURN_SCHEMA } from './prompts';
+import { extractVoiceTurnWithDemoNlu } from './demoNlu';
+import {
+  buildSystemPrompt,
+  type PromptContext,
+  VOICE_TURN_SCHEMA,
+} from './prompts';
 
 export type GeminiTurnInput =
-  | { mode: 'audio'; audioBase64: string; mimeType: string }
+  | {
+      mode: 'audio';
+      audioBase64: string;
+      mimeType: string;
+      browserTranscript?: string;
+      clientNoiseDb?: number;
+    }
   | { mode: 'text'; textInput: string };
 
 const VALID_INTENTS = new Set<VoiceIntent>([
@@ -256,4 +268,34 @@ export async function extractVoiceTurnWithGemini(
   } finally {
     clearTimeout(timer);
   }
+}
+
+export async function extractVoiceTurn(
+  env: Env,
+  ctx: PromptContext,
+  input: GeminiTurnInput,
+): Promise<{
+  extracted: GeminiExtractedTurn;
+  geminiMs: number;
+  aiProvider: AiMode;
+  demoNote: string | null;
+}> {
+  if (isLiveGeminiEnabled(env)) {
+    const res = await extractVoiceTurnWithGemini(env, ctx, input);
+    return {
+      extracted: res.extracted,
+      geminiMs: res.geminiMs,
+      aiProvider: 'gemini_live',
+      demoNote: null,
+    };
+  }
+
+  const startedAt = Date.now();
+  const demo = extractVoiceTurnWithDemoNlu(ctx, input);
+  return {
+    extracted: demo.extracted,
+    geminiMs: Date.now() - startedAt,
+    aiProvider: 'prototype_demo',
+    demoNote: demo.demoNote,
+  };
 }

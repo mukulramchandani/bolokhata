@@ -44,6 +44,7 @@ export function useOfflineSync(options: UseOfflineSyncOptions) {
             shopId: clip.shopId,
             pendingTurnId: clip.pendingTurnId,
             clientNoiseDb: clip.clientNoiseDb,
+            browserTranscript: clip.browserTranscript,
           });
           await deleteOfflineClip(clip.id);
           await refreshCount();

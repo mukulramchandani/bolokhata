@@ -1,132 +1,26 @@
 import { normalizeLocale } from '../../shared/languages';
 import type {
   CustomerDTO,
-  LineItem,
   ReminderItemDTO,
   ShopDTO,
   ShopStatsDTO,
   SupportedLocale,
   TransactionDTO,
-  TransactionStatus,
   TransactionType,
-  VoiceIntent,
-  VoiceTurnState,
 } from '../../shared/types';
 import {
-  buildReminderMessage,
-  buildUpiLink,
-  buildWhatsAppUrl,
-} from '../../shared/whatsapp';
+  type CustomerRow,
+  mapReminderRow,
+  mapShopRow,
+  mapTransactionRow,
+  safeJsonArray,
+  type ShopRow,
+  type TransactionRow,
+  type VoiceTurnRow,
+} from './repository';
 
-export interface ShopRow {
-  id: string;
-  name: string;
-  owner_name: string;
-  upi_id: string;
-  default_language: string;
-  created_at: number;
-}
-
-export interface CustomerRow {
-  id: string;
-  shop_id: string;
-  display_name: string;
-  normalized_name: string;
-  aliases_json: string;
-  phone: string | null;
-  preferred_language: string;
-  created_at: number;
-  pending_udhaar?: number;
-}
-
-export interface TransactionRow {
-  id: string;
-  shop_id: string;
-  customer_id: string | null;
-  customer_name_snapshot: string;
-  customer_phone?: string | null;
-  type: TransactionType;
-  items_json: string;
-  total_amount: number;
-  status: TransactionStatus;
-  due_date: string | null;
-  business_date: string;
-  detected_language: string;
-  whatsapp_text: string;
-  source_turn_id: string | null;
-  settled_by_tx_id: string | null;
-  created_at: number;
-  updated_at: number;
-}
-
-export interface VoiceTurnRow {
-  id: string;
-  shop_id: string;
-  parent_turn_id: string | null;
-  transcript: string;
-  detected_language: string;
-  intent: VoiceIntent;
-  confidence: number;
-  noise_flag: number;
-  extracted_json: string;
-  spoken_reply: string;
-  state: VoiceTurnState;
-  linked_tx_id: string | null;
-  latency_ms: number;
-  created_at: number;
-}
-
-function safeJsonArray<T>(json: string, fallback: T[]): T[] {
-  try {
-    const parsed = JSON.parse(json);
-    return Array.isArray(parsed) ? (parsed as T[]) : fallback;
-  } catch {
-    return fallback;
-  }
-}
-
-export function mapShopRow(row: ShopRow): ShopDTO {
-  return {
-    id: row.id,
-    name: row.name,
-    ownerName: row.owner_name,
-    upiId: row.upi_id,
-    defaultLanguage: normalizeLocale(row.default_language),
-  };
-}
-
-export function mapTransactionRow(
-  row: TransactionRow,
-  shop: ShopDTO,
-): TransactionDTO {
-  const items = safeJsonArray<LineItem>(row.items_json, []);
-  const phone = row.customer_phone ?? null;
-  const note =
-    row.type === 'UDHAAR_GIVEN'
-      ? `Udhaar ${row.customer_name_snapshot}`
-      : `Bill ${row.customer_name_snapshot}`;
-  const upiLink = buildUpiLink(shop.upiId, shop.name, row.total_amount, note);
-  const whatsappUrl = buildWhatsAppUrl(phone, row.whatsapp_text);
-
-  return {
-    id: row.id,
-    shopId: row.shop_id,
-    customerId: row.customer_id,
-    customerName: row.customer_name_snapshot,
-    customerPhone: phone,
-    type: row.type,
-    items,
-    totalAmount: row.total_amount,
-    status: row.status,
-    dueDate: row.due_date,
-    businessDate: row.business_date,
-    detectedLanguage: normalizeLocale(row.detected_language),
-    whatsappText: row.whatsapp_text,
-    whatsappUrl,
-    upiLink,
-    createdAt: row.created_at,
-  };
-}
+export type { CustomerRow, ShopRow, TransactionRow, VoiceTurnRow };
+export { mapShopRow, mapTransactionRow };
 
 export async function getShopById(
   db: D1Database,
@@ -384,42 +278,7 @@ export async function getDueReminders(
     .bind(shopId, todayIst)
     .all<TransactionRow>();
 
-  return (results ?? []).map((row) => {
-    const items = safeJsonArray<LineItem>(row.items_json, []);
-    const locale = normalizeLocale(row.detected_language);
-    const phone = row.customer_phone ?? null;
-    const upiLink = buildUpiLink(
-      shop.upiId,
-      shop.name,
-      row.total_amount,
-      `Udhaar ${row.customer_name_snapshot}`,
-    );
-    const whatsappMessage = buildReminderMessage({
-      shopName: shop.name,
-      upiId: shop.upiId,
-      customerName: row.customer_name_snapshot,
-      amount: row.total_amount,
-      items,
-      dueDate: row.due_date,
-      locale,
-      todayIst,
-    });
-    const whatsappUrl = buildWhatsAppUrl(phone, whatsappMessage);
-
-    return {
-      transactionId: row.id,
-      customerId: row.customer_id,
-      customerName: row.customer_name_snapshot,
-      customerPhone: phone,
-      amount: row.total_amount,
-      dueDate: row.due_date,
-      items,
-      detectedLanguage: locale,
-      whatsappMessage,
-      whatsappUrl,
-      upiLink,
-    };
-  });
+  return (results ?? []).map((row) => mapReminderRow(row, shop, todayIst));
 }
 
 export async function insertTransaction(

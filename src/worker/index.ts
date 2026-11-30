@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
-import type { Env } from './env';
+import { getLedgerRepository } from './db';
+import { type Env, isLiveGeminiEnabled } from './env';
 import { bootstrapRoutes } from './routes/bootstrap';
 import { transactionRoutes } from './routes/transactions';
 import { voiceRoutes } from './routes/voice';
@@ -9,7 +10,13 @@ import { GeminiApiError } from './services/gemini';
 const app = new Hono<{ Bindings: Env }>();
 
 app.get('/api/health', (c) => {
-  return c.json({ ok: true, service: 'bolokhata-worker' });
+  const repo = getLedgerRepository(c.env);
+  return c.json({
+    ok: true,
+    service: 'bolokhata-worker',
+    aiMode: isLiveGeminiEnabled(c.env) ? 'gemini_live' : 'prototype_demo',
+    storageMode: repo.storageMode,
+  });
 });
 
 app.route('/api', bootstrapRoutes);

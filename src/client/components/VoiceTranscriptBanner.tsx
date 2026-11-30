@@ -66,6 +66,11 @@ export function VoiceTranscriptBanner({
         ? 'Gemini TTS'
         : 'WebSpeech';
 
+  const aiEngineLabel =
+    turn.aiProvider === 'gemini_live'
+      ? `Gemini Live: ${geminiSec}s`
+      : `Demo AI (Local): ${geminiSec}s`;
+
   return (
     <section
       aria-live="polite"
@@ -124,12 +129,21 @@ export function VoiceTranscriptBanner({
       </p>
 
       {showDebug && (
-        <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-2 text-[11px] font-medium text-slate-500">
-          <span>Gemini: {geminiSec}s</span>
-          <span>·</span>
-          <span>TTS ({providerLabel}): {ttsSec}s</span>
-          <span>·</span>
-          <span>Confidence: {Math.round(turn.confidence * 100)}%</span>
+        <div className="mt-2 space-y-1 border-t border-slate-100 pt-2 text-[11px] font-medium text-slate-500">
+          <div className="flex flex-wrap items-center gap-2">
+            <span>{aiEngineLabel}</span>
+            <span>·</span>
+            <span>
+              TTS ({providerLabel}): {ttsSec}s
+            </span>
+            <span>·</span>
+            <span>Confidence: {Math.round(turn.confidence * 100)}%</span>
+          </div>
+          {turn.demoNote && (
+            <div className="text-[10px] font-semibold text-amber-800">
+              {turn.demoNote}
+            </div>
+          )}
         </div>
       )}
     </section>

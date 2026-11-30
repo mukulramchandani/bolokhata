@@ -102,6 +102,74 @@ export interface ClarificationDTO {
   quickChips: Array<{ label: string; value: string }>;
 }
 
+export type AiMode = 'gemini_live' | 'prototype_demo';
+
+export type StorageMode = 'd1' | 'sqlite' | 'memory';
+
+export interface RuntimeCapabilities {
+  aiMode: AiMode;
+  storageMode: StorageMode;
+  geminiKeyConfigured: boolean;
+  gcpTtsKeyConfigured: boolean;
+  statusMessage: string;
+}
+
+export interface DemoVoiceSampleDTO {
+  id: string;
+  label: string;
+  locale: SupportedLocale;
+  transcript: string;
+  expectedIntent: VoiceIntent;
+}
+
+export interface MemorySnapshotDTO {
+  shop: ShopDTO;
+  customers: Array<{
+    id: string;
+    shop_id: string;
+    display_name: string;
+    normalized_name: string;
+    aliases_json: string;
+    phone: string | null;
+    preferred_language: string;
+    created_at: number;
+  }>;
+  transactions: Array<{
+    id: string;
+    shop_id: string;
+    customer_id: string | null;
+    customer_name_snapshot: string;
+    type: TransactionType;
+    items_json: string;
+    total_amount: number;
+    status: TransactionStatus;
+    due_date: string | null;
+    business_date: string;
+    detected_language: string;
+    whatsapp_text: string;
+    source_turn_id: string | null;
+    settled_by_tx_id: string | null;
+    created_at: number;
+    updated_at: number;
+  }>;
+  voiceTurns: Array<{
+    id: string;
+    shop_id: string;
+    parent_turn_id: string | null;
+    transcript: string;
+    detected_language: string;
+    intent: VoiceIntent;
+    confidence: number;
+    noise_flag: number;
+    extracted_json: string;
+    spoken_reply: string;
+    state: VoiceTurnState;
+    linked_tx_id: string | null;
+    latency_ms: number;
+    created_at: number;
+  }>;
+}
+
 export interface VoiceTurnResponse {
   turnId: string;
   state: VoiceTurnState;
@@ -113,12 +181,16 @@ export interface VoiceTurnResponse {
   ttsAudioBase64: string | null;
   ttsMimeType: 'audio/mp3' | 'audio/wav' | null;
   ttsProvider: 'gcp_chirp3' | 'gemini_tts' | 'browser_fallback';
+  aiProvider: AiMode;
+  demoNote?: string | null;
   undoExpiresAt: number | null;
   affectedTransaction: TransactionDTO | null;
+  transactions?: TransactionDTO[];
   clarification: ClarificationDTO | null;
   reminders: ReminderItemDTO[];
   updatedStats: ShopStatsDTO;
   openReminderSheet: boolean;
+  memorySnapshot?: MemorySnapshotDTO;
   debug: {
     geminiMs: number;
     ttsMs: number;
@@ -132,13 +204,20 @@ export interface BootstrapResponse {
   transactions: TransactionDTO[];
   dueReminders: ReminderItemDTO[];
   customers: CustomerDTO[];
+  demoSamples: DemoVoiceSampleDTO[];
+  capabilities: RuntimeCapabilities;
+  memorySnapshot?: MemorySnapshotDTO;
 }
 
 export type DemoPresetId =
   | 'hinglish_udhaar'
   | 'kanglish_udhaar'
   | 'noisy_workshop'
-  | 'spoken_correction';
+  | 'spoken_correction'
+  | 'clarify_ambiguous'
+  | 'settle_udhaar'
+  | 'tamil_cash'
+  | 'daily_summary';
 
 export interface GeminiExtractedTurn {
   transcript: string;
@@ -167,6 +246,7 @@ export interface UndoTransactionResponse {
   ttsAudioBase64: string | null;
   ttsMimeType: 'audio/mp3' | 'audio/wav' | null;
   ttsProvider: 'gcp_chirp3' | 'gemini_tts' | 'browser_fallback';
+  memorySnapshot?: MemorySnapshotDTO;
 }
 
 export interface PatchTransactionResponse {
@@ -174,4 +254,5 @@ export interface PatchTransactionResponse {
   stats: ShopStatsDTO;
   transactions: TransactionDTO[];
   dueReminders: ReminderItemDTO[];
+  memorySnapshot?: MemorySnapshotDTO;
 }

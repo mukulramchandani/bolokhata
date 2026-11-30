@@ -18,6 +18,8 @@ voiceRoutes.post('/voice/turn', async (c) => {
   const audioEntry = form.get('audio');
   const shopIdRaw = form.get('shopId');
   const pendingTurnRaw = form.get('pendingTurnId');
+  const browserTranscriptRaw = form.get('browserTranscript');
+  const clientNoiseRaw = form.get('clientNoiseDb');
 
   const shopId =
     typeof shopIdRaw === 'string' && shopIdRaw.trim()
@@ -27,9 +29,19 @@ voiceRoutes.post('/voice/turn', async (c) => {
     typeof pendingTurnRaw === 'string' && pendingTurnRaw.trim()
       ? pendingTurnRaw.trim()
       : null;
+  const browserTranscript =
+    typeof browserTranscriptRaw === 'string' && browserTranscriptRaw.trim()
+      ? browserTranscriptRaw.trim()
+      : undefined;
+  const parsedNoise =
+    typeof clientNoiseRaw === 'string' ? Number(clientNoiseRaw) : NaN;
+  const clientNoiseDb = Number.isFinite(parsedNoise) ? parsedNoise : undefined;
 
   if (!audioEntry || typeof audioEntry === 'string') {
-    return c.json({ error: 'Missing audio file in multipart form data.' }, 400);
+    return c.json(
+      { error: 'Missing audio file in multipart form data.' },
+      400,
+    );
   }
 
   const audioFile = audioEntry as File;
@@ -37,7 +49,7 @@ voiceRoutes.post('/voice/turn', async (c) => {
     return c.json({ error: 'Audio recording exceeds 5 MB limit.' }, 413);
   }
 
-  if (audioFile.size < MIN_AUDIO_BYTES) {
+  if (audioFile.size < MIN_AUDIO_BYTES && !browserTranscript) {
     const noiseRes = await createNoiseRetryResponse(
       c.env,
       shopId,
@@ -59,6 +71,35 @@ voiceRoutes.post('/voice/turn', async (c) => {
       mode: 'audio',
       audioBase64,
       mimeType,
+      browserTranscript,
+      clientNoiseDb,
+    },
+  });
+
+  return c.json(result);
+});
+
+voiceRoutes.post('/voice/text', async (c) => {
+  const body = (await c.req.json()) as {
+    shopId?: string;
+    textInput?: string;
+    pendingTurnId?: string | null;
+  };
+
+  const shopId = body?.shopId?.trim() || 'demo_shop_1';
+  const textInput = body?.textInput?.trim();
+  const pendingTurnId = body?.pendingTurnId ?? null;
+
+  if (!textInput) {
+    return c.json({ error: 'textInput is required.' }, 400);
+  }
+
+  const result = await orchestrateVoiceTurn(c.env, {
+    shopId,
+    pendingTurnId,
+    input: {
+      mode: 'text',
+      textInput,
     },
   });
 

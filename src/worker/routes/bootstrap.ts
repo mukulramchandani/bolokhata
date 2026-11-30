@@ -1,36 +1,64 @@
 import { Hono } from 'hono';
 import { getTodayIstIso } from '../../shared/date';
-import type { BootstrapResponse } from '../../shared/types';
+import type {
+  BootstrapResponse,
+  MemorySnapshotDTO,
+  RuntimeCapabilities,
+} from '../../shared/types';
+import { getLedgerRepository, type LedgerRepository } from '../db';
 import {
-  getCustomersWithPending,
-  getDueReminders,
-  getRecentTransactions,
-  getShopById,
-  getShopStats,
-  updateShopUpiId,
-} from '../db/queries';
-import { ensureDemoShopSeeded, resetShopToDemo } from '../db/seed';
-import type { Env } from '../env';
+  type Env,
+  hasConfiguredApiKey,
+  isLiveGeminiEnabled,
+} from '../env';
 
 export const bootstrapRoutes = new Hono<{ Bindings: Env }>();
 
+function buildCapabilities(
+  env: Env,
+  repo: LedgerRepository,
+): RuntimeCapabilities {
+  const geminiKeyConfigured = hasConfiguredApiKey(env.GEMINI_API_KEY);
+  const gcpTtsKeyConfigured = hasConfiguredApiKey(env.GCP_TTS_API_KEY);
+  const aiMode = isLiveGeminiEnabled(env) ? 'gemini_live' : 'prototype_demo';
+
+  const statusMessage =
+    aiMode === 'gemini_live'
+      ? 'Gemini Live Voice AI active'
+      : 'GEMINI_API_KEY not set — running full Prototype Demo Engine locally';
+
+  return {
+    aiMode,
+    storageMode: repo.storageMode,
+    geminiKeyConfigured,
+    gcpTtsKeyConfigured,
+    statusMessage,
+  };
+}
+
 async function loadBootstrapData(
-  db: D1Database,
+  env: Env,
+  repo: LedgerRepository,
   shopId: string,
 ): Promise<BootstrapResponse> {
-  await ensureDemoShopSeeded(db, shopId);
-  const shop = await getShopById(db, shopId);
+  await repo.ensureDemoShopSeeded(shopId);
+  const shop = await repo.getShopById(shopId);
   if (!shop) {
     throw new Error(`Shop "${shopId}" not found.`);
   }
 
   const todayIst = getTodayIstIso();
-  const [stats, transactions, dueReminders, customers] = await Promise.all([
-    getShopStats(db, shop.id, todayIst),
-    getRecentTransactions(db, shop.id, shop, 60),
-    getDueReminders(db, shop.id, shop, todayIst),
-    getCustomersWithPending(db, shop.id, 25),
-  ]);
+  const [stats, transactions, dueReminders, customers, demoSamples, snapshot] =
+    await Promise.all([
+      repo.getShopStats(shop.id, todayIst),
+      repo.getRecentTransactions(shop.id, shop, 60),
+      repo.getDueReminders(shop.id, shop, todayIst),
+      repo.getCustomersWithPending(shop.id, 25),
+      repo.getDemoVoiceSamples(shop.id),
+      repo.storageMode === 'memory' && repo.exportSnapshot
+        ? repo.exportSnapshot(shop.id)
+        : Promise.resolve(undefined),
+    ]);
 
   return {
     shop,
@@ -38,12 +66,16 @@ async function loadBootstrapData(
     transactions,
     dueReminders,
     customers,
+    demoSamples,
+    capabilities: buildCapabilities(env, repo),
+    ...(snapshot ? { memorySnapshot: snapshot } : {}),
   };
 }
 
 bootstrapRoutes.get('/bootstrap', async (c) => {
   const shopId = c.req.query('shopId') || 'demo_shop_1';
-  const payload = await loadBootstrapData(c.env.DB, shopId);
+  const repo = getLedgerRepository(c.env);
+  const payload = await loadBootstrapData(c.env, repo, shopId);
   return c.json(payload);
 });
 
@@ -56,9 +88,34 @@ bootstrapRoutes.post('/demo/reset', async (c) => {
     // Allow empty POST body defaulting to demo_shop_1
   }
 
-  await resetShopToDemo(c.env.DB, shopId);
-  const payload = await loadBootstrapData(c.env.DB, shopId);
+  const repo = getLedgerRepository(c.env);
+  await repo.resetShopToDemo(shopId);
+  const payload = await loadBootstrapData(c.env, repo, shopId);
   return c.json(payload);
+});
+
+bootstrapRoutes.post('/demo/hydrate', async (c) => {
+  const body = (await c.req.json()) as {
+    shopId?: string;
+    snapshot?: MemorySnapshotDTO;
+  };
+  const shopId = body?.shopId?.trim() || 'demo_shop_1';
+  const repo = getLedgerRepository(c.env);
+
+  if (repo.storageMode === 'memory' && repo.importSnapshot && body?.snapshot) {
+    await repo.importSnapshot(shopId, body.snapshot);
+  }
+
+  const payload = await loadBootstrapData(c.env, repo, shopId);
+  return c.json(payload);
+});
+
+bootstrapRoutes.get('/demo/samples', async (c) => {
+  const shopId = c.req.query('shopId') || 'demo_shop_1';
+  const repo = getLedgerRepository(c.env);
+  await repo.ensureDemoShopSeeded(shopId);
+  const samples = await repo.getDemoVoiceSamples(shopId);
+  return c.json({ samples });
 });
 
 bootstrapRoutes.patch('/shop', async (c) => {
@@ -67,23 +124,32 @@ bootstrapRoutes.patch('/shop', async (c) => {
   const upiId = (body?.upiId || '').trim();
 
   if (!upiId || !upiId.includes('@')) {
-    return c.json({ error: 'Please enter a valid UPI ID (e.g. name@bank).' }, 400);
+    return c.json(
+      { error: 'Please enter a valid UPI ID (e.g. name@bank).' },
+      400,
+    );
   }
 
-  const updatedShop = await updateShopUpiId(c.env.DB, shopId, upiId);
+  const repo = getLedgerRepository(c.env);
+  await repo.ensureDemoShopSeeded(shopId);
+  const updatedShop = await repo.updateShopUpiId(shopId, upiId);
   if (!updatedShop) {
     return c.json({ error: 'Shop not found.' }, 404);
   }
 
   const todayIst = getTodayIstIso();
-  const [transactions, dueReminders] = await Promise.all([
-    getRecentTransactions(c.env.DB, shopId, updatedShop, 60),
-    getDueReminders(c.env.DB, shopId, updatedShop, todayIst),
+  const [transactions, dueReminders, snapshot] = await Promise.all([
+    repo.getRecentTransactions(shopId, updatedShop, 60),
+    repo.getDueReminders(shopId, updatedShop, todayIst),
+    repo.storageMode === 'memory' && repo.exportSnapshot
+      ? repo.exportSnapshot(shopId)
+      : Promise.resolve(undefined),
   ]);
 
   return c.json({
     shop: updatedShop,
     transactions,
     dueReminders,
+    ...(snapshot ? { memorySnapshot: snapshot } : {}),
   });
 });

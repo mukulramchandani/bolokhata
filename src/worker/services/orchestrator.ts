@@ -1,6 +1,7 @@
 import { getIstDayName, getTodayIstIso } from '../../shared/date';
 import { getLocaleConfig, normalizeLocale } from '../../shared/languages';
 import type {
+  AiMode,
   ClarificationDTO,
   CustomerDTO,
   GeminiExtractedTurn,
@@ -11,29 +12,11 @@ import type {
   VoiceTurnResponse,
 } from '../../shared/types';
 import { buildFallbackBillMessage, formatInr } from '../../shared/whatsapp';
-import {
-  createCustomer,
-  getActiveUdhaarByCustomer,
-  getCustomersWithPending,
-  getDueReminders,
-  getLatestEditableTransaction,
-  getLatestUndoableTransaction,
-  getPendingVoiceTurn,
-  getShopById,
-  getShopStats,
-  getTransactionById,
-  insertTransaction,
-  insertVoiceTurn,
-  markUdhaarsSettled,
-  markVoiceTurnResolved,
-  undoTransactionInDb,
-  updateTransactionFields,
-  type TransactionRow,
-} from '../db/queries';
-import { ensureDemoShopSeeded } from '../db/seed';
-import type { Env } from '../env';
+import { getLedgerRepository, type LedgerRepository } from '../db';
+import type { TransactionRow } from '../db/repository';
+import { type Env, isLiveGeminiEnabled } from '../env';
 import { matchCustomer, normalizeIndianName } from '../utils/fuzzy';
-import { extractVoiceTurnWithGemini, type GeminiTurnInput } from './gemini';
+import { extractVoiceTurn, type GeminiTurnInput } from './gemini';
 import { synthesizeSpeech } from './tts';
 
 export interface OrchestrateTurnParams {
@@ -46,8 +29,19 @@ function makeId(prefix: string): string {
   return `${prefix}_${crypto.randomUUID().replace(/-/g, '').slice(0, 14)}`;
 }
 
+async function attachSnapshotIfMemory(
+  repo: LedgerRepository,
+  shopId: string,
+  response: VoiceTurnResponse,
+): Promise<VoiceTurnResponse> {
+  if (repo.storageMode === 'memory' && repo.exportSnapshot) {
+    response.memorySnapshot = await repo.exportSnapshot(shopId);
+  }
+  return response;
+}
+
 async function resolveOrCreateCustomer(
-  db: D1Database,
+  repo: LedgerRepository,
   shopId: string,
   extracted: GeminiExtractedTurn,
   customers: CustomerDTO[],
@@ -92,7 +86,7 @@ async function resolveOrCreateCustomer(
     return { customer: null, ambiguousCandidates: [] };
   }
 
-  const created = await createCustomer(db, {
+  const created = await repo.createCustomer({
     id: makeId('cust'),
     shopId,
     displayName: spokenName,
@@ -158,6 +152,7 @@ function buildClarificationPrompt(
 
 async function buildClarificationTurnResponse(params: {
   env: Env;
+  repo: LedgerRepository;
   shop: ShopDTO;
   turnId: string;
   parentTurnId: string | null;
@@ -165,10 +160,13 @@ async function buildClarificationTurnResponse(params: {
   ambiguousCandidates: CustomerDTO[];
   todayIst: string;
   geminiMs: number;
+  aiProvider: AiMode;
+  demoNote: string | null;
   startedAt: number;
 }): Promise<VoiceTurnResponse> {
   const {
     env,
+    repo,
     shop,
     turnId,
     parentTurnId,
@@ -176,6 +174,8 @@ async function buildClarificationTurnResponse(params: {
     ambiguousCandidates,
     todayIst,
     geminiMs,
+    aiProvider,
+    demoNote,
     startedAt,
   } = params;
 
@@ -186,7 +186,7 @@ async function buildClarificationTurnResponse(params: {
   const tts = await synthesizeSpeech(env, question, extracted.detected_language);
   const totalMs = Date.now() - startedAt;
 
-  await insertVoiceTurn(env.DB, {
+  await repo.insertVoiceTurn({
     id: turnId,
     shop_id: shop.id,
     parent_turn_id: parentTurnId,
@@ -210,11 +210,11 @@ async function buildClarificationTurnResponse(params: {
   };
 
   const [updatedStats, reminders] = await Promise.all([
-    getShopStats(env.DB, shop.id, todayIst),
-    getDueReminders(env.DB, shop.id, shop, todayIst),
+    repo.getShopStats(shop.id, todayIst),
+    repo.getDueReminders(shop.id, shop, todayIst),
   ]);
 
-  return {
+  return attachSnapshotIfMemory(repo, shop.id, {
     turnId,
     state: 'AWAITING_CLARIFICATION',
     intent: 'CLARIFY_NEEDED',
@@ -225,6 +225,8 @@ async function buildClarificationTurnResponse(params: {
     ttsAudioBase64: tts.audioBase64,
     ttsMimeType: tts.mimeType,
     ttsProvider: tts.provider,
+    aiProvider,
+    demoNote,
     undoExpiresAt: null,
     affectedTransaction: null,
     clarification,
@@ -232,7 +234,7 @@ async function buildClarificationTurnResponse(params: {
     updatedStats,
     openReminderSheet: false,
     debug: { geminiMs, ttsMs: tts.ttsMs, totalMs },
-  };
+  });
 }
 
 export async function createNoiseRetryResponse(
@@ -243,8 +245,9 @@ export async function createNoiseRetryResponse(
   customReply?: string,
 ): Promise<VoiceTurnResponse> {
   const startedAt = Date.now();
-  await ensureDemoShopSeeded(env.DB, shopId);
-  const shop = await getShopById(env.DB, shopId);
+  const repo = getLedgerRepository(env);
+  await repo.ensureDemoShopSeeded(shopId);
+  const shop = await repo.getShopById(shopId);
   if (!shop) {
     throw new Error(`Shop not found: ${shopId}`);
   }
@@ -257,7 +260,7 @@ export async function createNoiseRetryResponse(
   const tts = await synthesizeSpeech(env, spokenReply, locale);
   const totalMs = Date.now() - startedAt;
 
-  await insertVoiceTurn(env.DB, {
+  await repo.insertVoiceTurn({
     id: turnId,
     shop_id: shop.id,
     parent_turn_id: null,
@@ -275,11 +278,15 @@ export async function createNoiseRetryResponse(
   });
 
   const [updatedStats, reminders] = await Promise.all([
-    getShopStats(env.DB, shop.id, todayIst),
-    getDueReminders(env.DB, shop.id, shop, todayIst),
+    repo.getShopStats(shop.id, todayIst),
+    repo.getDueReminders(shop.id, shop, todayIst),
   ]);
 
-  return {
+  const aiProvider: AiMode = isLiveGeminiEnabled(env)
+    ? 'gemini_live'
+    : 'prototype_demo';
+
+  return attachSnapshotIfMemory(repo, shop.id, {
     turnId,
     state: 'NOISE_RETRY',
     intent: 'NOISE_RETRY',
@@ -290,6 +297,11 @@ export async function createNoiseRetryResponse(
     ttsAudioBase64: tts.audioBase64,
     ttsMimeType: tts.mimeType,
     ttsProvider: tts.provider,
+    aiProvider,
+    demoNote:
+      aiProvider === 'prototype_demo'
+        ? 'Local Prototype Demo AI active (GEMINI_API_KEY not set)'
+        : null,
     undoExpiresAt: null,
     affectedTransaction: null,
     clarification: null,
@@ -297,7 +309,7 @@ export async function createNoiseRetryResponse(
     updatedStats,
     openReminderSheet: false,
     debug: { geminiMs: 0, ttsMs: tts.ttsMs, totalMs },
-  };
+  });
 }
 
 export async function orchestrateVoiceTurn(
@@ -308,25 +320,26 @@ export async function orchestrateVoiceTurn(
   const nowMs = Date.now();
   const todayIst = getTodayIstIso(nowMs);
   const dayNameIst = getIstDayName(nowMs);
+  const repo = getLedgerRepository(env);
 
-  await ensureDemoShopSeeded(env.DB, params.shopId);
-  const shop = await getShopById(env.DB, params.shopId);
+  await repo.ensureDemoShopSeeded(params.shopId);
+  const shop = await repo.getShopById(params.shopId);
   if (!shop) {
     throw new Error(`Shop not found: ${params.shopId}`);
   }
 
   const [stats, customers, dueReminders, lastActiveTx, pendingTurn] =
     await Promise.all([
-      getShopStats(env.DB, shop.id, todayIst),
-      getCustomersWithPending(env.DB, shop.id, 25),
-      getDueReminders(env.DB, shop.id, shop, todayIst),
-      getLatestEditableTransaction(env.DB, shop.id, nowMs, 15),
+      repo.getShopStats(shop.id, todayIst),
+      repo.getCustomersWithPending(shop.id, 25),
+      repo.getDueReminders(shop.id, shop, todayIst),
+      repo.getLatestEditableTransaction(shop.id, nowMs, 15),
       params.pendingTurnId
-        ? getPendingVoiceTurn(env.DB, shop.id, params.pendingTurnId)
+        ? repo.getPendingVoiceTurn(shop.id, params.pendingTurnId)
         : Promise.resolve(null),
     ]);
 
-  const { extracted, geminiMs } = await extractVoiceTurnWithGemini(
+  const { extracted, geminiMs, aiProvider, demoNote } = await extractVoiceTurn(
     env,
     {
       shop,
@@ -356,7 +369,7 @@ export async function orchestrateVoiceTurn(
     );
     const totalMs = Date.now() - startedAt;
 
-    await insertVoiceTurn(env.DB, {
+    await repo.insertVoiceTurn({
       id: turnId,
       shop_id: shop.id,
       parent_turn_id: parentTurnId,
@@ -373,7 +386,7 @@ export async function orchestrateVoiceTurn(
       created_at: Date.now(),
     });
 
-    return {
+    return attachSnapshotIfMemory(repo, shop.id, {
       turnId,
       state: 'NOISE_RETRY',
       intent: 'NOISE_RETRY',
@@ -384,6 +397,8 @@ export async function orchestrateVoiceTurn(
       ttsAudioBase64: tts.audioBase64,
       ttsMimeType: tts.mimeType,
       ttsProvider: tts.provider,
+      aiProvider,
+      demoNote,
       undoExpiresAt: null,
       affectedTransaction: null,
       clarification: null,
@@ -391,7 +406,7 @@ export async function orchestrateVoiceTurn(
       updatedStats: stats,
       openReminderSheet: false,
       debug: { geminiMs, ttsMs: tts.ttsMs, totalMs },
-    };
+    });
   }
 
   // 2. Confidence & completeness guardrail override for transactions
@@ -406,6 +421,7 @@ export async function orchestrateVoiceTurn(
   if (needsTransactionClarification) {
     return buildClarificationTurnResponse({
       env,
+      repo,
       shop,
       turnId,
       parentTurnId,
@@ -413,11 +429,13 @@ export async function orchestrateVoiceTurn(
       ambiguousCandidates: [],
       todayIst,
       geminiMs,
+      aiProvider,
+      demoNote,
       startedAt,
     });
   }
 
-  // 3. Handle SETTLE_UDHAAR (either explicit intent or transaction_type)
+  // 3. Handle SETTLE_UDHAAR
   if (
     extracted.intent === 'SETTLE_UDHAAR' ||
     (extracted.intent === 'LOG_TRANSACTION' &&
@@ -425,6 +443,7 @@ export async function orchestrateVoiceTurn(
   ) {
     return handleSettleUdhaar({
       env,
+      repo,
       shop,
       turnId,
       parentTurnId,
@@ -432,6 +451,8 @@ export async function orchestrateVoiceTurn(
       customers,
       todayIst,
       geminiMs,
+      aiProvider,
+      demoNote,
       startedAt,
     });
   }
@@ -440,6 +461,7 @@ export async function orchestrateVoiceTurn(
   if (extracted.intent === 'LOG_TRANSACTION') {
     return handleLogTransaction({
       env,
+      repo,
       shop,
       turnId,
       parentTurnId,
@@ -447,6 +469,8 @@ export async function orchestrateVoiceTurn(
       customers,
       todayIst,
       geminiMs,
+      aiProvider,
+      demoNote,
       startedAt,
     });
   }
@@ -455,6 +479,7 @@ export async function orchestrateVoiceTurn(
   if (extracted.intent === 'CORRECT_LAST') {
     return handleCorrectLast({
       env,
+      repo,
       shop,
       turnId,
       parentTurnId,
@@ -463,6 +488,8 @@ export async function orchestrateVoiceTurn(
       lastActiveTx,
       todayIst,
       geminiMs,
+      aiProvider,
+      demoNote,
       startedAt,
     });
   }
@@ -471,12 +498,15 @@ export async function orchestrateVoiceTurn(
   if (extracted.intent === 'UNDO_LAST') {
     return handleUndoLast({
       env,
+      repo,
       shop,
       turnId,
       parentTurnId,
       extracted,
       todayIst,
       geminiMs,
+      aiProvider,
+      demoNote,
       startedAt,
     });
   }
@@ -495,7 +525,7 @@ export async function orchestrateVoiceTurn(
     );
     const totalMs = Date.now() - startedAt;
 
-    await insertVoiceTurn(env.DB, {
+    await repo.insertVoiceTurn({
       id: turnId,
       shop_id: shop.id,
       parent_turn_id: parentTurnId,
@@ -512,7 +542,7 @@ export async function orchestrateVoiceTurn(
       created_at: Date.now(),
     });
 
-    return {
+    return attachSnapshotIfMemory(repo, shop.id, {
       turnId,
       state: 'INFO_ONLY',
       intent: 'LIST_DUE_REMINDERS',
@@ -523,6 +553,8 @@ export async function orchestrateVoiceTurn(
       ttsAudioBase64: tts.audioBase64,
       ttsMimeType: tts.mimeType,
       ttsProvider: tts.provider,
+      aiProvider,
+      demoNote,
       undoExpiresAt: null,
       affectedTransaction: null,
       clarification: null,
@@ -530,18 +562,18 @@ export async function orchestrateVoiceTurn(
       updatedStats: stats,
       openReminderSheet: true,
       debug: { geminiMs, ttsMs: tts.ttsMs, totalMs },
-    };
+    });
   }
 
-  // 8. QUERY_SUMMARY (default fallback for info queries)
-  const freshStats = await getShopStats(env.DB, shop.id, todayIst);
+  // 8. QUERY_SUMMARY
+  const freshStats = await repo.getShopStats(shop.id, todayIst);
   const summaryFallback = `Aaj ${formatInr(freshStats.todayCash)} cash, ${formatInr(freshStats.todayUpi)} UPI aur ${formatInr(freshStats.todayNewUdhaar)} naya udhaar hai. Kul baaki ${formatInr(freshStats.totalPendingUdhaar)}.`;
   const reply = extracted.spoken_reply || summaryFallback;
 
   const tts = await synthesizeSpeech(env, reply, extracted.detected_language);
   const totalMs = Date.now() - startedAt;
 
-  await insertVoiceTurn(env.DB, {
+  await repo.insertVoiceTurn({
     id: turnId,
     shop_id: shop.id,
     parent_turn_id: parentTurnId,
@@ -558,7 +590,7 @@ export async function orchestrateVoiceTurn(
     created_at: Date.now(),
   });
 
-  return {
+  return attachSnapshotIfMemory(repo, shop.id, {
     turnId,
     state: 'INFO_ONLY',
     intent: 'QUERY_SUMMARY',
@@ -569,6 +601,8 @@ export async function orchestrateVoiceTurn(
     ttsAudioBase64: tts.audioBase64,
     ttsMimeType: tts.mimeType,
     ttsProvider: tts.provider,
+    aiProvider,
+    demoNote,
     undoExpiresAt: null,
     affectedTransaction: null,
     clarification: null,
@@ -576,11 +610,12 @@ export async function orchestrateVoiceTurn(
     updatedStats: freshStats,
     openReminderSheet: false,
     debug: { geminiMs, ttsMs: tts.ttsMs, totalMs },
-  };
+  });
 }
 
 async function handleLogTransaction(params: {
   env: Env;
+  repo: LedgerRepository;
   shop: ShopDTO;
   turnId: string;
   parentTurnId: string | null;
@@ -588,10 +623,13 @@ async function handleLogTransaction(params: {
   customers: CustomerDTO[];
   todayIst: string;
   geminiMs: number;
+  aiProvider: AiMode;
+  demoNote: string | null;
   startedAt: number;
 }): Promise<VoiceTurnResponse> {
   const {
     env,
+    repo,
     shop,
     turnId,
     parentTurnId,
@@ -599,12 +637,14 @@ async function handleLogTransaction(params: {
     customers,
     todayIst,
     geminiMs,
+    aiProvider,
+    demoNote,
     startedAt,
   } = params;
 
   const writeNow = Date.now();
   const { customer, ambiguousCandidates } = await resolveOrCreateCustomer(
-    env.DB,
+    repo,
     shop.id,
     extracted,
     customers,
@@ -616,6 +656,7 @@ async function handleLogTransaction(params: {
   if (ambiguousCandidates.length > 1) {
     return buildClarificationTurnResponse({
       env,
+      repo,
       shop,
       turnId,
       parentTurnId,
@@ -623,6 +664,8 @@ async function handleLogTransaction(params: {
       ambiguousCandidates,
       todayIst,
       geminiMs,
+      aiProvider,
+      demoNote,
       startedAt,
     });
   }
@@ -650,7 +693,7 @@ async function handleLogTransaction(params: {
       : fallbackMsg;
 
   const txId = makeId('tx');
-  await insertTransaction(env.DB, {
+  await repo.insertTransaction({
     id: txId,
     shop_id: shop.id,
     customer_id: customer?.id ?? null,
@@ -670,7 +713,7 @@ async function handleLogTransaction(params: {
   });
 
   if (parentTurnId) {
-    await markVoiceTurnResolved(env.DB, shop.id, parentTurnId);
+    await repo.markVoiceTurnResolved(shop.id, parentTurnId);
   }
 
   const spokenReply =
@@ -683,7 +726,7 @@ async function handleLogTransaction(params: {
   );
   const totalMs = Date.now() - startedAt;
 
-  await insertVoiceTurn(env.DB, {
+  await repo.insertVoiceTurn({
     id: turnId,
     shop_id: shop.id,
     parent_turn_id: parentTurnId,
@@ -700,13 +743,15 @@ async function handleLogTransaction(params: {
     created_at: Date.now(),
   });
 
-  const [affectedTransaction, updatedStats, reminders] = await Promise.all([
-    getTransactionById(env.DB, shop.id, txId, shop),
-    getShopStats(env.DB, shop.id, todayIst),
-    getDueReminders(env.DB, shop.id, shop, todayIst),
-  ]);
+  const [affectedTransaction, updatedStats, reminders, transactions] =
+    await Promise.all([
+      repo.getTransactionById(shop.id, txId, shop),
+      repo.getShopStats(shop.id, todayIst),
+      repo.getDueReminders(shop.id, shop, todayIst),
+      repo.getRecentTransactions(shop.id, shop, 60),
+    ]);
 
-  return {
+  return attachSnapshotIfMemory(repo, shop.id, {
     turnId,
     state: 'COMMITTED',
     intent: 'LOG_TRANSACTION',
@@ -717,18 +762,22 @@ async function handleLogTransaction(params: {
     ttsAudioBase64: tts.audioBase64,
     ttsMimeType: tts.mimeType,
     ttsProvider: tts.provider,
+    aiProvider,
+    demoNote,
     undoExpiresAt: Date.now() + 10_000,
     affectedTransaction,
+    transactions,
     clarification: null,
     reminders,
     updatedStats,
     openReminderSheet: false,
     debug: { geminiMs, ttsMs: tts.ttsMs, totalMs },
-  };
+  });
 }
 
 async function handleSettleUdhaar(params: {
   env: Env;
+  repo: LedgerRepository;
   shop: ShopDTO;
   turnId: string;
   parentTurnId: string | null;
@@ -736,10 +785,13 @@ async function handleSettleUdhaar(params: {
   customers: CustomerDTO[];
   todayIst: string;
   geminiMs: number;
+  aiProvider: AiMode;
+  demoNote: string | null;
   startedAt: number;
 }): Promise<VoiceTurnResponse> {
   const {
     env,
+    repo,
     shop,
     turnId,
     parentTurnId,
@@ -747,12 +799,14 @@ async function handleSettleUdhaar(params: {
     customers,
     todayIst,
     geminiMs,
+    aiProvider,
+    demoNote,
     startedAt,
   } = params;
 
   const writeNow = Date.now();
   const { customer, ambiguousCandidates } = await resolveOrCreateCustomer(
-    env.DB,
+    repo,
     shop.id,
     extracted,
     customers,
@@ -764,6 +818,7 @@ async function handleSettleUdhaar(params: {
   if (ambiguousCandidates.length > 1) {
     return buildClarificationTurnResponse({
       env,
+      repo,
       shop,
       turnId,
       parentTurnId,
@@ -771,12 +826,14 @@ async function handleSettleUdhaar(params: {
       ambiguousCandidates,
       todayIst,
       geminiMs,
+      aiProvider,
+      demoNote,
       startedAt,
     });
   }
 
   const activeRows = customer
-    ? await getActiveUdhaarByCustomer(env.DB, shop.id, customer.id)
+    ? await repo.getActiveUdhaarByCustomer(shop.id, customer.id)
     : [];
 
   let amount = extracted.total_amount_inr ?? 0;
@@ -787,6 +844,7 @@ async function handleSettleUdhaar(params: {
   if (!amount || amount <= 0) {
     return buildClarificationTurnResponse({
       env,
+      repo,
       shop,
       turnId,
       parentTurnId,
@@ -797,6 +855,8 @@ async function handleSettleUdhaar(params: {
       ambiguousCandidates: [],
       todayIst,
       geminiMs,
+      aiProvider,
+      demoNote,
       startedAt,
     });
   }
@@ -808,7 +868,6 @@ async function handleSettleUdhaar(params: {
     toSettleIds.push(activeRows[0].id);
   } else if (activeRows.length > 0) {
     let remaining = amount;
-    // Exact single-row match first if one matches the payment amount
     const exactRow = activeRows.find((r) => r.total_amount === amount);
     if (exactRow) {
       toSettleIds.push(exactRow.id);
@@ -838,7 +897,7 @@ async function handleSettleUdhaar(params: {
           locale: extracted.detected_language,
         });
 
-  await insertTransaction(env.DB, {
+  await repo.insertTransaction({
     id: settledTxId,
     shop_id: shop.id,
     customer_id: customer?.id ?? null,
@@ -858,11 +917,11 @@ async function handleSettleUdhaar(params: {
   });
 
   if (toSettleIds.length > 0) {
-    await markUdhaarsSettled(env.DB, shop.id, toSettleIds, settledTxId, writeNow);
+    await repo.markUdhaarsSettled(shop.id, toSettleIds, settledTxId, writeNow);
   }
 
   if (parentTurnId) {
-    await markVoiceTurnResolved(env.DB, shop.id, parentTurnId);
+    await repo.markVoiceTurnResolved(shop.id, parentTurnId);
   }
 
   const spokenReply =
@@ -875,7 +934,7 @@ async function handleSettleUdhaar(params: {
   );
   const totalMs = Date.now() - startedAt;
 
-  await insertVoiceTurn(env.DB, {
+  await repo.insertVoiceTurn({
     id: turnId,
     shop_id: shop.id,
     parent_turn_id: parentTurnId,
@@ -892,13 +951,15 @@ async function handleSettleUdhaar(params: {
     created_at: Date.now(),
   });
 
-  const [affectedTransaction, updatedStats, reminders] = await Promise.all([
-    getTransactionById(env.DB, shop.id, settledTxId, shop),
-    getShopStats(env.DB, shop.id, todayIst),
-    getDueReminders(env.DB, shop.id, shop, todayIst),
-  ]);
+  const [affectedTransaction, updatedStats, reminders, transactions] =
+    await Promise.all([
+      repo.getTransactionById(shop.id, settledTxId, shop),
+      repo.getShopStats(shop.id, todayIst),
+      repo.getDueReminders(shop.id, shop, todayIst),
+      repo.getRecentTransactions(shop.id, shop, 60),
+    ]);
 
-  return {
+  return attachSnapshotIfMemory(repo, shop.id, {
     turnId,
     state: 'COMMITTED',
     intent: 'SETTLE_UDHAAR',
@@ -909,18 +970,22 @@ async function handleSettleUdhaar(params: {
     ttsAudioBase64: tts.audioBase64,
     ttsMimeType: tts.mimeType,
     ttsProvider: tts.provider,
+    aiProvider,
+    demoNote,
     undoExpiresAt: Date.now() + 10_000,
     affectedTransaction,
+    transactions,
     clarification: null,
     reminders,
     updatedStats,
     openReminderSheet: false,
     debug: { geminiMs, ttsMs: tts.ttsMs, totalMs },
-  };
+  });
 }
 
 async function handleCorrectLast(params: {
   env: Env;
+  repo: LedgerRepository;
   shop: ShopDTO;
   turnId: string;
   parentTurnId: string | null;
@@ -929,10 +994,13 @@ async function handleCorrectLast(params: {
   lastActiveTx: TransactionRow | null;
   todayIst: string;
   geminiMs: number;
+  aiProvider: AiMode;
+  demoNote: string | null;
   startedAt: number;
 }): Promise<VoiceTurnResponse> {
   const {
     env,
+    repo,
     shop,
     turnId,
     parentTurnId,
@@ -941,12 +1009,13 @@ async function handleCorrectLast(params: {
     lastActiveTx,
     todayIst,
     geminiMs,
+    aiProvider,
+    demoNote,
     startedAt,
   } = params;
 
   if (!lastActiveTx) {
-    const reply =
-      'Abhi koi haal ki entry nahi mili badalne ke liye.';
+    const reply = 'Abhi koi haal ki entry nahi mili badalne ke liye.';
     const tts = await synthesizeSpeech(
       env,
       reply,
@@ -954,11 +1023,11 @@ async function handleCorrectLast(params: {
     );
     const totalMs = Date.now() - startedAt;
     const [updatedStats, reminders] = await Promise.all([
-      getShopStats(env.DB, shop.id, todayIst),
-      getDueReminders(env.DB, shop.id, shop, todayIst),
+      repo.getShopStats(shop.id, todayIst),
+      repo.getDueReminders(shop.id, shop, todayIst),
     ]);
 
-    await insertVoiceTurn(env.DB, {
+    await repo.insertVoiceTurn({
       id: turnId,
       shop_id: shop.id,
       parent_turn_id: parentTurnId,
@@ -975,7 +1044,7 @@ async function handleCorrectLast(params: {
       created_at: Date.now(),
     });
 
-    return {
+    return attachSnapshotIfMemory(repo, shop.id, {
       turnId,
       state: 'INFO_ONLY',
       intent: 'CORRECT_LAST',
@@ -986,6 +1055,8 @@ async function handleCorrectLast(params: {
       ttsAudioBase64: tts.audioBase64,
       ttsMimeType: tts.mimeType,
       ttsProvider: tts.provider,
+      aiProvider,
+      demoNote,
       undoExpiresAt: null,
       affectedTransaction: null,
       clarification: null,
@@ -993,7 +1064,7 @@ async function handleCorrectLast(params: {
       updatedStats,
       openReminderSheet: false,
       debug: { geminiMs, ttsMs: tts.ttsMs, totalMs },
-    };
+    });
   }
 
   const writeNow = Date.now();
@@ -1019,13 +1090,17 @@ async function handleCorrectLast(params: {
     }
   })();
 
-  if (patchSet.has('total_amount') && extracted.total_amount_inr && extracted.total_amount_inr > 0) {
+  if (
+    patchSet.has('total_amount') &&
+    extracted.total_amount_inr &&
+    extracted.total_amount_inr > 0
+  ) {
     totalAmount = Math.round(extracted.total_amount_inr);
   }
 
   if (patchSet.has('customer_name') && extracted.customer_name) {
     const resolved = await resolveOrCreateCustomer(
-      env.DB,
+      repo,
       shop.id,
       extracted,
       customers,
@@ -1063,7 +1138,7 @@ async function handleCorrectLast(params: {
     locale: normalizeLocale(lastActiveTx.detected_language),
   });
 
-  await updateTransactionFields(env.DB, shop.id, lastActiveTx.id, {
+  await repo.updateTransactionFields(shop.id, lastActiveTx.id, {
     customer_id: customerId,
     customer_name_snapshot: customerName,
     type: txType,
@@ -1084,7 +1159,7 @@ async function handleCorrectLast(params: {
   );
   const totalMs = Date.now() - startedAt;
 
-  await insertVoiceTurn(env.DB, {
+  await repo.insertVoiceTurn({
     id: turnId,
     shop_id: shop.id,
     parent_turn_id: parentTurnId,
@@ -1101,13 +1176,15 @@ async function handleCorrectLast(params: {
     created_at: Date.now(),
   });
 
-  const [affectedTransaction, updatedStats, reminders] = await Promise.all([
-    getTransactionById(env.DB, shop.id, lastActiveTx.id, shop),
-    getShopStats(env.DB, shop.id, todayIst),
-    getDueReminders(env.DB, shop.id, shop, todayIst),
-  ]);
+  const [affectedTransaction, updatedStats, reminders, transactions] =
+    await Promise.all([
+      repo.getTransactionById(shop.id, lastActiveTx.id, shop),
+      repo.getShopStats(shop.id, todayIst),
+      repo.getDueReminders(shop.id, shop, todayIst),
+      repo.getRecentTransactions(shop.id, shop, 60),
+    ]);
 
-  return {
+  return attachSnapshotIfMemory(repo, shop.id, {
     turnId,
     state: 'COMMITTED',
     intent: 'CORRECT_LAST',
@@ -1118,44 +1195,53 @@ async function handleCorrectLast(params: {
     ttsAudioBase64: tts.audioBase64,
     ttsMimeType: tts.mimeType,
     ttsProvider: tts.provider,
+    aiProvider,
+    demoNote,
     undoExpiresAt: Date.now() + 10_000,
     affectedTransaction,
+    transactions,
     clarification: null,
     reminders,
     updatedStats,
     openReminderSheet: false,
     debug: { geminiMs, ttsMs: tts.ttsMs, totalMs },
-  };
+  });
 }
 
 async function handleUndoLast(params: {
   env: Env;
+  repo: LedgerRepository;
   shop: ShopDTO;
   turnId: string;
   parentTurnId: string | null;
   extracted: GeminiExtractedTurn;
   todayIst: string;
   geminiMs: number;
+  aiProvider: AiMode;
+  demoNote: string | null;
   startedAt: number;
 }): Promise<VoiceTurnResponse> {
   const {
     env,
+    repo,
     shop,
     turnId,
     parentTurnId,
     extracted,
     todayIst,
     geminiMs,
+    aiProvider,
+    demoNote,
     startedAt,
   } = params;
 
-  const latest = await getLatestUndoableTransaction(env.DB, shop.id);
+  const latest = await repo.getLatestUndoableTransaction(shop.id);
   let affectedTransaction: TransactionDTO | null = null;
   let spokenReply = extracted.spoken_reply;
 
   if (latest) {
-    await undoTransactionInDb(env.DB, shop.id, latest.id, Date.now());
-    affectedTransaction = await getTransactionById(env.DB, shop.id, latest.id, shop);
+    await repo.undoTransactionInDb(shop.id, latest.id, Date.now());
+    affectedTransaction = await repo.getTransactionById(shop.id, latest.id, shop);
     if (!spokenReply) {
       spokenReply = `${latest.customer_name_snapshot} ki ${formatInr(latest.total_amount)} wali entry hata di.`;
     }
@@ -1170,7 +1256,7 @@ async function handleUndoLast(params: {
   );
   const totalMs = Date.now() - startedAt;
 
-  await insertVoiceTurn(env.DB, {
+  await repo.insertVoiceTurn({
     id: turnId,
     shop_id: shop.id,
     parent_turn_id: parentTurnId,
@@ -1187,12 +1273,13 @@ async function handleUndoLast(params: {
     created_at: Date.now(),
   });
 
-  const [updatedStats, reminders] = await Promise.all([
-    getShopStats(env.DB, shop.id, todayIst),
-    getDueReminders(env.DB, shop.id, shop, todayIst),
+  const [updatedStats, reminders, transactions] = await Promise.all([
+    repo.getShopStats(shop.id, todayIst),
+    repo.getDueReminders(shop.id, shop, todayIst),
+    repo.getRecentTransactions(shop.id, shop, 60),
   ]);
 
-  return {
+  return attachSnapshotIfMemory(repo, shop.id, {
     turnId,
     state: latest ? 'COMMITTED' : 'INFO_ONLY',
     intent: 'UNDO_LAST',
@@ -1203,12 +1290,15 @@ async function handleUndoLast(params: {
     ttsAudioBase64: tts.audioBase64,
     ttsMimeType: tts.mimeType,
     ttsProvider: tts.provider,
+    aiProvider,
+    demoNote,
     undoExpiresAt: null,
     affectedTransaction,
+    transactions,
     clarification: null,
     reminders,
     updatedStats,
     openReminderSheet: false,
     debug: { geminiMs, ttsMs: tts.ttsMs, totalMs },
-  };
+  });
 }

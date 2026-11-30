@@ -5,6 +5,17 @@ export interface RecordedClip {
   mimeType: string;
   durationMs: number;
   peakDb: number;
+  browserTranscript?: string;
+}
+
+interface SpeechRecognitionLike {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+  onerror: (() => void) | null;
+  start: () => void;
+  stop: () => void;
 }
 
 export interface UseVoiceRecorderOptions {
@@ -54,8 +65,18 @@ export function useVoiceRecorder(options: UseVoiceRecorderOptions) {
   const silenceSinceRef = useRef<number | null>(null);
   const peakDbRef = useRef<number>(-60);
   const cancelledRef = useRef<boolean>(false);
+  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const transcriptRef = useRef<string>('');
 
   const cleanupMedia = useCallback(() => {
+    if (recognitionRef.current) {
+      try {
+        recognitionRef.current.stop();
+      } catch {
+        // Ignore speech recognition stop errors
+      }
+      recognitionRef.current = null;
+    }
     if (rafRef.current !== null) {
       cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
@@ -125,6 +146,34 @@ export function useVoiceRecorder(options: UseVoiceRecorderOptions) {
       speechStartedRef.current = false;
       silenceSinceRef.current = null;
       peakDbRef.current = -60;
+      transcriptRef.current = '';
+
+      try {
+        const win = window as unknown as {
+          SpeechRecognition?: new () => SpeechRecognitionLike;
+          webkitSpeechRecognition?: new () => SpeechRecognitionLike;
+        };
+        const SpeechRec = win.SpeechRecognition || win.webkitSpeechRecognition;
+        if (SpeechRec) {
+          const rec = new SpeechRec();
+          rec.lang = 'en-IN';
+          rec.continuous = true;
+          rec.interimResults = true;
+          rec.onresult = (ev) => {
+            const chunks: string[] = [];
+            for (let i = 0; i < ev.results.length; i++) {
+              const alt = ev.results[i]?.[0];
+              if (alt?.transcript) chunks.push(alt.transcript);
+            }
+            transcriptRef.current = chunks.join(' ').trim();
+          };
+          rec.onerror = () => {};
+          rec.start();
+          recognitionRef.current = rec;
+        }
+      } catch {
+        recognitionRef.current = null;
+      }
 
       const chosenMime = pickSupportedMimeType();
       const recorder = chosenMime
@@ -142,6 +191,7 @@ export function useVoiceRecorder(options: UseVoiceRecorderOptions) {
       recorder.onstop = () => {
         const durationMs = Math.round(performance.now() - startedAtRef.current);
         const peakDb = peakDbRef.current;
+        const capturedTranscript = transcriptRef.current.trim() || undefined;
         const finalMime = recorder.mimeType || chosenMime || 'audio/webm';
         const blob = new Blob(chunksRef.current, { type: finalMime });
 
@@ -166,6 +216,7 @@ export function useVoiceRecorder(options: UseVoiceRecorderOptions) {
           mimeType: finalMime,
           durationMs,
           peakDb,
+          browserTranscript: capturedTranscript,
         });
       };
 
