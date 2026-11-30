@@ -69,36 +69,41 @@ const COLLOQUIAL_NUMBERS: Array<[RegExp, number]> = [
 ];
 
 const WORKSHOP_ITEMS: Array<{ pattern: RegExp; canonical: string }> = [
-  { pattern: /\bpvc\s*pipes?\b|\bpipes?\b|\bpip\b/i, canonical: 'PVC pipe' },
-  { pattern: /\bvalves?\b|\bvalv\b/i, canonical: 'Valve' },
-  {
-    pattern: /\bspark\s*plug\s*change\b|\bspark\s*plag\s*change\b/i,
-    canonical: 'Spark plug change',
-  },
+  { pattern: /\bpvc\s*pipes?(?:\s*1-?inch)?\b|\bpipes?\b|\bpip\b/i, canonical: 'PVC pipe' },
+  { pattern: /\bbrass\s*elbow\s*valves?\b|\belbow\s*valves?\b|\bvalves?\b|\bvalv\b/i, canonical: 'Valve' },
+  { pattern: /\bspark\s*plug\s*change\b|\bspark\s*plag\s*change\b/i, canonical: 'Spark plug change' },
   { pattern: /\bspark\s*plugs?\b|\bspark\s*plag\b/i, canonical: 'Spark plug' },
-  {
-    pattern: /\bbrake\s*shoe\s*change\b|\bbrek\s*shoe\s*change\b/i,
-    canonical: 'Brake shoe change',
-  },
+  { pattern: /\bbrake\s*shoe\s*change\b|\bbrek\s*shoe\s*change\b/i, canonical: 'Brake shoe change' },
   { pattern: /\bbrake\s*shoes?\b/i, canonical: 'Brake shoe' },
   { pattern: /\bbrake\s*pads?\b|\bbrek\s*pad\b/i, canonical: 'Brake pad' },
   { pattern: /\bclutch\s*wires?\b|\bklach\s*wire\b/i, canonical: 'Clutch wire' },
   { pattern: /\boil\s*change\b|\boil\s*chenj\b/i, canonical: 'Oil change' },
-  { pattern: /\bengine\s*oil\b/i, canonical: 'Engine oil' },
-  {
-    pattern: /\bpuncture\s*repair\b|\bpuncture\b|\bpanchar\b/i,
-    canonical: 'Puncture repair',
-  },
-  { pattern: /\btyre\s*tubes?\b|\btire\s*tubes?\b/i, canonical: 'Tyre tube' },
-  {
-    pattern: /\bchain\s*sprocket(?:\s*tune)?\b/i,
-    canonical: 'Chain sprocket tune',
-  },
-  { pattern: /\bheadlight\s*bulbs?\b|\bbulbs?\b/i, canonical: 'Headlight bulb' },
-  { pattern: /\bcircuit\b|\bsarkit\b/i, canonical: 'Circuit' },
-  { pattern: /\bbattery\s*charge\b|\bbattery\b/i, canonical: 'Battery charge' },
+  { pattern: /\bengine\s*oil(?:\s*1l)?\b/i, canonical: 'Engine oil 1L' },
+  { pattern: /\bpuncture\s*repair\b|\bpuncture\b|\bpanchar\b/i, canonical: 'Puncture repair' },
+  { pattern: /\btyre\s*tubes?\b|\btire\s*tubes?\b|\btubes?\b/i, canonical: 'Tyre tube' },
+  { pattern: /\bchain\s*sprocket(?:\s*tune)?\b/i, canonical: 'Chain sprocket tune' },
+  { pattern: /\bled\s*headlight\s*bulbs?\b|\bheadlight\s*bulbs?\b/i, canonical: 'LED headlight bulb' },
+  { pattern: /\bled\s*bulbs?\b|\bbulbs?\b/i, canonical: 'LED bulb' },
+  { pattern: /\bextension\s*boards?\b/i, canonical: 'Extension board' },
+  { pattern: /\bair\s*filters?\b/i, canonical: 'Air filter' },
+  { pattern: /\bfull\s*(?:bike\s*)?servicing\b|\bservicing\b|\bservice\b/i, canonical: 'Bike servicing' },
+  { pattern: /\bhandle\s*grips?(?:\s*pair)?\b/i, canonical: 'Handle grip pair' },
+  { pattern: /\bfuse\s*kits?\b/i, canonical: 'Fuse kit' },
+  { pattern: /\bbattery\s*charge\b|\bbatter(?:y|ies)\b/i, canonical: 'Battery charge' },
+  { pattern: /\bgrease\s*pack\b|\bgrease\b/i, canonical: 'Grease pack' },
+  { pattern: /\bwaterproof\s*putty\b|\bputty\b/i, canonical: 'Waterproof putty' },
+  { pattern: /\bpaint\s*brush(?:es)?\b/i, canonical: 'Paint brush' },
   { pattern: /\bcement\s*bags?\b|\bcement\b/i, canonical: 'Cement bag' },
-  { pattern: /\bservicing\b|\bservice\b/i, canonical: 'Servicing' },
+  { pattern: /\bmobile\s*chargers?\b|\bchargers?\b/i, canonical: 'Mobile charger' },
+  { pattern: /\bwire\s*coils?\b|\bcables?\b/i, canonical: 'Wire cable' },
+  { pattern: /\bswitch(?:es)?\b|\bsockets?\b/i, canonical: 'Switch & socket' },
+  { pattern: /\bfan\s*(?:repair|capacitor)\b/i, canonical: 'Fan capacitor' },
+  { pattern: /\bhelmets?\b/i, canonical: 'Helmet' },
+  { pattern: /\bgloves?\b/i, canonical: 'Gloves' },
+  { pattern: /\bmirrors?\b/i, canonical: 'Side mirror' },
+  { pattern: /\bhorns?\b/i, canonical: 'Horn' },
+  { pattern: /\bcoolant\b/i, canonical: 'Coolant' },
+  { pattern: /\bcircuit\b|\bsarkit\b/i, canonical: 'Circuit' },
 ];
 
 const QTY_WORDS: Record<string, number> = {
@@ -119,6 +124,128 @@ const QTY_WORDS: Record<string, number> = {
   five: 5,
 };
 
+const NAME_STOPWORDS = new Set([
+  'aaj',
+  'kal',
+  'parso',
+  'nahi',
+  'nahin',
+  'add',
+  'log',
+  'entry',
+  'cash',
+  'upi',
+  'gpay',
+  'phonepe',
+  'paytm',
+  'online',
+  'udhaar',
+  'udhar',
+  'baaki',
+  'baki',
+  'credit',
+  'undo',
+  'delete',
+  'today',
+  'tomorrow',
+  'yesterday',
+  'monday',
+  'tuesday',
+  'wednesday',
+  'thursday',
+  'friday',
+  'saturday',
+  'sunday',
+  'somwar',
+  'mangalwar',
+  'budhwar',
+  'guruwar',
+  'shukrawar',
+  'shaniwar',
+  'raviwar',
+  'amount',
+  'rupaye',
+  'rupees',
+  'rs',
+  'inr',
+  'bill',
+  'khata',
+  'hisaab',
+  'hisab',
+  'total',
+  'summary',
+  'reminder',
+  'reminders',
+  'mila',
+  'aaya',
+  'diya',
+  'liya',
+  'likh',
+  'likho',
+  'de',
+  'kar',
+  'karo',
+  'haaku',
+  'liha',
+  'vandhuchu',
+  'vandhilla',
+  'maadu',
+  'paid',
+  'received',
+  'gave',
+  'given',
+  'settle',
+  'settled',
+  'jama',
+  'chuka',
+  'kitna',
+  'kiska',
+  'kaun',
+  'unka',
+  'uska',
+  'mera',
+  'apna',
+  'sab',
+  'pichla',
+  'last',
+  'new',
+  'ek',
+  'do',
+  'teen',
+  'char',
+  'paanch',
+  'dedh',
+  'dhai',
+  'sawa',
+  'paune',
+  'sau',
+  'hazaar',
+  'hazar',
+  'from',
+  'for',
+  'to',
+  'by',
+  'the',
+  'and',
+  'aur',
+  'with',
+  'change',
+  'galat',
+  'badal',
+  'fix',
+  'correct',
+  'tha',
+  'hai',
+  'hain',
+  'payment',
+  'customer',
+  'walk',
+  'walk-in',
+]);
+
+const ITEM_NOISE_PHRASE_RE =
+  /\b(yaad\s*dilana|reminder|set\s*maadu|likh\s*de|kar\s*de|kar\s*diya|vandhilla|vandhuchu|haaku|liha|mila|aaya|diya|galat\s*hai|jama|chuka)\b/i;
+
 const NEGATION_CLAUSE_RE =
   /\b(vandhilla|illa|nahi|nahin|not|mat|cancelled|galat)\b/i;
 
@@ -126,6 +253,37 @@ const NOISE_INPUT_RE =
   /\[loud|engine\s*noise|drill\s*noise|workshop\s*noise|unintelligible|static\s*noise/i;
 
 let simulatedAudioCursor = 0;
+
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function titleCaseName(raw: string): string {
+  return raw
+    .trim()
+    .split(/\s+/)
+    .map((w) =>
+      /[\u0900-\u0CFF]/.test(w)
+        ? w
+        : w.charAt(0).toUpperCase() + w.slice(1).toLowerCase(),
+    )
+    .join(' ');
+}
+
+function isValidCandidateName(raw: string): boolean {
+  const words = raw
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (words.length === 0 || words.length > 3) return false;
+  if (words.every((w) => NAME_STOPWORDS.has(w.toLowerCase()))) return false;
+  if (NAME_STOPWORDS.has(words[0].toLowerCase())) return false;
+  if (/^\d+$/.test(words[0])) return false;
+  // Reject if all words are known workshop items
+  const joined = words.join(' ');
+  if (WORKSHOP_ITEMS.some((it) => it.pattern.test(joined))) return false;
+  return joined.length >= 2;
+}
 
 function detectLocaleFromText(
   text: string,
@@ -155,12 +313,12 @@ function detectLocaleFromText(
   ).length;
   const hiHits = (
     lower.match(
-      /\b(bhai|ji|ka|ki|ke|ko|ne|likh|de|mila|aaya|udhaar|rupaye|kar|nahi|galat|kal|parso|yaad|dilana|hata|hisaab|bata|chuka|jama|aaj|kiska|bhej|tha|hain|hai|aur|do|ek)\b/g,
+      /\b(bhai|ji|ka|ki|ke|ko|ne|se|likh|de|mila|aaya|udhaar|rupaye|kar|nahi|galat|kal|parso|yaad|dilana|hata|hisaab|bata|chuka|jama|aaj|kiska|bhej|tha|hain|hai|aur|do|ek)\b/g,
     ) ?? []
   ).length;
   const enHits = (
     lower.match(
-      /\b(add|from|for|paid|credit|cash|upi|undo|delete|summary|total|balance|change|correct|reminder|repair|settled)\b/g,
+      /\b(add|from|for|paid|credit|cash|upi|undo|delete|summary|total|balance|change|correct|reminder|repair|settled|received|bought|sold)\b/g,
     ) ?? []
   ).length;
 
@@ -192,7 +350,6 @@ function extractAmountFromClause(clause: string): number | null {
     }
   }
 
-  // Strip item quantities like "2 PVC pipe" before reading rupee amounts
   let scrubbed = clause;
   for (const item of WORKSHOP_ITEMS) {
     const qtyBeforeItem = new RegExp(
@@ -201,6 +358,9 @@ function extractAmountFromClause(clause: string): number | null {
     );
     scrubbed = scrubbed.replace(qtyBeforeItem, ' ');
   }
+
+  // Also ignore small quantities directly before arbitrary item words like "2 cement bag" or "3 kg rice"
+  scrubbed = scrubbed.replace(/\b\d{1,2}\s+(?:kg|g|ltr|l|pcs|pc|pack|packs|x)\b/gi, ' ');
 
   const matches = [...scrubbed.matchAll(/(?:₹|rs\.?\s*)?(\d{1,6})\b/gi)]
     .map((m) => Number(m[1]))
@@ -228,13 +388,13 @@ function detectTransactionTypeFromClause(clause: string): TransactionType | null
   ) {
     return 'UDHAAR_SETTLED';
   }
-  if (/\b(udhaar|udhar|baaki|baki|credit|haaku|liha|khata)\b/i.test(lower)) {
+  if (/\b(udhaar|udhar|baaki|baki|credit|haaku|liha|khata|उधार)\b/i.test(lower)) {
     return 'UDHAAR_GIVEN';
   }
   if (/\b(upi|gpay|phonepe|paytm|online|qr|bhim)\b/i.test(lower)) {
     return 'SALE_UPI';
   }
-  if (/\b(cash|nakad|nagad|vandhuchu)\b/i.test(lower)) {
+  if (/\b(cash|nakad|nagad|vandhuchu|नकद|कैश)\b/i.test(lower)) {
     return 'SALE_CASH';
   }
   return null;
@@ -247,7 +407,6 @@ function detectTransactionType(text: string): TransactionType | null {
     const mode = detectTransactionTypeFromClause(clause);
     if (mode) return mode;
   }
-  // Handle single-clause negation like "Udhaar nahi cash tha" -> look after negation
   const afterNahi = text.split(/\bnahi\b|\bnahin\b|\binstead\b/i).pop() ?? '';
   const afterMode = detectTransactionTypeFromClause(afterNahi);
   if (afterMode) return afterMode;
@@ -287,12 +446,15 @@ function resolveDueDateIso(
 function extractItems(text: string): LineItem[] {
   const items: LineItem[] = [];
   const seen = new Set<string>();
+  let remaining = text;
 
+  // 1. Canonical Indian shop & workshop items
   for (const spec of WORKSHOP_ITEMS) {
     const match = spec.pattern.exec(text);
     if (!match) continue;
-    if (seen.has(spec.canonical)) continue;
-    seen.add(spec.canonical);
+    const key = spec.canonical.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
 
     const before = text.slice(Math.max(0, match.index - 20), match.index).trim();
     const prevWord = before.split(/\s+/).pop()?.toLowerCase() ?? '';
@@ -303,6 +465,73 @@ function extractItems(text: string): LineItem[] {
       qty = QTY_WORDS[prevWord];
     }
     items.push({ name: spec.canonical, qty });
+    remaining = remaining.replace(new RegExp(spec.pattern.source, 'gi'), ' ');
+  }
+
+  // 2. Dynamic item extraction from "for <item>" or secondary comma/"aur"/"and" item clauses
+  const candidatePhrases: string[] = [];
+  const forMatch = /\b(?:for|bought|sold|item|items)\s+([^,.;]+(?:\s+(?:aur|and)\s+[^,.;]+)*)/i.exec(
+    remaining,
+  );
+  if (forMatch?.[1]) {
+    candidatePhrases.push(...forMatch[1].split(/\b(?:aur|and|&)\b|,/i));
+  }
+
+  const rawClauses = text.split(/[,.;]+/).slice(1);
+  for (const clause of rawClauses) {
+    if (ITEM_NOISE_PHRASE_RE.test(clause)) continue;
+    if (WEEKDAY_ALIASES.some(([re]) => re.test(clause))) continue;
+    if (/\b(aaj|kal|parso|tomorrow|nalle|naalai|udya)\b/i.test(clause)) continue;
+    candidatePhrases.push(...clause.split(/\b(?:aur|and|&)\b/i));
+  }
+
+  for (const rawPhrase of candidatePhrases) {
+    let clean = rawPhrase.trim();
+    if (!clean) continue;
+
+    // Strip already-extracted canonical items & payment/amount words
+    for (const spec of WORKSHOP_ITEMS) {
+      clean = clean.replace(new RegExp(spec.pattern.source, 'gi'), ' ');
+    }
+    clean = clean
+      .replace(/(?:₹|rs\.?\s*)\d+/gi, ' ')
+      .replace(
+        /\b(cash|upi|gpay|phonepe|paytm|udhaar|udhar|baaki|credit|rupaye|rupees|mila|aaya|diya|liya|paid|received|from|via|kar|de|likh|haaku|liha|vandhuchu)\b/gi,
+        ' ',
+      )
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    if (!clean || clean.length < 3 || clean.length > 40) continue;
+
+    // Extract leading qty like "2 helmet" or "do packet"
+    let qty = 1;
+    const qtyMatch = /^(\d{1,2}|ek|do|teen|char|paanch|one|two|three|four|five)\s+(.+)$/i.exec(
+      clean,
+    );
+    if (qtyMatch) {
+      const qTok = qtyMatch[1].toLowerCase();
+      qty = /^\d+$/.test(qTok) ? Math.max(1, Number(qTok)) : (QTY_WORDS[qTok] ?? 1);
+      clean = qtyMatch[2].trim();
+    }
+
+    const words = clean.split(/\s+/).filter(Boolean);
+    if (
+      words.length === 0 ||
+      words.length > 4 ||
+      words.every((w) => NAME_STOPWORDS.has(w.toLowerCase())) ||
+      /^\d+$/.test(clean)
+    ) {
+      continue;
+    }
+
+    const formatted =
+      clean.charAt(0).toUpperCase() + clean.slice(1).toLowerCase();
+    const key = formatted.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      items.push({ name: formatted, qty });
+    }
   }
 
   return items;
@@ -316,7 +545,7 @@ function extractCandidateCustomerName(
   customerName: string | null;
   ambiguousNames: string[];
 } {
-  // 1. Check direct roster hits or stems inside the sentence
+  // 1. Check direct roster hits or aliases anywhere in the sentence
   const directHits: CustomerDTO[] = [];
   const lowerText = text.toLowerCase();
   const normText = normalizeIndianName(text);
@@ -326,10 +555,16 @@ function extractCandidateCustomerName(
     const matched = names.some((alias) => {
       const rawAlias = alias.trim().toLowerCase();
       const normAlias = normalizeIndianName(alias);
-      if (rawAlias.length >= 3 && new RegExp(`\\b${escapeRegex(rawAlias)}\\b`, 'i').test(lowerText)) {
+      if (
+        rawAlias.length >= 3 &&
+        new RegExp(`\\b${escapeRegex(rawAlias)}\\b`, 'i').test(lowerText)
+      ) {
         return true;
       }
-      if (normAlias.length >= 3 && new RegExp(`\\b${escapeRegex(normAlias)}\\b`, 'i').test(normText)) {
+      if (
+        normAlias.length >= 3 &&
+        new RegExp(`\\b${escapeRegex(normAlias)}\\b`, 'i').test(normText)
+      ) {
         return true;
       }
       return false;
@@ -354,44 +589,48 @@ function extractCandidateCustomerName(
     };
   }
 
-  // 2. Extract spoken proper name patterns like "Patil sahebancha", "Vikram bhai ka", "from Amit"
-  const patilMatch = /^([A-Za-z]{2,20})\s+sahebancha\b/i.exec(text.trim());
+  // 2. Marathi "Patil sahebancha" pattern
+  const trimmed = text.trim();
+  const patilMatch = /\b([A-Za-z]{2,20})\s+sahebancha\b/i.exec(trimmed);
   let spokenName: string | null = patilMatch
-    ? `${patilMatch[1].charAt(0).toUpperCase()}${patilMatch[1].slice(1).toLowerCase()} Saheb`
+    ? `${titleCaseName(patilMatch[1])} Saheb`
     : null;
 
+  // 3. Broad Indian & English name extraction patterns
   const patterns: RegExp[] = [
-    /^([A-Za-z]+(?:\s+(?:bhai|bhaiya|ji|anna|saheb|sahab|sir))?)(?:\s+|-)(?:ge|ku|ka|ki|ke|ko|ne|cha)\b/i,
-    /\bfrom\s+([A-Za-z]{2,18}(?:\s+[A-Za-z]{2,18})?)(?=\s+(?:for|on|cash|upi|via|paid|$))/i,
-    /\b(?:for|to)\s+([A-Za-z]{2,18})\s+(?:paid|cash|upi|udhaar|credit)/i,
+    // "Vikram Singh ka / se / ko / ne / ki / ke / ge / ku / cha"
+    /\b([A-Za-z\u0900-\u097F]{2,18}(?:\s+(?:bhai|bhaiya|ji|anna|saheb|sahab|sir|[A-Za-z\u0900-\u097F]{2,18}))?)(?:\s+|-)(?:ge|ku|ka|ki|ke|ko|ne|se|cha|का|की|के|को|ने|से)\b/i,
+    // "from Vikram Singh" / "by Amit"
+    /\b(?:from|by|customer)\s+([A-Za-z]{2,18}(?:\s+[A-Za-z]{2,18})?)(?=\s+(?:for|on|of|via|paid|gave|cash|upi|udhaar|credit|rs|rupees|₹|\d|$)|[,.;]|$)/i,
+    // "for Mohan paid / 500" or "to Priya"
+    /\b(?:for|to)\s+([A-Za-z]{2,18}(?:\s+[A-Za-z]{2,18})?)(?=\s+(?:paid|gave|cash|upi|udhaar|credit|\d)|[,.;]|$)/i,
+    // "Mohan paid 500" / "Priya gave 400"
+    /\b([A-Za-z]{2,18}(?:\s+[A-Za-z]{2,18})?)\s+(?:paid|gave|bought|took)\b/i,
+    // Leading "<Name> <amount> ..." e.g. "Rahul 500 cash" or "Vikram Singh 600 udhaar"
+    /^([A-Za-z]{2,18}(?:\s+(?:bhai|bhaiya|ji|anna|saheb|sir|[A-Z][a-z]{2,16}))?)\s+(?:₹?\d{1,6}|sawa|dedh|dhai|paune|sade)\b/i,
+    // Trailing "<amount> <mode> <Name>" e.g. "500 cash Mohan"
+    /\b(?:cash|upi|udhaar|udhar|credit|rupaye|rupees|rs)\s+(?:from|for|to|by)?\s*([A-Za-z]{2,18})\s*$/i,
   ];
 
   if (!spokenName) {
     for (const pat of patterns) {
-      const m = pat.exec(text.trim());
-      if (m && m[1]) {
+      // Iterate over matches in case the first match is a stopword like "Aaj ka" or "Monday ko"
+      const globalPat = new RegExp(pat.source, pat.flags.includes('g') ? pat.flags : `${pat.flags}g`);
+      for (const m of trimmed.matchAll(globalPat)) {
+        if (!m[1]) continue;
         const raw = m[1].replace(/-(?:ge|ku)$/i, '').trim();
-        const lower = raw.toLowerCase();
-        if (
-          ![
-            'aaj',
-            'kal',
-            'nahi',
-            'add',
-            'cash',
-            'upi',
-            'udhaar',
-            'undo',
-            'today',
-          ].includes(lower)
-        ) {
-          spokenName = raw
-            .split(/\s+/)
-            .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
-            .join(' ');
+        // Trim leading stopwords (e.g., "Add 250 cash from Amit")
+        const words = raw.split(/\s+/).filter(Boolean);
+        while (words.length > 0 && NAME_STOPWORDS.has(words[0].toLowerCase())) {
+          words.shift();
+        }
+        const cleaned = words.join(' ');
+        if (cleaned && isValidCandidateName(cleaned)) {
+          spokenName = titleCaseName(cleaned);
           break;
         }
       }
+      if (spokenName) break;
     }
   }
 
@@ -416,10 +655,6 @@ function extractCandidateCustomerName(
   }
 
   return { customerId: null, customerName: spokenName, ambiguousNames: [] };
-}
-
-function escapeRegex(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 function formatLocalizedReply(params: {
@@ -594,10 +829,7 @@ export function extractVoiceTurnWithDemoNlu(
   let demoNote = 'Local Prototype Demo AI active (GEMINI_API_KEY not set)';
 
   if (input.mode === 'audio') {
-    if (
-      typeof input.clientNoiseDb === 'number' &&
-      input.clientNoiseDb < -54
-    ) {
+    if (typeof input.clientNoiseDb === 'number' && input.clientNoiseDb < -54) {
       const cfg = getLocaleConfig(ctx.shop.defaultLanguage);
       return {
         extracted: {
@@ -629,7 +861,7 @@ export function extractVoiceTurnWithDemoNlu(
     } else {
       textInput = chooseSimulatedTranscript(ctx);
       demoNote =
-        'Simulated mic transcript via Prototype Demo Engine (GEMINI_API_KEY not set)';
+        'Simulated mic clip via Prototype Demo Engine (speech recognition unavailable or silent — GEMINI_API_KEY not set)';
     }
   } else {
     textInput = input.textInput.trim();
@@ -739,7 +971,7 @@ export function extractVoiceTurnWithDemoNlu(
 
   // 5. QUERY_SUMMARY
   if (
-    /\b(hisaab|hisab|summary|kitna\s+cash|kitna\s+udhaar|aaj\s+ka\s+total|total\s+balance|how\s+much)\b/i.test(
+    /\b(hisaab|hisab|summary|analytics|chart|graph|kitna\s+cash|kitna\s+udhaar|aaj\s+ka\s+total|total\s+balance|how\s+much)\b/i.test(
       lower,
     )
   ) {
@@ -772,7 +1004,7 @@ export function extractVoiceTurnWithDemoNlu(
       lower,
     ) &&
     (/\b(nahi|galat|badal|badlo|change|fix|correct)\b/i.test(lower) ||
-      !/\b(likh|haaku|liha|add|mila|aaya)\b/i.test(lower));
+      !/\b(likh|haaku|liha|add|mila|aaya|se\b|from\b)\b/i.test(lower));
 
   if (looksLikeCorrection && ctx.lastActiveTx) {
     const newAmount = extractAmount(textInput);
@@ -821,7 +1053,6 @@ export function extractVoiceTurnWithDemoNlu(
   const dueDate = resolveDueDateIso(textInput, ctx.todayIst, ctx.dayNameIst);
   const items = extractItems(textInput);
 
-  // Ambiguous customer disambiguation (e.g. "Raj")
   if (customerMatch.ambiguousNames.length > 1) {
     return {
       extracted: {
@@ -845,7 +1076,6 @@ export function extractVoiceTurnWithDemoNlu(
     };
   }
 
-  // Missing payment mode or missing amount -> Clarification guardrail
   if (!txType || !amount) {
     const custLabel = customerMatch.customerName || 'Customer';
     const options = !txType
@@ -878,7 +1108,6 @@ export function extractVoiceTurnWithDemoNlu(
     };
   }
 
-  // Settlement detection: explicit UDHAAR_SETTLED OR customer has active udhaar & paid via UPI/cash without "udhaar likh"
   const matchedCustomerObj = customerMatch.customerId
     ? ctx.customers.find((c) => c.id === customerMatch.customerId)
     : undefined;

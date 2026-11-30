@@ -15,7 +15,7 @@ export function ClarificationCard({
   return (
     <section
       aria-label="Clarification Needed"
-      className="mx-3 mt-3 rounded-2xl border-2 border-amber-500 bg-amber-50 p-3.5 shadow-sm"
+      className="rounded-2xl border-2 border-amber-500 bg-amber-50 p-3.5 shadow-sm"
     >
       <div className="flex items-start gap-2.5">
         <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-amber-500 text-white">

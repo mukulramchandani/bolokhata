@@ -5,6 +5,7 @@ import {
   Loader2,
   Play,
   Send,
+  Sparkles,
 } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
 import type { DemoPresetId, RuntimeCapabilities } from '../../shared/types';
@@ -27,25 +28,25 @@ const PRIMARY_PRESETS: Array<{
   {
     id: 'hinglish_udhaar',
     title: '1. Hinglish Udhaar',
-    hint: 'Raju ₹450 · Monday due',
+    hint: 'Raju · 2x PVC pipe, Valve · ₹450',
     tone: 'border-orange-300 bg-orange-50/70 text-orange-950 hover:bg-orange-100',
   },
   {
     id: 'kanglish_udhaar',
     title: '2. Kanglish Udhaar',
-    hint: 'Suresh ₹250 · Nalle due',
+    hint: 'Suresh · Spark plug · ₹250',
     tone: 'border-amber-300 bg-amber-50/70 text-amber-950 hover:bg-amber-100',
   },
   {
     id: 'noisy_workshop',
     title: '3. Noisy Workshop',
-    hint: 'Engine noise guard',
+    hint: 'Engine noise guard test',
     tone: 'border-rose-300 bg-rose-50/70 text-rose-950 hover:bg-rose-100',
   },
   {
     id: 'spoken_correction',
     title: '4. Fix Amount -> ₹550',
-    hint: 'Voice patch last entry',
+    hint: 'Patch latest entry via voice',
     tone: 'border-sky-300 bg-sky-50/70 text-sky-950 hover:bg-sky-100',
   },
 ];
@@ -55,9 +56,15 @@ const EXTRA_SCENARIOS: Array<{
   label: string;
 }> = [
   { id: 'clarify_ambiguous', label: 'Clarify Mode (₹300)' },
-  { id: 'settle_udhaar', label: 'Settle Udhaar (₹850)' },
-  { id: 'tamil_cash', label: 'Tamil Cash (₹350)' },
+  { id: 'settle_udhaar', label: 'Settle Sharma ₹850' },
+  { id: 'tamil_cash', label: 'Tamil Brake Shoe ₹350' },
   { id: 'daily_summary', label: 'Today Hisaab' },
+];
+
+const QUICK_PHRASE_EXAMPLES = [
+  'Amit se 250 cash mila, helmet',
+  'Vikram Singh ko 600 udhaar, 2 cement bag',
+  'Deepak se 650 UPI mila, 2 LED bulb aur 1 extension board',
 ];
 
 export function DemoPresetsBar({
@@ -81,7 +88,7 @@ export function DemoPresetsBar({
   };
 
   return (
-    <section className="mx-3 mt-3 rounded-2xl border-[1.5px] border-slate-300 bg-white shadow-xs">
+    <section className="rounded-2xl border-[1.5px] border-slate-300 bg-white shadow-xs">
       <button
         type="button"
         onClick={() => setExpanded((v) => !v)}
@@ -90,7 +97,7 @@ export function DemoPresetsBar({
         <div className="flex items-center gap-2">
           <span className="inline-flex h-2 w-2 rounded-full bg-orange-500" />
           <span className="text-xs font-extrabold tracking-wide text-slate-800 uppercase">
-            Judge Demo Presets &amp; Voice Simulator
+            Demo Presets &amp; Voice Simulator
           </span>
         </div>
         {expanded ? (
@@ -101,14 +108,14 @@ export function DemoPresetsBar({
       </button>
 
       {expanded && (
-        <div className="space-y-2.5 border-t border-slate-200 p-2.5">
+        <div className="space-y-2.5 border-t border-slate-200 p-3">
           {capabilities && isPrototype && (
             <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50/70 px-2.5 py-2 text-[11px] font-semibold text-amber-950">
               <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-700" />
               <span>
-                <strong>GEMINI_API_KEY not set:</strong> running built-in local
-                prototype NLU &amp; SQL demo data — every preset, clarification,
-                and custom voice phrase works offline without API keys.
+                <strong>Prototype Mode (No API Key):</strong> Every customer
+                name, item bought/sold, clarification &amp; analytics update works
+                via built-in local NLU + SQLite.
               </span>
             </div>
           )}
@@ -173,7 +180,7 @@ export function DemoPresetsBar({
               value={commandInput}
               onChange={(e) => setCommandInput(e.target.value)}
               disabled={disabled || isSubmittingText}
-              placeholder='Try: "Amit se 250 cash mila" or "Undo kar"'
+              placeholder='Try: "Amit se 250 cash mila, helmet"'
               aria-label="Test any voice command as text"
               className="min-h-[42px] min-w-0 flex-1 rounded-xl border border-slate-300 bg-slate-50 px-3 text-xs font-semibold text-slate-900 placeholder:text-slate-400 focus:border-orange-500 focus:bg-white focus:outline-none"
             />
@@ -190,6 +197,27 @@ export function DemoPresetsBar({
               <span>Run</span>
             </button>
           </form>
+
+          {/* Click-to-Try Specific Item Examples */}
+          <div className="space-y-1">
+            <div className="flex items-center gap-1 text-[10px] font-bold tracking-wide text-slate-500 uppercase">
+              <Sparkles className="h-3 w-3 text-orange-500" />
+              <span>Tap to simulate specific items</span>
+            </div>
+            <div className="flex flex-wrap gap-1">
+              {QUICK_PHRASE_EXAMPLES.map((phrase) => (
+                <button
+                  key={phrase}
+                  type="button"
+                  disabled={disabled || isSubmittingText}
+                  onClick={() => onRunTextCommand(phrase)}
+                  className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-left text-[10px] font-semibold text-slate-700 transition hover:border-orange-300 hover:bg-orange-50/70 disabled:opacity-50"
+                >
+                  “{phrase}”
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
       )}
     </section>

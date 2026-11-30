@@ -1,4 +1,11 @@
-import { CalendarClock, MessageCircle, Pencil } from 'lucide-react';
+import {
+  CalendarClock,
+  CheckCircle2,
+  Loader2,
+  MessageCircle,
+  Pencil,
+  Phone,
+} from 'lucide-react';
 import { formatIstDueBadge, formatRelativeTimeIst } from '../../shared/date';
 import { getLocaleConfig } from '../../shared/languages';
 import type { TransactionDTO } from '../../shared/types';
@@ -8,14 +15,18 @@ interface LedgerCardProps {
   transaction: TransactionDTO;
   todayIst: string;
   isHighlighted: boolean;
+  isSettling: boolean;
   onEdit: (tx: TransactionDTO) => void;
+  onSettle: (tx: TransactionDTO) => void;
 }
 
 export function LedgerCard({
   transaction,
   todayIst,
   isHighlighted,
+  isSettling,
   onEdit,
+  onSettle,
 }: LedgerCardProps) {
   const isUndone = transaction.status === 'UNDONE';
   const isSettled = transaction.status === 'SETTLED';
@@ -44,7 +55,7 @@ export function LedgerCard({
       case 'SALE_UPI':
         return {
           label: 'UPI PAID',
-          cls: 'bg-emerald-100 text-emerald-800 border-emerald-200',
+          cls: 'bg-sky-100 text-sky-800 border-sky-200',
         };
       case 'UDHAAR_SETTLED':
         return {
@@ -75,91 +86,108 @@ export function LedgerCard({
 
   return (
     <article
-      className={`rounded-2xl border-[1.5px] border-slate-300 bg-white p-3.5 shadow-xs transition-all ${leftBorderCls} ${
+      className={`flex flex-col justify-between rounded-2xl border-[1.5px] border-slate-300 bg-white p-3.5 shadow-xs transition-all hover:shadow-sm ${leftBorderCls} ${
         isHighlighted ? 'ring-2 ring-orange-400 ring-offset-1' : ''
       }`}
     >
-      {/* Top Row: Customer + Time + Status Pill */}
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <div className="flex items-center gap-1.5">
-            <h3
-              className={`truncate text-base font-extrabold text-slate-900 ${
-                isUndone ? 'line-through' : ''
-              }`}
+      <div>
+        {/* Top Row: Customer + Time + Status Pill */}
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <h3
+                className={`truncate text-base font-extrabold text-slate-900 ${
+                  isUndone ? 'line-through' : ''
+                }`}
+              >
+                {transaction.customerName}
+              </h3>
+              <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-500">
+                {localeShort}
+              </span>
+            </div>
+            <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs font-semibold text-slate-500">
+              <span>{formatRelativeTimeIst(transaction.createdAt)}</span>
+              {transaction.customerPhone ? (
+                <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-1.5 py-0.5 font-mono text-[11px] font-bold text-emerald-800">
+                  <Phone className="h-3 w-3" />
+                  {transaction.customerPhone}
+                </span>
+              ) : (
+                !isUndone && (
+                  <button
+                    type="button"
+                    onClick={() => onEdit(transaction)}
+                    className="inline-flex items-center gap-0.5 text-[11px] font-bold text-orange-700 hover:underline"
+                  >
+                    + Add WhatsApp No.
+                  </button>
+                )
+              )}
+            </div>
+          </div>
+
+          <div className="flex shrink-0 flex-col items-end gap-1">
+            <span
+              className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-extrabold tracking-wide ${statusBadge.cls}`}
             >
-              {transaction.customerName}
-            </h3>
-            <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-500">
-              {localeShort}
+              {statusBadge.label}
             </span>
           </div>
-          <p className="text-xs font-semibold text-slate-500">
-            {formatRelativeTimeIst(transaction.createdAt)}
-            {transaction.customerPhone ? ` · ${transaction.customerPhone}` : ''}
-          </p>
         </div>
 
-        <div className="flex shrink-0 flex-col items-end gap-1">
-          <span
-            className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-extrabold tracking-wide ${statusBadge.cls}`}
-          >
-            {statusBadge.label}
-          </span>
-        </div>
-      </div>
-
-      {/* Middle Row: Oversized Amount + Due Badge */}
-      <div className="mt-2.5 flex flex-wrap items-baseline justify-between gap-2">
-        <div
-          className={`text-2xl font-extrabold tracking-tight tabular-nums ${
-            isUndone
-              ? 'text-slate-400 line-through'
-              : isActiveUdhaar
-                ? 'text-amber-900'
-                : 'text-slate-900'
-          }`}
-        >
-          {formatInr(transaction.totalAmount)}
-        </div>
-
-        {dueBadge && (
-          <span
-            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-extrabold ${
-              dueBadge.isOverdueOrDue
-                ? 'bg-red-100 text-red-800 ring-1 ring-red-300'
-                : 'bg-amber-50 text-amber-800 ring-1 ring-amber-200'
+        {/* Middle Row: Oversized Amount + Due Badge */}
+        <div className="mt-2.5 flex flex-wrap items-baseline justify-between gap-2">
+          <div
+            className={`text-2xl font-extrabold tracking-tight tabular-nums ${
+              isUndone
+                ? 'text-slate-400 line-through'
+                : isActiveUdhaar
+                  ? 'text-amber-900'
+                  : 'text-slate-900'
             }`}
           >
-            <CalendarClock className="h-3 w-3" />
-            {dueBadge.label}
-          </span>
+            {formatInr(transaction.totalAmount)}
+          </div>
+
+          {dueBadge && (
+            <span
+              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-extrabold ${
+                dueBadge.isOverdueOrDue
+                  ? 'bg-red-100 text-red-800 ring-1 ring-red-300'
+                  : 'bg-amber-50 text-amber-800 ring-1 ring-amber-200'
+              }`}
+            >
+              <CalendarClock className="h-3 w-3" />
+              {dueBadge.label}
+            </span>
+          )}
+        </div>
+
+        {/* Itemized Tags */}
+        {transaction.items.length > 0 && (
+          <div className="mt-2.5 flex flex-wrap gap-1.5">
+            {transaction.items.map((item, idx) => (
+              <span
+                key={`${transaction.id}-item-${idx}`}
+                className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 px-2 py-0.5 text-xs font-semibold text-slate-700"
+              >
+                {item.qty && item.qty > 0 ? `${item.qty}× ` : ''}
+                {item.name}
+              </span>
+            ))}
+          </div>
         )}
       </div>
 
-      {/* Itemized Tags */}
-      {transaction.items.length > 0 && (
-        <div className="mt-2 flex flex-wrap gap-1.5">
-          {transaction.items.map((item, idx) => (
-            <span
-              key={`${transaction.id}-item-${idx}`}
-              className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 px-2 py-0.5 text-xs font-semibold text-slate-700"
-            >
-              {item.qty && item.qty > 0 ? `${item.qty}× ` : ''}
-              {item.name}
-            </span>
-          ))}
-        </div>
-      )}
-
       {/* Action Row */}
       {!isUndone && (
-        <div className="mt-3 flex items-center gap-2 border-t border-slate-100 pt-2.5">
+        <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-2.5">
           <a
             href={transaction.whatsappUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl bg-[#16A34A] px-3.5 text-sm font-extrabold text-white shadow-xs transition hover:bg-green-700 active:scale-[0.98]"
+            className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#16A34A] px-3 text-xs font-extrabold text-white shadow-xs transition hover:bg-green-700 active:scale-[0.98]"
           >
             <MessageCircle className="h-4 w-4 shrink-0" />
             <span>
@@ -167,13 +195,29 @@ export function LedgerCard({
             </span>
           </a>
 
+          {isActiveUdhaar && (
+            <button
+              type="button"
+              disabled={isSettling}
+              onClick={() => onSettle(transaction)}
+              className="inline-flex h-[40px] items-center justify-center gap-1 rounded-xl border-[1.5px] border-emerald-400 bg-emerald-50 px-2.5 text-xs font-extrabold text-emerald-800 transition hover:bg-emerald-100 active:scale-95 disabled:opacity-55"
+            >
+              {isSettling ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <CheckCircle2 className="h-3.5 w-3.5" />
+              )}
+              <span>Mark Paid</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => onEdit(transaction)}
             aria-label={`Edit ${transaction.customerName} transaction`}
-            className="inline-flex h-[44px] min-w-[48px] items-center justify-center gap-1 rounded-xl border-[1.5px] border-slate-300 bg-slate-50 px-3 text-xs font-bold text-slate-700 transition hover:bg-slate-100 active:scale-95"
+            className="inline-flex h-[40px] items-center justify-center gap-1 rounded-xl border-[1.5px] border-slate-300 bg-slate-50 px-3 text-xs font-bold text-slate-700 transition hover:bg-slate-100 active:scale-95"
           >
-            <Pencil className="h-4 w-4" />
+            <Pencil className="h-3.5 w-3.5" />
             <span>Edit</span>
           </button>
         </div>

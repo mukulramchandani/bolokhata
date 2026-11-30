@@ -139,6 +139,18 @@ export class MemoryLedgerRepository implements LedgerRepository {
     };
   }
 
+  async updateCustomerPhone(
+    shopId: string,
+    customerId: string,
+    phone: string | null,
+  ): Promise<void> {
+    const store = getOrInitStore(shopId);
+    const customer = store.customers.find((c) => c.id === customerId);
+    if (customer) {
+      customer.phone = phone;
+    }
+  }
+
   async getShopStats(shopId: string, todayIst: string): Promise<ShopStatsDTO> {
     const store = getOrInitStore(shopId);
     let todayCash = 0;

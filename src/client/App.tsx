@@ -4,7 +4,9 @@ import { getTodayIstIso } from '../shared/date';
 import { getLocaleConfig } from '../shared/languages';
 import type {
   ClarificationDTO,
+  CustomerDTO,
   DemoPresetId,
+  LineItem,
   ReminderItemDTO,
   RuntimeCapabilities,
   ShopDTO,
@@ -14,13 +16,14 @@ import type {
   TransactionType,
   VoiceTurnResponse,
 } from '../shared/types';
+import { AnalyticsPanel } from './components/AnalyticsPanel';
 import { ClarificationCard } from './components/ClarificationCard';
 import { DemoPresetsBar } from './components/DemoPresetsBar';
-import { EditTransactionModal } from './components/EditTransactionModal';
 import { HeaderBar } from './components/HeaderBar';
 import { LedgerList } from './components/LedgerList';
 import { ReminderSheet } from './components/ReminderSheet';
 import { StatsStrip } from './components/StatsStrip';
+import { TransactionFormModal } from './components/TransactionFormModal';
 import { UndoToast } from './components/UndoToast';
 import { VoiceDock, type VoiceUiState } from './components/VoiceDock';
 import { VoiceTranscriptBanner } from './components/VoiceTranscriptBanner';
@@ -30,6 +33,7 @@ import { type RecordedClip, useVoiceRecorder } from './hooks/useVoiceRecorder';
 import {
   ApiRequestError,
   clearMemorySnapshot,
+  createTransaction,
   fetchBootstrap,
   hydrateDemoShop,
   loadMemorySnapshot,
@@ -40,6 +44,7 @@ import {
   sendDemoPreset,
   sendVoiceText,
   sendVoiceTurn,
+  settleTransaction,
   undoTransaction,
   updateShopUpi,
 } from './lib/api';
@@ -54,6 +59,7 @@ export function App() {
   const [stats, setStats] = useState<ShopStatsDTO | null>(null);
   const [transactions, setTransactions] = useState<TransactionDTO[]>([]);
   const [dueReminders, setDueReminders] = useState<ReminderItemDTO[]>([]);
+  const [customers, setCustomers] = useState<CustomerDTO[]>([]);
   const [detectedLanguage, setDetectedLanguage] =
     useState<SupportedLocale>('hi-IN');
 
@@ -70,8 +76,13 @@ export function App() {
   const [highlightSummary, setHighlightSummary] = useState(false);
 
   const [reminderSheetOpen, setReminderSheetOpen] = useState(false);
-  const [editingTx, setEditingTx] = useState<TransactionDTO | null>(null);
-  const [isSavingEdit, setIsSavingEdit] = useState(false);
+  const [modalState, setModalState] = useState<
+    | { open: false }
+    | { open: true; mode: 'create'; tx?: null }
+    | { open: true; mode: 'edit'; tx: TransactionDTO }
+  >({ open: false });
+  const [isSavingForm, setIsSavingForm] = useState(false);
+  const [settlingTxId, setSettlingTxId] = useState<string | null>(null);
   const [isUndoing, setIsUndoing] = useState(false);
   const [isResetting, setIsResetting] = useState(false);
   const [activePreset, setActivePreset] = useState<DemoPresetId | null>(null);
@@ -107,6 +118,7 @@ export function App() {
     setStats(data.stats);
     setTransactions(data.transactions);
     setDueReminders(data.dueReminders);
+    setCustomers(data.customers);
     setDetectedLanguage(data.shop.defaultLanguage);
   }, []);
 
@@ -140,6 +152,9 @@ export function App() {
       setDetectedLanguage(res.detectedLanguage);
       setStats(res.updatedStats);
       setDueReminders(res.reminders);
+      if (res.customers) {
+        setCustomers(res.customers);
+      }
 
       if (res.memorySnapshot) {
         saveMemorySnapshot(SHOP_ID, res.memorySnapshot);
@@ -157,6 +172,7 @@ export function App() {
               setTransactions(boot.transactions);
               setStats(boot.stats);
               setDueReminders(boot.dueReminders);
+              setCustomers(boot.customers);
             })
             .catch(() => {});
         }
@@ -325,7 +341,6 @@ export function App() {
   }, [isRecording]);
 
   const handleMicPress = () => {
-    // Synchronously unlock browser audio inside user gesture
     unlockAudio();
 
     if (isRecording) {
@@ -415,6 +430,7 @@ export function App() {
       setStats(res.stats);
       setTransactions(res.transactions);
       setDueReminders(res.dueReminders);
+      if (res.customers) setCustomers(res.customers);
       clearUndoWindow();
       setUiState('SPEAKING');
       await playReply({
@@ -433,34 +449,78 @@ export function App() {
     }
   };
 
-  const handleSaveManualEdit = async (payload: {
-    txId: string;
+  const handleSaveFormModal = async (payload: {
+    txId?: string;
     customerName: string;
+    customerPhone: string | null;
     totalAmount: number;
     type: TransactionType;
     dueDate: string | null;
+    items: LineItem[];
   }) => {
-    setIsSavingEdit(true);
+    setIsSavingForm(true);
     try {
-      const res = await patchTransaction(payload.txId, {
-        shopId: SHOP_ID,
-        customerName: payload.customerName,
-        totalAmount: payload.totalAmount,
-        type: payload.type,
-        dueDate: payload.dueDate,
-      });
+      const res = payload.txId
+        ? await patchTransaction(payload.txId, {
+            shopId: SHOP_ID,
+            customerName: payload.customerName,
+            customerPhone: payload.customerPhone,
+            totalAmount: payload.totalAmount,
+            type: payload.type,
+            dueDate: payload.dueDate,
+            items: payload.items,
+          })
+        : await createTransaction({
+            shopId: SHOP_ID,
+            customerName: payload.customerName,
+            customerPhone: payload.customerPhone,
+            totalAmount: payload.totalAmount,
+            type: payload.type,
+            dueDate: payload.dueDate,
+            items: payload.items,
+            detectedLanguage,
+          });
+
       if (res.memorySnapshot) saveMemorySnapshot(SHOP_ID, res.memorySnapshot);
       setStats(res.stats);
       setTransactions(res.transactions);
       setDueReminders(res.dueReminders);
+      if (res.customers) setCustomers(res.customers);
       setHighlightedTxId(res.transaction.id);
-      setEditingTx(null);
+      setModalState({ open: false });
     } catch (err) {
       setBannerError(
-        err instanceof Error ? err.message : 'Failed to save changes.',
+        err instanceof Error ? err.message : 'Failed to save entry.',
       );
     } finally {
-      setIsSavingEdit(false);
+      setIsSavingForm(false);
+    }
+  };
+
+  const handleSettleTransaction = async (tx: TransactionDTO) => {
+    if (settlingTxId) return;
+    unlockAudio();
+    setSettlingTxId(tx.id);
+    try {
+      const res = await settleTransaction(tx.id, SHOP_ID);
+      if (res.memorySnapshot) saveMemorySnapshot(SHOP_ID, res.memorySnapshot);
+      setStats(res.stats);
+      setTransactions(res.transactions);
+      setDueReminders(res.dueReminders);
+      if (res.customers) setCustomers(res.customers);
+      setHighlightedTxId(res.transaction.id);
+      await playReply({
+        audioBase64: res.ttsAudioBase64,
+        mimeType: res.ttsMimeType,
+        fallbackText: res.spokenReply,
+        locale: tx.detectedLanguage,
+      });
+    } catch (err) {
+      setBannerError(
+        err instanceof Error ? err.message : 'Failed to settle udhaar.',
+      );
+    } finally {
+      setSettlingTxId(null);
     }
   };
 
@@ -496,6 +556,7 @@ export function App() {
       setStats(data.stats);
       setTransactions(data.transactions);
       setDueReminders(data.dueReminders);
+      setCustomers(data.customers);
       setDetectedLanguage(data.shop.defaultLanguage);
       setUiState('IDLE');
     } catch (err) {
@@ -521,128 +582,177 @@ export function App() {
   const todayIst = stats?.todayIst || getTodayIstIso();
 
   return (
-    <div className="min-h-dvh bg-slate-200">
-      {/* Sunlight-Readable Handheld Mobile Frame */}
-      <div className="relative mx-auto min-h-dvh w-full max-w-[460px] bg-[#F8FAFC] md:border-x md:border-slate-300 md:shadow-2xl">
-        <HeaderBar
-          shop={shop}
-          capabilities={capabilities}
-          detectedLanguage={detectedLanguage}
-          dueTodayCount={stats?.dueTodayCount ?? 0}
-          isOnline={isOnline}
-          queuedCount={queuedCount}
-          isSyncing={isSyncing}
-          isResetting={isResetting}
-          onOpenReminders={() => setReminderSheetOpen(true)}
-          onSyncNow={() => drainQueue()}
-          onResetDemo={handleResetDemo}
-        />
+    <div className="min-h-dvh bg-[#F1F5F9]">
+      <HeaderBar
+        shop={shop}
+        capabilities={capabilities}
+        detectedLanguage={detectedLanguage}
+        dueTodayCount={stats?.dueTodayCount ?? 0}
+        isOnline={isOnline}
+        queuedCount={queuedCount}
+        isSyncing={isSyncing}
+        isResetting={isResetting}
+        onAddTransaction={() => setModalState({ open: true, mode: 'create' })}
+        onOpenReminders={() => setReminderSheetOpen(true)}
+        onSyncNow={() => drainQueue()}
+        onResetDemo={handleResetDemo}
+      />
 
-        <main>
-          {bannerError && (
-            <div
-              role="alert"
-              className="mx-3 mt-3 flex items-start justify-between gap-2 rounded-2xl border border-amber-400 bg-amber-50 px-3.5 py-2.5 text-xs font-bold text-amber-950"
-            >
-              <div className="flex items-start gap-2">
-                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
-                <span>{bannerError}</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setBannerError(null)}
-                aria-label="Dismiss alert"
-                className="rounded-lg p-1 text-amber-800 hover:bg-amber-200/60"
-              >
-                <X className="h-4 w-4" />
-              </button>
+      <main className="mx-auto max-w-[1360px] px-3 pt-3 sm:px-4 lg:px-6 lg:py-5">
+        {bannerError && (
+          <div
+            role="alert"
+            className="mb-3 flex items-start justify-between gap-2 rounded-2xl border border-amber-400 bg-amber-50 px-3.5 py-2.5 text-xs font-bold text-amber-950"
+          >
+            <div className="flex items-start gap-2">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+              <span>{bannerError}</span>
             </div>
-          )}
+            <button
+              type="button"
+              onClick={() => setBannerError(null)}
+              aria-label="Dismiss alert"
+              className="rounded-lg p-1 text-amber-800 hover:bg-amber-200/60"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        )}
 
+        {/* Top KPI Strip (Full Width on Desktop & Mobile) */}
+        <div className="mb-4">
           <StatsStrip
             stats={stats}
             highlightSummary={highlightSummary}
             onOpenReminders={() => setReminderSheetOpen(true)}
           />
+        </div>
 
-          {latestTurn && (
-            <VoiceTranscriptBanner
-              turn={latestTurn}
-              isSpeaking={isSpeaking}
-              onReplay={handleReplayAudio}
-            />
-          )}
-
-          {clarification && (
-            <ClarificationCard
-              clarification={clarification}
-              disabled={uiState === 'PROCESSING'}
-              onSelectChip={handleSelectClarifyChip}
-            />
-          )}
-
-          <DemoPresetsBar
-            activePreset={activePreset}
-            isSubmittingText={isSubmittingText}
-            disabled={uiState === 'PROCESSING' || isRecording}
-            capabilities={capabilities}
-            onRunPreset={handleRunPreset}
-            onRunTextCommand={handleRunTextCommand}
-          />
-
-          {isBootstrapping ? (
-            <div className="space-y-2.5 px-3 pt-4">
-              <div className="h-28 animate-pulse rounded-2xl border border-slate-200 bg-white" />
-              <div className="h-28 animate-pulse rounded-2xl border border-slate-200 bg-white" />
+        {/* Responsive 2-Column Workspace on Desktop, Single Stack on Mobile */}
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-start lg:gap-6">
+          {/* Right Sticky Voice & Simulator Studio on Desktop; Top Flow on Mobile */}
+          <aside className="order-1 space-y-3 lg:sticky lg:top-[84px] lg:order-2 lg:col-span-5 xl:col-span-4">
+            <div className="hidden lg:block">
+              <VoiceDock
+                uiState={uiState}
+                audioLevel={audioLevel}
+                disabled={isBootstrapping}
+                variant="desktop-card"
+                onMicPress={handleMicPress}
+              />
             </div>
-          ) : (
-            <LedgerList
+
+            {undoTarget && (
+              <div className="hidden lg:block">
+                <UndoToast
+                  transaction={undoTarget.tx}
+                  expiresAt={undoTarget.expiresAt}
+                  isUndoing={isUndoing}
+                  onUndo={handleUndo}
+                />
+              </div>
+            )}
+
+            {latestTurn && (
+              <VoiceTranscriptBanner
+                turn={latestTurn}
+                isSpeaking={isSpeaking}
+                onReplay={handleReplayAudio}
+              />
+            )}
+
+            {clarification && (
+              <ClarificationCard
+                clarification={clarification}
+                disabled={uiState === 'PROCESSING'}
+                onSelectChip={handleSelectClarifyChip}
+              />
+            )}
+
+            <DemoPresetsBar
+              activePreset={activePreset}
+              isSubmittingText={isSubmittingText}
+              disabled={uiState === 'PROCESSING' || isRecording}
+              capabilities={capabilities}
+              onRunPreset={handleRunPreset}
+              onRunTextCommand={handleRunTextCommand}
+            />
+          </aside>
+
+          {/* Main Left Column: Analytics Graphs + Searchable Ledger */}
+          <div className="order-2 space-y-4 lg:order-1 lg:col-span-7 xl:col-span-8">
+            <AnalyticsPanel
               transactions={transactions}
               todayIst={todayIst}
-              highlightedTxId={highlightedTxId}
-              onEditTransaction={(tx) => setEditingTx(tx)}
+              highlighted={highlightSummary}
             />
-          )}
-        </main>
 
-        {/* Sticky Bottom Undo Toast + Hero Voice Dock */}
-        <div className="pointer-events-none fixed right-0 bottom-0 left-0 z-30 mx-auto max-w-[460px]">
-          {undoTarget && (
+            {isBootstrapping ? (
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                <div className="h-36 animate-pulse rounded-2xl border border-slate-200 bg-white" />
+                <div className="h-36 animate-pulse rounded-2xl border border-slate-200 bg-white" />
+              </div>
+            ) : (
+              <LedgerList
+                transactions={transactions}
+                todayIst={todayIst}
+                highlightedTxId={highlightedTxId}
+                settlingTxId={settlingTxId}
+                onAddTransaction={() =>
+                  setModalState({ open: true, mode: 'create' })
+                }
+                onEditTransaction={(tx) =>
+                  setModalState({ open: true, mode: 'edit', tx })
+                }
+                onSettleTransaction={handleSettleTransaction}
+              />
+            )}
+          </div>
+        </div>
+      </main>
+
+      {/* Mobile-Only Sticky Bottom Undo Toast + Hero Voice Dock */}
+      <div className="pointer-events-none fixed right-0 bottom-0 left-0 z-30 mx-auto max-w-[560px] lg:hidden">
+        {undoTarget && (
+          <div className="mx-3 mb-2">
             <UndoToast
               transaction={undoTarget.tx}
               expiresAt={undoTarget.expiresAt}
               isUndoing={isUndoing}
               onUndo={handleUndo}
             />
-          )}
-          <div className="pointer-events-auto">
-            <VoiceDock
-              uiState={uiState}
-              audioLevel={audioLevel}
-              disabled={isBootstrapping}
-              onMicPress={handleMicPress}
-            />
           </div>
-        </div>
-
-        <ReminderSheet
-          isOpen={reminderSheetOpen}
-          shop={shop}
-          reminders={dueReminders}
-          todayIst={todayIst}
-          onClose={() => setReminderSheetOpen(false)}
-          onPersistShopUpi={handlePersistShopUpi}
-        />
-
-        {editingTx && (
-          <EditTransactionModal
-            transaction={editingTx}
-            isSaving={isSavingEdit}
-            onClose={() => setEditingTx(null)}
-            onSave={handleSaveManualEdit}
-          />
         )}
+        <div className="pointer-events-auto">
+          <VoiceDock
+            uiState={uiState}
+            audioLevel={audioLevel}
+            disabled={isBootstrapping}
+            variant="sticky-mobile"
+            onMicPress={handleMicPress}
+          />
+        </div>
       </div>
+
+      <ReminderSheet
+        isOpen={reminderSheetOpen}
+        shop={shop}
+        reminders={dueReminders}
+        todayIst={todayIst}
+        onClose={() => setReminderSheetOpen(false)}
+        onPersistShopUpi={handlePersistShopUpi}
+      />
+
+      {modalState.open && (
+        <TransactionFormModal
+          mode={modalState.mode}
+          transaction={modalState.mode === 'edit' ? modalState.tx : null}
+          customers={customers}
+          isSaving={isSavingForm}
+          onClose={() => setModalState({ open: false })}
+          onSave={handleSaveFormModal}
+        />
+      )}
     </div>
   );
 }

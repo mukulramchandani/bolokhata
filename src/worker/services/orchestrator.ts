@@ -743,12 +743,13 @@ async function handleLogTransaction(params: {
     created_at: Date.now(),
   });
 
-  const [affectedTransaction, updatedStats, reminders, transactions] =
+  const [affectedTransaction, updatedStats, reminders, transactions, updatedCustomers] =
     await Promise.all([
       repo.getTransactionById(shop.id, txId, shop),
       repo.getShopStats(shop.id, todayIst),
       repo.getDueReminders(shop.id, shop, todayIst),
       repo.getRecentTransactions(shop.id, shop, 60),
+      repo.getCustomersWithPending(shop.id, 25),
     ]);
 
   return attachSnapshotIfMemory(repo, shop.id, {
@@ -767,6 +768,7 @@ async function handleLogTransaction(params: {
     undoExpiresAt: Date.now() + 10_000,
     affectedTransaction,
     transactions,
+    customers: updatedCustomers,
     clarification: null,
     reminders,
     updatedStats,
@@ -951,12 +953,13 @@ async function handleSettleUdhaar(params: {
     created_at: Date.now(),
   });
 
-  const [affectedTransaction, updatedStats, reminders, transactions] =
+  const [affectedTransaction, updatedStats, reminders, transactions, updatedCustomers] =
     await Promise.all([
       repo.getTransactionById(shop.id, settledTxId, shop),
       repo.getShopStats(shop.id, todayIst),
       repo.getDueReminders(shop.id, shop, todayIst),
       repo.getRecentTransactions(shop.id, shop, 60),
+      repo.getCustomersWithPending(shop.id, 25),
     ]);
 
   return attachSnapshotIfMemory(repo, shop.id, {
@@ -975,6 +978,7 @@ async function handleSettleUdhaar(params: {
     undoExpiresAt: Date.now() + 10_000,
     affectedTransaction,
     transactions,
+    customers: updatedCustomers,
     clarification: null,
     reminders,
     updatedStats,
@@ -1176,12 +1180,13 @@ async function handleCorrectLast(params: {
     created_at: Date.now(),
   });
 
-  const [affectedTransaction, updatedStats, reminders, transactions] =
+  const [affectedTransaction, updatedStats, reminders, transactions, updatedCustomers] =
     await Promise.all([
       repo.getTransactionById(shop.id, lastActiveTx.id, shop),
       repo.getShopStats(shop.id, todayIst),
       repo.getDueReminders(shop.id, shop, todayIst),
       repo.getRecentTransactions(shop.id, shop, 60),
+      repo.getCustomersWithPending(shop.id, 25),
     ]);
 
   return attachSnapshotIfMemory(repo, shop.id, {
@@ -1200,6 +1205,7 @@ async function handleCorrectLast(params: {
     undoExpiresAt: Date.now() + 10_000,
     affectedTransaction,
     transactions,
+    customers: updatedCustomers,
     clarification: null,
     reminders,
     updatedStats,
@@ -1273,10 +1279,11 @@ async function handleUndoLast(params: {
     created_at: Date.now(),
   });
 
-  const [updatedStats, reminders, transactions] = await Promise.all([
+  const [updatedStats, reminders, transactions, updatedCustomers] = await Promise.all([
     repo.getShopStats(shop.id, todayIst),
     repo.getDueReminders(shop.id, shop, todayIst),
     repo.getRecentTransactions(shop.id, shop, 60),
+    repo.getCustomersWithPending(shop.id, 25),
   ]);
 
   return attachSnapshotIfMemory(repo, shop.id, {
@@ -1295,6 +1302,7 @@ async function handleUndoLast(params: {
     undoExpiresAt: null,
     affectedTransaction,
     transactions,
+    customers: updatedCustomers,
     clarification: null,
     reminders,
     updatedStats,

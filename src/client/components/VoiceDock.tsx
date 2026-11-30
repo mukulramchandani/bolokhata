@@ -13,6 +13,7 @@ interface VoiceDockProps {
   uiState: VoiceUiState;
   audioLevel: number;
   disabled: boolean;
+  variant?: 'sticky-mobile' | 'desktop-card';
   onMicPress: () => void;
 }
 
@@ -20,6 +21,7 @@ export function VoiceDock({
   uiState,
   audioLevel,
   disabled,
+  variant = 'sticky-mobile',
   onMicPress,
 }: VoiceDockProps) {
   const isRecording = uiState === 'RECORDING';
@@ -56,10 +58,24 @@ export function VoiceDock({
         ? 'bg-emerald-600 hover:bg-emerald-700 shadow-emerald-500/30'
         : 'bg-[#EA580C] hover:bg-[#C2410C] shadow-orange-500/35';
 
+  const containerCls =
+    variant === 'desktop-card'
+      ? 'rounded-2xl border-[1.5px] border-slate-300 bg-gradient-to-b from-white to-orange-50/40 p-4 shadow-xs'
+      : 'pb-safe border-t border-slate-300 bg-white/95 px-4 pt-3 backdrop-blur-md';
+
   return (
-    <div className="pb-safe border-t border-slate-300 bg-white/95 px-4 pt-3 backdrop-blur-md">
+    <div className={containerCls}>
+      {variant === 'desktop-card' && (
+        <div className="mb-2 flex items-center justify-between text-xs font-extrabold tracking-wide text-slate-800 uppercase">
+          <span>Voice Khata Assistant</span>
+          <span className="rounded-full bg-orange-100 px-2 py-0.5 text-[10px] font-bold text-orange-800">
+            5 Indian Languages
+          </span>
+        </div>
+      )}
+
       <div className="flex flex-col items-center">
-        <div className="relative flex h-[96px] w-[96px] items-center justify-center">
+        <div className="relative flex h-[92px] w-[92px] items-center justify-center">
           {/* Live RMS noise / speech ring */}
           {isRecording && (
             <>
@@ -86,7 +102,7 @@ export function VoiceDock({
             </>
           )}
 
-          {/* Hero 84x84 Thumb-First Mic CTA */}
+          {/* Hero 80x80 Thumb-First Mic CTA */}
           <button
             type="button"
             disabled={disabled || isProcessing}
@@ -98,7 +114,7 @@ export function VoiceDock({
                   ? 'Processing voice'
                   : 'Tap to speak'
             }
-            className={`relative z-10 flex h-[84px] w-[84px] items-center justify-center rounded-full text-white shadow-xl ring-4 ring-white transition active:scale-95 disabled:opacity-75 ${buttonColorCls}`}
+            className={`relative z-10 flex h-[80px] w-[80px] items-center justify-center rounded-full text-white shadow-xl ring-4 ring-white transition active:scale-95 disabled:opacity-75 ${buttonColorCls}`}
           >
             {isProcessing ? (
               <Loader2 className="h-9 w-9 animate-spin" />
@@ -127,6 +143,12 @@ export function VoiceDock({
         >
           {caption}
         </p>
+
+        {variant === 'desktop-card' && (
+          <p className="mt-1 text-center text-[11px] font-medium text-slate-500">
+            Speak customer name, items &amp; cash/UPI/udhaar — or test below.
+          </p>
+        )}
       </div>
     </div>
   );

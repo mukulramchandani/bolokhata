@@ -1,4 +1,10 @@
-import { ArrowUpRight, BellRing, IndianRupee, Wallet } from 'lucide-react';
+import {
+  ArrowUpRight,
+  Banknote,
+  BellRing,
+  IndianRupee,
+  Smartphone,
+} from 'lucide-react';
 import type { ShopStatsDTO } from '../../shared/types';
 import { formatInr } from '../../shared/whatsapp';
 
@@ -13,20 +19,22 @@ export function StatsStrip({
   highlightSummary,
   onOpenReminders,
 }: StatsStripProps) {
-  const cashPlusUpi = (stats?.todayCash ?? 0) + (stats?.todayUpi ?? 0);
+  const todayCash = stats?.todayCash ?? 0;
+  const todayUpi = stats?.todayUpi ?? 0;
+  const cashPlusUpi = todayCash + todayUpi;
   const pendingUdhaar = stats?.totalPendingUdhaar ?? 0;
   const dueTodayCount = stats?.dueTodayCount ?? 0;
 
   return (
     <section
       aria-label="Daily Business Totals"
-      className={`grid grid-cols-3 gap-2 px-3 pt-3 transition-all duration-300 ${
+      className={`grid grid-cols-3 gap-2.5 transition-all duration-300 lg:grid-cols-4 ${
         highlightSummary ? 'scale-[1.01]' : ''
       }`}
     >
-      {/* Tile 1: Today's Cash + UPI */}
+      {/* Card 1: Today's Cash (Desktop split) / Cash+UPI (Mobile) */}
       <div
-        className={`flex flex-col justify-between rounded-2xl border-[1.5px] bg-white p-2.5 shadow-xs transition-all ${
+        className={`flex flex-col justify-between rounded-2xl border-[1.5px] bg-white p-3 shadow-xs transition-all ${
           highlightSummary
             ? 'border-emerald-500 ring-2 ring-emerald-200'
             : 'border-emerald-300/90'
@@ -34,21 +42,50 @@ export function StatsStrip({
       >
         <div className="flex items-center justify-between gap-1">
           <span className="text-[11px] font-bold tracking-wide text-emerald-800 uppercase">
-            Aaj Cash+UPI
+            <span className="lg:hidden">Aaj Cash+UPI</span>
+            <span className="hidden lg:inline">Today Cash</span>
           </span>
-          <Wallet className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+          <Banknote className="h-4 w-4 shrink-0 text-emerald-600" />
         </div>
-        <div className="mt-1 text-lg font-extrabold tracking-tight text-slate-900 tabular-nums sm:text-xl">
-          {formatInr(cashPlusUpi)}
+        <div className="mt-1 text-lg font-extrabold tracking-tight text-slate-900 tabular-nums sm:text-xl lg:text-2xl">
+          <span className="lg:hidden">{formatInr(cashPlusUpi)}</span>
+          <span className="hidden lg:inline">{formatInr(todayCash)}</span>
         </div>
-        <div className="mt-0.5 truncate text-[10px] font-semibold text-emerald-700 tabular-nums">
-          C:{formatInr(stats?.todayCash ?? 0)} · U:{formatInr(stats?.todayUpi ?? 0)}
+        <div className="mt-0.5 truncate text-[10px] font-semibold text-emerald-700 tabular-nums lg:text-xs">
+          <span className="lg:hidden">
+            C:{formatInr(todayCash)} · U:{formatInr(todayUpi)}
+          </span>
+          <span className="hidden lg:inline">
+            Cash register today
+          </span>
         </div>
       </div>
 
-      {/* Tile 2: Pending Udhaar */}
+      {/* Card 2 (Desktop only): Today's UPI & Settled */}
       <div
-        className={`flex flex-col justify-between rounded-2xl border-[1.5px] bg-white p-2.5 shadow-xs transition-all ${
+        className={`hidden flex-col justify-between rounded-2xl border-[1.5px] bg-white p-3 shadow-xs transition-all lg:flex ${
+          highlightSummary
+            ? 'border-sky-500 ring-2 ring-sky-200'
+            : 'border-sky-300/90'
+        }`}
+      >
+        <div className="flex items-center justify-between gap-1">
+          <span className="text-[11px] font-bold tracking-wide text-sky-800 uppercase">
+            Today UPI &amp; Settled
+          </span>
+          <Smartphone className="h-4 w-4 shrink-0 text-sky-600" />
+        </div>
+        <div className="mt-1 text-2xl font-extrabold tracking-tight text-slate-900 tabular-nums">
+          {formatInr(todayUpi)}
+        </div>
+        <div className="mt-0.5 truncate text-xs font-semibold text-sky-700 tabular-nums">
+          Total collected: {formatInr(cashPlusUpi)}
+        </div>
+      </div>
+
+      {/* Card 3: Pending Udhaar */}
+      <div
+        className={`flex flex-col justify-between rounded-2xl border-[1.5px] bg-white p-3 shadow-xs transition-all ${
           highlightSummary
             ? 'border-amber-500 ring-2 ring-amber-200'
             : 'border-amber-300/90'
@@ -58,21 +95,21 @@ export function StatsStrip({
           <span className="text-[11px] font-bold tracking-wide text-amber-800 uppercase">
             Pending Udhaar
           </span>
-          <IndianRupee className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+          <IndianRupee className="h-4 w-4 shrink-0 text-amber-600" />
         </div>
-        <div className="mt-1 text-lg font-extrabold tracking-tight text-amber-900 tabular-nums sm:text-xl">
+        <div className="mt-1 text-lg font-extrabold tracking-tight text-amber-900 tabular-nums sm:text-xl lg:text-2xl">
           {formatInr(pendingUdhaar)}
         </div>
-        <div className="mt-0.5 truncate text-[10px] font-semibold text-amber-700 tabular-nums">
+        <div className="mt-0.5 truncate text-[10px] font-semibold text-amber-700 tabular-nums lg:text-xs">
           Today +{formatInr(stats?.todayNewUdhaar ?? 0)}
         </div>
       </div>
 
-      {/* Tile 3: Due Today (Interactive) */}
+      {/* Card 4: Due Today (Interactive) */}
       <button
         type="button"
         onClick={onOpenReminders}
-        className={`flex min-h-[84px] flex-col justify-between rounded-2xl border-[1.5px] p-2.5 text-left shadow-xs transition active:scale-[0.98] ${
+        className={`flex min-h-[84px] flex-col justify-between rounded-2xl border-[1.5px] p-3 text-left shadow-xs transition active:scale-[0.98] ${
           dueTodayCount > 0
             ? 'border-red-400 bg-red-50/80 hover:bg-red-100/80'
             : 'border-slate-300 bg-white hover:bg-slate-50'
@@ -87,20 +124,20 @@ export function StatsStrip({
             Due Today
           </span>
           <BellRing
-            className={`h-3.5 w-3.5 shrink-0 ${
+            className={`h-4 w-4 shrink-0 ${
               dueTodayCount > 0 ? 'text-red-600' : 'text-slate-400'
             }`}
           />
         </div>
         <div
-          className={`mt-1 text-lg font-extrabold tracking-tight tabular-nums sm:text-xl ${
+          className={`mt-1 text-lg font-extrabold tracking-tight tabular-nums sm:text-xl lg:text-2xl ${
             dueTodayCount > 0 ? 'text-red-700' : 'text-slate-900'
           }`}
         >
-          {dueTodayCount} {dueTodayCount === 1 ? 'Due' : 'Due'}
+          {dueTodayCount} Due
         </div>
         <div
-          className={`mt-0.5 flex items-center gap-0.5 text-[10px] font-bold ${
+          className={`mt-0.5 flex items-center gap-0.5 text-[10px] font-bold lg:text-xs ${
             dueTodayCount > 0 ? 'text-red-700' : 'text-slate-500'
           }`}
         >

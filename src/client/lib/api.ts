@@ -5,7 +5,9 @@ import type {
   MemorySnapshotDTO,
   PatchTransactionResponse,
   ReminderItemDTO,
+  SettleTransactionResponse,
   ShopDTO,
+  SupportedLocale,
   TransactionDTO,
   TransactionType,
   UndoTransactionResponse,
@@ -236,11 +238,45 @@ export async function undoTransaction(
   return parseJsonResponse<UndoTransactionResponse>(res);
 }
 
+export async function createTransaction(payload: {
+  shopId: string;
+  customerName: string;
+  customerPhone?: string | null;
+  totalAmount: number;
+  type: TransactionType;
+  dueDate?: string | null;
+  items?: LineItem[];
+  detectedLanguage?: SupportedLocale;
+}): Promise<PatchTransactionResponse> {
+  const res = await safeFetch('/api/transactions', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return parseJsonResponse<PatchTransactionResponse>(res);
+}
+
+export async function settleTransaction(
+  txId: string,
+  shopId: string,
+): Promise<SettleTransactionResponse> {
+  const res = await safeFetch(
+    `/api/transactions/${encodeURIComponent(txId)}/settle`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ shopId }),
+    },
+  );
+  return parseJsonResponse<SettleTransactionResponse>(res);
+}
+
 export async function patchTransaction(
   txId: string,
   payload: {
     shopId: string;
     customerName?: string;
+    customerPhone?: string | null;
     totalAmount?: number;
     type?: TransactionType;
     dueDate?: string | null;

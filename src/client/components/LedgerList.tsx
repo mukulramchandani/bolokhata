@@ -1,24 +1,31 @@
-import { ReceiptText } from 'lucide-react';
-import { useState } from 'react';
+import { Plus, ReceiptText, Search, X } from 'lucide-react';
+import { useMemo, useState } from 'react';
 import type { TransactionDTO } from '../../shared/types';
 import { LedgerCard } from './LedgerCard';
 
-export type LedgerFilter = 'all' | 'udhaar' | 'paid';
+export type LedgerFilter = 'all' | 'udhaar' | 'paid' | 'undone';
 
 interface LedgerListProps {
   transactions: TransactionDTO[];
   todayIst: string;
   highlightedTxId: string | null;
+  settlingTxId: string | null;
+  onAddTransaction: () => void;
   onEditTransaction: (tx: TransactionDTO) => void;
+  onSettleTransaction: (tx: TransactionDTO) => void;
 }
 
 export function LedgerList({
   transactions,
   todayIst,
   highlightedTxId,
+  settlingTxId,
+  onAddTransaction,
   onEditTransaction,
+  onSettleTransaction,
 }: LedgerListProps) {
   const [filter, setFilter] = useState<LedgerFilter>('all');
+  const [searchQuery, setSearchQuery] = useState('');
 
   const pendingUdhaarCount = transactions.filter(
     (t) => t.type === 'UDHAAR_GIVEN' && t.status === 'ACTIVE',
@@ -28,84 +35,137 @@ export function LedgerList({
       t.status !== 'UNDONE' &&
       (t.type !== 'UDHAAR_GIVEN' || t.status === 'SETTLED'),
   ).length;
+  const undoneCount = transactions.filter((t) => t.status === 'UNDONE').length;
 
-  const filtered = transactions.filter((tx) => {
-    if (filter === 'udhaar') {
-      return tx.type === 'UDHAAR_GIVEN' && tx.status === 'ACTIVE';
-    }
-    if (filter === 'paid') {
-      return (
-        tx.status !== 'UNDONE' &&
-        (tx.type !== 'UDHAAR_GIVEN' || tx.status === 'SETTLED')
-      );
-    }
-    return true;
-  });
+  const filtered = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return transactions.filter((tx) => {
+      if (filter === 'udhaar') {
+        if (!(tx.type === 'UDHAAR_GIVEN' && tx.status === 'ACTIVE')) return false;
+      } else if (filter === 'paid') {
+        if (
+          !(
+            tx.status !== 'UNDONE' &&
+            (tx.type !== 'UDHAAR_GIVEN' || tx.status === 'SETTLED')
+          )
+        ) {
+          return false;
+        }
+      } else if (filter === 'undone') {
+        if (tx.status !== 'UNDONE') return false;
+      }
+
+      if (!q) return true;
+      const inName = tx.customerName.toLowerCase().includes(q);
+      const inPhone = (tx.customerPhone || '').toLowerCase().includes(q);
+      const inItems = tx.items.some((it) => it.name.toLowerCase().includes(q));
+      return inName || inPhone || inItems;
+    });
+  }, [filter, searchQuery, transactions]);
 
   const tabs: Array<{ id: LedgerFilter; label: string; count: number }> = [
     { id: 'all', label: 'All', count: transactions.length },
     { id: 'udhaar', label: 'Pending Udhaar', count: pendingUdhaarCount },
     { id: 'paid', label: 'Paid', count: paidCount },
+    ...(undoneCount > 0
+      ? [{ id: 'undone' as const, label: 'Undone', count: undoneCount }]
+      : []),
   ];
 
   return (
-    <section className="px-3 pt-3.5 pb-40">
-      <div className="mb-2.5 flex items-center justify-between gap-2">
+    <section className="pb-36 lg:pb-6">
+      {/* Header + Add Entry CTA */}
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <h2 className="flex items-center gap-1.5 text-sm font-extrabold tracking-wide text-slate-800 uppercase">
           <ReceiptText className="h-4 w-4 text-orange-600" />
           <span>Khata Ledger</span>
         </h2>
+
+        <button
+          type="button"
+          onClick={onAddTransaction}
+          className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-orange-600 px-3.5 text-xs font-extrabold text-white shadow-xs transition hover:bg-orange-700 active:scale-95"
+        >
+          <Plus className="h-4 w-4" />
+          <span>Add Entry</span>
+        </button>
       </div>
 
-      {/* Filter Pills */}
-      <div className="mb-3 flex gap-1.5 rounded-2xl border border-slate-300 bg-slate-100 p-1">
-        {tabs.map((tab) => {
-          const active = filter === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setFilter(tab.id)}
-              className={`min-h-[42px] flex-1 rounded-xl px-2.5 text-xs font-extrabold transition ${
-                active
-                  ? 'bg-white text-slate-900 shadow-xs ring-1 ring-slate-200'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              {tab.label}{' '}
-              <span
-                className={`ml-0.5 rounded-full px-1.5 py-0.5 text-[10px] ${
+      {/* Filter Pills + Search */}
+      <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:items-center">
+        <div className="flex flex-1 gap-1.5 rounded-2xl border border-slate-300 bg-slate-100 p-1">
+          {tabs.map((tab) => {
+            const active = filter === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setFilter(tab.id)}
+                className={`min-h-[38px] flex-1 rounded-xl px-2.5 text-xs font-extrabold transition ${
                   active
-                    ? 'bg-orange-100 text-orange-800'
-                    : 'bg-slate-200 text-slate-700'
+                    ? 'bg-white text-slate-900 shadow-xs ring-1 ring-slate-200'
+                    : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                {tab.count}
-              </span>
+                {tab.label}{' '}
+                <span
+                  className={`ml-0.5 rounded-full px-1.5 py-0.5 text-[10px] ${
+                    active
+                      ? 'bg-orange-100 text-orange-800'
+                      : 'bg-slate-200 text-slate-700'
+                  }`}
+                >
+                  {tab.count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="relative sm:w-56">
+          <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search customer or item…"
+            aria-label="Search ledger by customer or item"
+            className="min-h-[42px] w-full rounded-xl border border-slate-300 bg-white pr-8 pl-8 text-xs font-semibold text-slate-900 placeholder:text-slate-400 focus:border-orange-500 focus:outline-none"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              aria-label="Clear search"
+              className="absolute top-1/2 right-2 -translate-y-1/2 rounded p-1 text-slate-400 hover:text-slate-700"
+            >
+              <X className="h-3.5 w-3.5" />
             </button>
-          );
-        })}
+          )}
+        </div>
       </div>
 
-      {/* Transaction Cards */}
+      {/* Transaction Cards Grid */}
       {filtered.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-6 text-center">
+        <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center">
           <p className="text-sm font-bold text-slate-700">
             Is filter mein abhi koi entry nahi hai.
           </p>
           <p className="mt-1 text-xs text-slate-500">
-            Neeche Mic dabakar nayi sale ya udhaar bolkar likhein.
+            Mic dabakar bolein, Voice Simulator chalayein, ya &ldquo;+ Add Entry&rdquo; dabayein.
           </p>
         </div>
       ) : (
-        <div className="space-y-2.5">
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">
           {filtered.map((tx) => (
             <LedgerCard
               key={tx.id}
               transaction={tx}
               todayIst={todayIst}
               isHighlighted={tx.id === highlightedTxId}
+              isSettling={settlingTxId === tx.id}
               onEdit={onEditTransaction}
+              onSettle={onSettleTransaction}
             />
           ))}
         </div>

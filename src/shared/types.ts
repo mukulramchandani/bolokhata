@@ -186,6 +186,7 @@ export interface VoiceTurnResponse {
   undoExpiresAt: number | null;
   affectedTransaction: TransactionDTO | null;
   transactions?: TransactionDTO[];
+  customers?: CustomerDTO[];
   clarification: ClarificationDTO | null;
   reminders: ReminderItemDTO[];
   updatedStats: ShopStatsDTO;
@@ -242,6 +243,7 @@ export interface UndoTransactionResponse {
   stats: ShopStatsDTO;
   transactions: TransactionDTO[];
   dueReminders: ReminderItemDTO[];
+  customers?: CustomerDTO[];
   spokenReply: string;
   ttsAudioBase64: string | null;
   ttsMimeType: 'audio/mp3' | 'audio/wav' | null;
@@ -254,5 +256,19 @@ export interface PatchTransactionResponse {
   stats: ShopStatsDTO;
   transactions: TransactionDTO[];
   dueReminders: ReminderItemDTO[];
+  customers?: CustomerDTO[];
+  memorySnapshot?: MemorySnapshotDTO;
+}
+
+export interface SettleTransactionResponse {
+  transaction: TransactionDTO;
+  stats: ShopStatsDTO;
+  transactions: TransactionDTO[];
+  dueReminders: ReminderItemDTO[];
+  customers?: CustomerDTO[];
+  spokenReply: string;
+  ttsAudioBase64: string | null;
+  ttsMimeType: 'audio/mp3' | 'audio/wav' | null;
+  ttsProvider: 'gcp_chirp3' | 'gemini_tts' | 'browser_fallback';
   memorySnapshot?: MemorySnapshotDTO;
 }

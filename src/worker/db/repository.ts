@@ -109,6 +109,11 @@ export interface LedgerRepository {
   updateShopUpiId(shopId: string, upiId: string): Promise<ShopDTO | null>;
   getCustomersWithPending(shopId: string, limit?: number): Promise<CustomerDTO[]>;
   createCustomer(params: CreateCustomerInput): Promise<CustomerDTO>;
+  updateCustomerPhone(
+    shopId: string,
+    customerId: string,
+    phone: string | null,
+  ): Promise<void>;
   getShopStats(shopId: string, todayIst: string): Promise<ShopStatsDTO>;
   getRecentTransactions(
     shopId: string,

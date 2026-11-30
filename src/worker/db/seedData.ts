@@ -11,7 +11,7 @@ import { normalizeIndianName } from '../utils/fuzzy';
 export const DEMO_VOICE_SAMPLES: DemoVoiceSampleDTO[] = [
   {
     id: 'sample_hinglish_udhaar',
-    label: 'Hinglish Udhaar + Due Day',
+    label: 'Hinglish Udhaar + Items & Due Day',
     locale: 'hi-IN',
     transcript:
       'Raju bhai ka 450 udhaar likh de, do PVC pipe aur ek valve, Monday ko yaad dilana',
@@ -41,23 +41,30 @@ export const DEMO_VOICE_SAMPLES: DemoVoiceSampleDTO[] = [
   },
   {
     id: 'sample_tamil_cash',
-    label: 'Tamil Cash Sale',
+    label: 'Tamil Cash Sale + Item',
     locale: 'ta-IN',
     transcript: 'Murugan-ku 350 cash vandhuchu, brake shoe change',
     expectedIntent: 'LOG_TRANSACTION',
   },
   {
     id: 'sample_marathi_udhaar',
-    label: 'Marathi Udhaar Entry',
+    label: 'Marathi Udhaar + Oil Change',
     locale: 'mr-IN',
     transcript: 'Patil sahebancha 500 udhaar liha, oil change',
     expectedIntent: 'LOG_TRANSACTION',
   },
   {
     id: 'sample_english_cash',
-    label: 'Indian English Cash Sale',
+    label: 'English Cash Sale + Item',
     locale: 'en-IN',
     transcript: 'Add 250 cash from Amit for puncture repair',
+    expectedIntent: 'LOG_TRANSACTION',
+  },
+  {
+    id: 'sample_new_customer_items',
+    label: 'New Customer + Multiple Items',
+    locale: 'hi-IN',
+    transcript: 'Deepak se 650 UPI mila, 2 LED bulb aur 1 extension board',
     expectedIntent: 'LOG_TRANSACTION',
   },
   {
@@ -143,9 +150,6 @@ export function buildDemoSeedFixture(
   now = Date.now(),
 ): SeedFixture {
   const todayIst = getTodayIstIso(now);
-  const yesterdayIst = addDaysIst(todayIst, -1);
-  const twoDaysAgoIst = addDaysIst(todayIst, -2);
-
   const shopName = 'Sharma Auto & Hardware';
   const upiId = 'sharmaauto@okicici';
 
@@ -156,7 +160,7 @@ export function buildDemoSeedFixture(
       aliases: ['Rajju', 'Raju plumber', 'Raju'],
       phone: '9876543210',
       lang: 'hi-IN' as const,
-      createdAt: now - 5 * 86400_000,
+      createdAt: now - 6 * 86400_000,
     },
     {
       id: 'cust_rajesh',
@@ -164,7 +168,7 @@ export function buildDemoSeedFixture(
       aliases: ['Rajesh', 'Rajesh mechanic'],
       phone: '9876543211',
       lang: 'hi-IN' as const,
-      createdAt: now - 4 * 86400_000,
+      createdAt: now - 5 * 86400_000,
     },
     {
       id: 'cust_sharma',
@@ -172,7 +176,7 @@ export function buildDemoSeedFixture(
       aliases: ['Sarma ji', 'Gupta Sharma', 'Sharma'],
       phone: '9876543212',
       lang: 'hi-IN' as const,
-      createdAt: now - 3 * 86400_000,
+      createdAt: now - 4 * 86400_000,
     },
     {
       id: 'cust_suresh',
@@ -180,7 +184,7 @@ export function buildDemoSeedFixture(
       aliases: ['Suresh', 'Suresh Anna'],
       phone: '9876543213',
       lang: 'kn-IN' as const,
-      createdAt: now - 2 * 86400_000,
+      createdAt: now - 3 * 86400_000,
     },
     {
       id: 'cust_murugan',
@@ -188,65 +192,215 @@ export function buildDemoSeedFixture(
       aliases: ['Muruga', 'Murugan Anna'],
       phone: '9876543214',
       lang: 'ta-IN' as const,
+      createdAt: now - 2 * 86400_000,
+    },
+    {
+      id: 'cust_priya',
+      displayName: 'Priya Nair',
+      aliases: ['Priya', 'Priya ji'],
+      phone: '9876543215',
+      lang: 'en-IN' as const,
+      createdAt: now - 2 * 86400_000,
+    },
+    {
+      id: 'cust_vikram',
+      displayName: 'Vikram Patel',
+      aliases: ['Vikram', 'Vikram bhai'],
+      phone: '9876543216',
+      lang: 'hi-IN' as const,
       createdAt: now - 86400_000,
     },
   ];
 
-  const rawTxns = [
+  const rawTxns: Array<{
+    id: string;
+    customerId: string;
+    customerName: string;
+    type: TransactionType;
+    items: Array<{ name: string; qty: number }>;
+    totalAmount: number;
+    status: TransactionStatus;
+    dueDate: string | null;
+    businessDate: string;
+    lang: SupportedLocale;
+    createdAt: number;
+    updatedAt?: number;
+    settledByTxId?: string | null;
+  }> = [
     {
       id: 'tx_seed_1',
       customerId: 'cust_sharma',
       customerName: 'Sharma Ji',
-      type: 'UDHAAR_GIVEN' as const,
+      type: 'UDHAAR_GIVEN',
       items: [
-        { name: 'Brake pad', qty: 1 },
-        { name: 'Engine oil', qty: 1 },
+        { name: 'Brake pad', qty: 2 },
+        { name: 'Engine oil 1L', qty: 1 },
       ],
       totalAmount: 850,
-      status: 'ACTIVE' as const,
+      status: 'ACTIVE',
       dueDate: todayIst,
-      businessDate: twoDaysAgoIst,
-      lang: 'hi-IN' as const,
+      businessDate: addDaysIst(todayIst, -2),
+      lang: 'hi-IN',
       createdAt: now - 7200_000,
     },
     {
       id: 'tx_seed_2',
       customerId: 'cust_suresh',
       customerName: 'Suresh Gowda',
-      type: 'UDHAAR_GIVEN' as const,
-      items: [{ name: 'Clutch wire', qty: 1 }],
+      type: 'UDHAAR_GIVEN',
+      items: [
+        { name: 'Clutch wire', qty: 1 },
+        { name: 'Spark plug', qty: 2 },
+      ],
       totalAmount: 600,
-      status: 'ACTIVE' as const,
+      status: 'ACTIVE',
       dueDate: todayIst,
-      businessDate: yesterdayIst,
-      lang: 'kn-IN' as const,
+      businessDate: addDaysIst(todayIst, -1),
+      lang: 'kn-IN',
       createdAt: now - 5400_000,
     },
     {
       id: 'tx_seed_3',
       customerId: 'cust_murugan',
       customerName: 'Murugan',
-      type: 'SALE_CASH' as const,
-      items: [{ name: 'Chain sprocket tune', qty: 1 }],
+      type: 'SALE_CASH',
+      items: [
+        { name: 'Chain sprocket tune', qty: 1 },
+        { name: 'Grease pack', qty: 1 },
+      ],
       totalAmount: 350,
-      status: 'ACTIVE' as const,
+      status: 'ACTIVE',
       dueDate: null,
       businessDate: todayIst,
-      lang: 'ta-IN' as const,
+      lang: 'ta-IN',
       createdAt: now - 3600_000,
     },
     {
       id: 'tx_seed_4',
       customerId: 'cust_rajesh',
       customerName: 'Rajesh Verma',
-      type: 'SALE_UPI' as const,
-      items: [{ name: 'Tyre tube', qty: 2 }],
+      type: 'SALE_UPI',
+      items: [
+        { name: 'Tyre tube', qty: 2 },
+        { name: 'Puncture repair', qty: 1 },
+      ],
       totalAmount: 1200,
-      status: 'ACTIVE' as const,
+      status: 'ACTIVE',
       dueDate: null,
       businessDate: todayIst,
-      lang: 'hi-IN' as const,
+      lang: 'hi-IN',
       createdAt: now - 1800_000,
+    },
+    {
+      id: 'tx_seed_5',
+      customerId: 'cust_priya',
+      customerName: 'Priya Nair',
+      type: 'SALE_UPI',
+      items: [
+        { name: 'LED headlight bulb', qty: 2 },
+        { name: 'Handle grip pair', qty: 1 },
+      ],
+      totalAmount: 780,
+      status: 'ACTIVE',
+      dueDate: null,
+      businessDate: addDaysIst(todayIst, -1),
+      lang: 'en-IN',
+      createdAt: now - 86400_000,
+    },
+    {
+      id: 'tx_seed_6',
+      customerId: 'cust_vikram',
+      customerName: 'Vikram Patel',
+      type: 'SALE_CASH',
+      items: [
+        { name: 'PVC pipe 1-inch', qty: 4 },
+        { name: 'Brass elbow valve', qty: 2 },
+      ],
+      totalAmount: 950,
+      status: 'ACTIVE',
+      dueDate: null,
+      businessDate: addDaysIst(todayIst, -2),
+      lang: 'hi-IN',
+      createdAt: now - 2 * 86400_000,
+    },
+    {
+      id: 'tx_seed_7',
+      customerId: 'cust_raju',
+      customerName: 'Raju Bhai',
+      type: 'SALE_UPI',
+      items: [
+        { name: 'Air filter', qty: 1 },
+        { name: 'Engine oil 1L', qty: 1 },
+      ],
+      totalAmount: 680,
+      status: 'ACTIVE',
+      dueDate: null,
+      businessDate: addDaysIst(todayIst, -3),
+      lang: 'hi-IN',
+      createdAt: now - 3 * 86400_000,
+    },
+    {
+      id: 'tx_seed_8',
+      customerId: 'cust_rajesh',
+      customerName: 'Rajesh Verma',
+      type: 'SALE_CASH',
+      items: [
+        { name: 'Full bike servicing', qty: 1 },
+        { name: 'Brake shoe', qty: 1 },
+      ],
+      totalAmount: 1150,
+      status: 'ACTIVE',
+      dueDate: null,
+      businessDate: addDaysIst(todayIst, -4),
+      lang: 'hi-IN',
+      createdAt: now - 4 * 86400_000,
+    },
+    {
+      id: 'tx_seed_9',
+      customerId: 'cust_vikram',
+      customerName: 'Vikram Patel',
+      type: 'UDHAAR_GIVEN',
+      items: [
+        { name: 'Waterproof putty 5kg', qty: 1 },
+        { name: 'Paint brush 3-inch', qty: 2 },
+      ],
+      totalAmount: 520,
+      status: 'SETTLED',
+      dueDate: addDaysIst(todayIst, -3),
+      businessDate: addDaysIst(todayIst, -5),
+      lang: 'hi-IN',
+      createdAt: now - 5 * 86400_000,
+      updatedAt: now - 4 * 86400_000,
+      settledByTxId: 'tx_seed_10',
+    },
+    {
+      id: 'tx_seed_10',
+      customerId: 'cust_vikram',
+      customerName: 'Vikram Patel',
+      type: 'UDHAAR_SETTLED',
+      items: [{ name: 'Waterproof putty 5kg', qty: 1 }],
+      totalAmount: 520,
+      status: 'ACTIVE',
+      dueDate: null,
+      businessDate: addDaysIst(todayIst, -4),
+      lang: 'hi-IN',
+      createdAt: now - 4 * 86400_000 + 3600_000,
+    },
+    {
+      id: 'tx_seed_11',
+      customerId: 'cust_priya',
+      customerName: 'Priya Nair',
+      type: 'SALE_CASH',
+      items: [
+        { name: 'Battery charge', qty: 1 },
+        { name: 'Fuse kit', qty: 1 },
+      ],
+      totalAmount: 420,
+      status: 'ACTIVE',
+      dueDate: null,
+      businessDate: addDaysIst(todayIst, -6),
+      lang: 'en-IN',
+      createdAt: now - 6 * 86400_000,
     },
   ];
 
@@ -292,16 +446,17 @@ export function buildDemoSeedFixture(
         locale: t.lang,
       }),
       source_turn_id: t.id === 'tx_seed_4' ? 'turn_seed_4' : null,
-      settled_by_tx_id: null,
+      settled_by_tx_id: t.settledByTxId ?? null,
       created_at: t.createdAt,
-      updated_at: t.createdAt,
+      updated_at: t.updatedAt ?? t.createdAt,
     })),
     voiceTurns: [
       {
         id: 'turn_seed_4',
         shop_id: shopId,
         parent_turn_id: null,
-        transcript: 'Rajesh Verma ka 1200 UPI aaya, do tyre tube',
+        transcript:
+          'Rajesh Verma ka 1200 UPI aaya, 2 tyre tube aur puncture repair',
         detected_language: 'hi-IN',
         intent: 'LOG_TRANSACTION',
         confidence: 0.96,
@@ -311,7 +466,10 @@ export function buildDemoSeedFixture(
           customer_name: 'Rajesh Verma',
           transaction_type: 'SALE_UPI',
           total_amount_inr: 1200,
-          items: [{ name: 'Tyre tube', qty: 2 }],
+          items: [
+            { name: 'Tyre tube', qty: 2 },
+            { name: 'Puncture repair', qty: 1 },
+          ],
         }),
         spoken_reply: 'Rajesh Verma ji ka 1,200 rupaye UPI likh diya hai.',
         state: 'COMMITTED',

@@ -79,13 +79,22 @@ INSERT OR IGNORE INTO demo_voice_samples (
     7
   ),
   (
+    'sample_new_customer_items',
+    'demo_shop_1',
+    'New Customer + Multiple Items',
+    'hi-IN',
+    'Deepak se 650 UPI mila, 2 LED bulb aur 1 extension board',
+    'LOG_TRANSACTION',
+    8
+  ),
+  (
     'sample_daily_summary',
     'demo_shop_1',
     'Voice Daily Hisaab Summary',
     'hi-IN',
     'Aaj ka total hisaab bata',
     'QUERY_SUMMARY',
-    8
+    9
   ),
   (
     'sample_due_reminders',
@@ -94,7 +103,7 @@ INSERT OR IGNORE INTO demo_voice_samples (
     'hi-IN',
     'Aaj kiska udhaar due hai? Reminder bhej de',
     'LIST_DUE_REMINDERS',
-    9
+    10
   ),
   (
     'sample_voice_correction',
@@ -103,7 +112,7 @@ INSERT OR IGNORE INTO demo_voice_samples (
     'hi-IN',
     'Nahi, amount galat hai, 550 rupaye kar de',
     'CORRECT_LAST',
-    10
+    11
   );
 
 -- Seed one initial historical voice turn for auditability out of the box

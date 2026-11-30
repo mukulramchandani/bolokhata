@@ -126,6 +126,18 @@ export async function createCustomer(
   };
 }
 
+export async function updateCustomerPhone(
+  db: D1Database,
+  shopId: string,
+  customerId: string,
+  phone: string | null,
+): Promise<void> {
+  await db
+    .prepare('UPDATE customers SET phone = ? WHERE shop_id = ? AND id = ?')
+    .bind(phone, shopId, customerId)
+    .run();
+}
+
 export async function getShopStats(
   db: D1Database,
   shopId: string,

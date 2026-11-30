@@ -109,6 +109,24 @@ export function useVoiceRecorder(options: UseVoiceRecorderOptions) {
   const stopRecording = useCallback(() => {
     const rec = recorderRef.current;
     if (rec && rec.state !== 'inactive') {
+      if (recognitionRef.current) {
+        try {
+          recognitionRef.current.stop();
+        } catch {
+          // ignore
+        }
+        window.setTimeout(() => {
+          if (rec.state !== 'inactive') {
+            try {
+              rec.stop();
+            } catch {
+              cleanupMedia();
+              setIsRecording(false);
+            }
+          }
+        }, 120);
+        return;
+      }
       try {
         rec.stop();
       } catch {

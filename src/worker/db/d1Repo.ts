@@ -25,6 +25,7 @@ import {
   markUdhaarsSettled,
   markVoiceTurnResolved,
   undoTransactionInDb,
+  updateCustomerPhone,
   updateShopUpiId,
   updateTransactionFields,
   createCustomer,
@@ -70,6 +71,14 @@ export class D1LedgerRepository implements LedgerRepository {
 
   createCustomer(params: CreateCustomerInput): Promise<CustomerDTO> {
     return createCustomer(this.db, params);
+  }
+
+  updateCustomerPhone(
+    shopId: string,
+    customerId: string,
+    phone: string | null,
+  ): Promise<void> {
+    return updateCustomerPhone(this.db, shopId, customerId, phone);
   }
 
   getShopStats(shopId: string, todayIst: string): Promise<ShopStatsDTO> {

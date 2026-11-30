@@ -74,7 +74,7 @@ export function VoiceTranscriptBanner({
   return (
     <section
       aria-live="polite"
-      className="mx-3 mt-3 rounded-2xl border-[1.5px] border-slate-300 bg-white p-3 shadow-xs"
+      className="rounded-2xl border-[1.5px] border-slate-300 bg-white p-3.5 shadow-xs"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-1.5">
