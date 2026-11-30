@@ -106,6 +106,22 @@ export function useVoiceRecorder(options: UseVoiceRecorderOptions) {
     };
   }, [cleanupMedia]);
 
+  const cancelRecording = useCallback(() => {
+    cancelledRef.current = true;
+    const rec = recorderRef.current;
+    if (rec && rec.state !== 'inactive') {
+      try {
+        rec.stop();
+      } catch {
+        cleanupMedia();
+        setIsRecording(false);
+      }
+      return;
+    }
+    cleanupMedia();
+    setIsRecording(false);
+  }, [cleanupMedia]);
+
   const stopRecording = useCallback(() => {
     const rec = recorderRef.current;
     if (rec && rec.state !== 'inactive') {
@@ -320,5 +336,6 @@ export function useVoiceRecorder(options: UseVoiceRecorderOptions) {
     audioLevel,
     startRecording,
     stopRecording,
+    cancelRecording,
   };
 }

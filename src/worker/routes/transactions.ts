@@ -6,7 +6,11 @@ import type {
   SupportedLocale,
   TransactionType,
 } from '../../shared/types';
-import { buildFallbackBillMessage, formatInr } from '../../shared/whatsapp';
+import {
+  buildFallbackBillMessage,
+  formatInr,
+  hasValidWhatsAppPhone,
+} from '../../shared/whatsapp';
 import { getLedgerRepository } from '../db';
 import type { Env } from '../env';
 import { synthesizeSpeech } from '../services/tts';
@@ -87,11 +91,14 @@ transactionRoutes.post('/transactions', async (c) => {
 
   let customerId: string | null = null;
   let customerName = cleanName;
+  let resolvedPhone: string | null = cleanPhone;
   if (matched.exactMatch) {
     customerId = matched.exactMatch.id;
     customerName = matched.exactMatch.displayName;
     if (body?.customerPhone !== undefined && cleanPhone !== matched.exactMatch.phone) {
       await repo.updateCustomerPhone(shopId, customerId, cleanPhone);
+    } else if (body?.customerPhone === undefined) {
+      resolvedPhone = matched.exactMatch.phone;
     }
   } else {
     const created = await repo.createCustomer({
@@ -114,16 +121,18 @@ transactionRoutes.post('/transactions', async (c) => {
   const dueDate =
     txType === 'UDHAAR_GIVEN' ? body?.dueDate?.trim() || null : null;
 
-  const whatsappText = buildFallbackBillMessage({
-    shopName: shop.name,
-    upiId: shop.upiId,
-    customerName,
-    type: txType,
-    totalAmount: roundedAmount,
-    items,
-    dueDate,
-    locale,
-  });
+  const whatsappText = hasValidWhatsAppPhone(resolvedPhone)
+    ? buildFallbackBillMessage({
+        shopName: shop.name,
+        upiId: shop.upiId,
+        customerName,
+        type: txType,
+        totalAmount: roundedAmount,
+        items,
+        dueDate,
+        locale,
+      })
+    : '';
 
   const txId = `tx_${crypto.randomUUID().replace(/-/g, '').slice(0, 14)}`;
   await repo.insertTransaction({
@@ -209,16 +218,18 @@ transactionRoutes.post('/transactions/:id/settle', async (c) => {
   const nowMs = Date.now();
   const todayIst = getTodayIstIso(nowMs);
   const settledId = `tx_${crypto.randomUUID().replace(/-/g, '').slice(0, 14)}`;
-  const whatsappText = buildFallbackBillMessage({
-    shopName: shop.name,
-    upiId: shop.upiId,
-    customerName: existing.customerName,
-    type: 'UDHAAR_SETTLED',
-    totalAmount: existing.totalAmount,
-    items: existing.items,
-    dueDate: null,
-    locale: existing.detectedLanguage,
-  });
+  const whatsappText = hasValidWhatsAppPhone(existing.customerPhone)
+    ? buildFallbackBillMessage({
+        shopName: shop.name,
+        upiId: shop.upiId,
+        customerName: existing.customerName,
+        type: 'UDHAAR_SETTLED',
+        totalAmount: existing.totalAmount,
+        items: existing.items,
+        dueDate: null,
+        locale: existing.detectedLanguage,
+      })
+    : '';
 
   await repo.insertTransaction({
     id: settledId,
@@ -428,16 +439,20 @@ transactionRoutes.patch('/transactions/:id', async (c) => {
     ? normalizeLineItems(body.items)
     : existing.items;
 
-  const whatsappText = buildFallbackBillMessage({
-    shopName: shop.name,
-    upiId: shop.upiId,
-    customerName,
-    type: txType,
-    totalAmount,
-    items,
-    dueDate,
-    locale: existing.detectedLanguage,
-  });
+  const effectivePhone =
+    cleanPhone !== undefined ? cleanPhone : existing.customerPhone;
+  const whatsappText = hasValidWhatsAppPhone(effectivePhone)
+    ? buildFallbackBillMessage({
+        shopName: shop.name,
+        upiId: shop.upiId,
+        customerName,
+        type: txType,
+        totalAmount,
+        items,
+        dueDate,
+        locale: existing.detectedLanguage,
+      })
+    : '';
 
   await repo.updateTransactionFields(shopId, txId, {
     customer_id: customerId,

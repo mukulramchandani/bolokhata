@@ -14,8 +14,8 @@ VALUES
   ('cust_rajesh', 'demo_shop_1', 'Rajesh Verma', 'rajes werma', '["Rajesh","Rajesh mechanic"]', '9876543211', 'hi-IN', CAST((unixepoch('now') - 86400 * 5) * 1000 AS INTEGER)),
   ('cust_sharma', 'demo_shop_1', 'Sharma Ji', 'sarma', '["Sarma ji","Gupta Sharma","Sharma"]', '9876543212', 'hi-IN', CAST((unixepoch('now') - 86400 * 4) * 1000 AS INTEGER)),
   ('cust_suresh', 'demo_shop_1', 'Suresh Gowda', 'sures gowda', '["Suresh","Suresh Anna"]', '9876543213', 'kn-IN', CAST((unixepoch('now') - 86400 * 3) * 1000 AS INTEGER)),
-  ('cust_murugan', 'demo_shop_1', 'Murugan', 'murugan', '["Muruga","Murugan Anna"]', '9876543214', 'ta-IN', CAST((unixepoch('now') - 86400 * 2) * 1000 AS INTEGER)),
-  ('cust_priya', 'demo_shop_1', 'Priya Nair', 'priya nair', '["Priya","Priya ji"]', '9876543215', 'en-IN', CAST((unixepoch('now') - 86400 * 2) * 1000 AS INTEGER)),
+  ('cust_murugan', 'demo_shop_1', 'Murugan', 'murugan', '["Muruga","Murugan Anna"]', NULL, 'ta-IN', CAST((unixepoch('now') - 86400 * 2) * 1000 AS INTEGER)),
+  ('cust_priya', 'demo_shop_1', 'Priya Nair', 'priya nair', '["Priya","Priya ji"]', NULL, 'en-IN', CAST((unixepoch('now') - 86400 * 2) * 1000 AS INTEGER)),
   ('cust_vikram', 'demo_shop_1', 'Vikram Patel', 'wikram patel', '["Vikram","Vikram bhai"]', '9876543216', 'hi-IN', CAST((unixepoch('now') - 86400) * 1000 AS INTEGER));
 
 INSERT OR IGNORE INTO transactions (
@@ -72,7 +72,7 @@ VALUES
     NULL,
     date('now', '+330 minutes'),
     'ta-IN',
-    'Vanakkam Murugan anna, Sharma Auto & Hardware bill: 1x Chain sprocket tune, 1x Grease pack — ₹350 Cash paid. Nandri!',
+    '',
     NULL,
     NULL,
     CAST((unixepoch('now') - 3600) * 1000 AS INTEGER),
@@ -108,7 +108,7 @@ VALUES
     NULL,
     date('now', '+330 minutes', '-1 days'),
     'en-IN',
-    'Hello Priya Nair, Sharma Auto & Hardware receipt: 2x LED headlight bulb, 1x Handle grip pair paid via UPI (₹780). Thank you!',
+    '',
     NULL,
     NULL,
     CAST((unixepoch('now') - 86400) * 1000 AS INTEGER),
@@ -216,7 +216,7 @@ VALUES
     NULL,
     date('now', '+330 minutes', '-6 days'),
     'en-IN',
-    'Hello Priya Nair, Sharma Auto & Hardware receipt: ₹420 (1x Battery charge, 1x Fuse kit) paid via Cash. Thank you!',
+    '',
     NULL,
     NULL,
     CAST((unixepoch('now') - 86400 * 6) * 1000 AS INTEGER),

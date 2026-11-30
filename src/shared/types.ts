@@ -68,7 +68,7 @@ export interface TransactionDTO {
   businessDate: string;
   detectedLanguage: SupportedLocale;
   whatsappText: string;
-  whatsappUrl: string;
+  whatsappUrl: string | null;
   upiLink: string;
   createdAt: number;
 }
@@ -92,7 +92,7 @@ export interface ReminderItemDTO {
   items: LineItem[];
   detectedLanguage: SupportedLocale;
   whatsappMessage: string;
-  whatsappUrl: string;
+  whatsappUrl: string | null;
   upiLink: string;
 }
 

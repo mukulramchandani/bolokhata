@@ -16,9 +16,11 @@ import type {
   VoiceTurnState,
 } from '../../shared/types';
 import {
+  buildFallbackBillMessage,
   buildReminderMessage,
   buildUpiLink,
   buildWhatsAppUrl,
+  hasValidWhatsAppPhone,
 } from '../../shared/whatsapp';
 
 export interface ShopRow {
@@ -193,12 +195,27 @@ export function mapTransactionRow(
 ): TransactionDTO {
   const items = safeJsonArray<LineItem>(row.items_json, []);
   const phone = row.customer_phone ?? null;
+  const locale = normalizeLocale(row.detected_language);
   const note =
     row.type === 'UDHAAR_GIVEN'
       ? `Udhaar ${row.customer_name_snapshot}`
       : `Bill ${row.customer_name_snapshot}`;
   const upiLink = buildUpiLink(shop.upiId, shop.name, row.total_amount, note);
-  const whatsappUrl = buildWhatsAppUrl(phone, row.whatsapp_text);
+  const hasPhone = hasValidWhatsAppPhone(phone);
+  const whatsappText = hasPhone
+    ? row.whatsapp_text ||
+      buildFallbackBillMessage({
+        shopName: shop.name,
+        upiId: shop.upiId,
+        customerName: row.customer_name_snapshot,
+        type: row.type,
+        totalAmount: row.total_amount,
+        items,
+        dueDate: row.due_date,
+        locale,
+      })
+    : '';
+  const whatsappUrl = buildWhatsAppUrl(phone, whatsappText);
 
   return {
     id: row.id,
@@ -212,8 +229,8 @@ export function mapTransactionRow(
     status: row.status,
     dueDate: row.due_date,
     businessDate: row.business_date,
-    detectedLanguage: normalizeLocale(row.detected_language),
-    whatsappText: row.whatsapp_text,
+    detectedLanguage: locale,
+    whatsappText,
     whatsappUrl,
     upiLink,
     createdAt: row.created_at,

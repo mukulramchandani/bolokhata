@@ -11,7 +11,11 @@ import type {
   TransactionType,
   VoiceTurnResponse,
 } from '../../shared/types';
-import { buildFallbackBillMessage, formatInr } from '../../shared/whatsapp';
+import {
+  buildFallbackBillMessage,
+  formatInr,
+  hasValidWhatsAppPhone,
+} from '../../shared/whatsapp';
 import { getLedgerRepository, type LedgerRepository } from '../db';
 import type { TransactionRow } from '../db/repository';
 import { type Env, isLiveGeminiEnabled } from '../env';
@@ -676,21 +680,21 @@ async function handleLogTransaction(params: {
     customer?.displayName ?? extracted.customer_name ?? 'Walk-in Customer';
   const dueDate = txType === 'UDHAAR_GIVEN' ? extracted.due_date_iso : null;
 
-  const fallbackMsg = buildFallbackBillMessage({
-    shopName: shop.name,
-    upiId: shop.upiId,
-    customerName,
-    type: txType,
-    totalAmount: amount,
-    items: extracted.items,
-    dueDate,
-    locale: extracted.detected_language,
-  });
-
-  const whatsappText =
-    extracted.whatsapp_message && extracted.whatsapp_message.length > 10
+  const hasCustomerPhone = hasValidWhatsAppPhone(customer?.phone);
+  const whatsappText = hasCustomerPhone
+    ? extracted.whatsapp_message && extracted.whatsapp_message.length > 10
       ? extracted.whatsapp_message
-      : fallbackMsg;
+      : buildFallbackBillMessage({
+          shopName: shop.name,
+          upiId: shop.upiId,
+          customerName,
+          type: txType,
+          totalAmount: amount,
+          items: extracted.items,
+          dueDate,
+          locale: extracted.detected_language,
+        })
+    : '';
 
   const txId = makeId('tx');
   await repo.insertTransaction({
@@ -885,8 +889,8 @@ async function handleSettleUdhaar(params: {
 
   const customerName =
     customer?.displayName ?? extracted.customer_name ?? 'Customer';
-  const whatsappText =
-    extracted.whatsapp_message && extracted.whatsapp_message.length > 10
+  const whatsappText = hasValidWhatsAppPhone(customer?.phone)
+    ? extracted.whatsapp_message && extracted.whatsapp_message.length > 10
       ? extracted.whatsapp_message
       : buildFallbackBillMessage({
           shopName: shop.name,
@@ -897,7 +901,8 @@ async function handleSettleUdhaar(params: {
           items: extracted.items,
           dueDate: null,
           locale: extracted.detected_language,
-        });
+        })
+    : '';
 
   await repo.insertTransaction({
     id: settledTxId,
@@ -1083,6 +1088,7 @@ async function handleCorrectLast(params: {
 
   let customerId = lastActiveTx.customer_id;
   let customerName = lastActiveTx.customer_name_snapshot;
+  let customerPhone = lastActiveTx.customer_phone ?? null;
   let txType = lastActiveTx.type;
   let totalAmount = lastActiveTx.total_amount;
   let dueDate = lastActiveTx.due_date;
@@ -1114,6 +1120,7 @@ async function handleCorrectLast(params: {
     );
     customerId = resolved.customer?.id ?? null;
     customerName = resolved.customer?.displayName ?? extracted.customer_name;
+    customerPhone = resolved.customer?.phone ?? null;
   }
 
   if (patchSet.has('transaction_type') && extracted.transaction_type) {
@@ -1131,16 +1138,18 @@ async function handleCorrectLast(params: {
     items = extracted.items;
   }
 
-  const regeneratedWhatsapp = buildFallbackBillMessage({
-    shopName: shop.name,
-    upiId: shop.upiId,
-    customerName,
-    type: txType,
-    totalAmount,
-    items,
-    dueDate,
-    locale: normalizeLocale(lastActiveTx.detected_language),
-  });
+  const regeneratedWhatsapp = hasValidWhatsAppPhone(customerPhone)
+    ? buildFallbackBillMessage({
+        shopName: shop.name,
+        upiId: shop.upiId,
+        customerName,
+        type: txType,
+        totalAmount,
+        items,
+        dueDate,
+        locale: normalizeLocale(lastActiveTx.detected_language),
+      })
+    : '';
 
   await repo.updateTransactionFields(shop.id, lastActiveTx.id, {
     customer_id: customerId,

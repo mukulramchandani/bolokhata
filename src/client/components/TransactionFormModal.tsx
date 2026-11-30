@@ -199,7 +199,7 @@ export function TransactionFormModal({
             <div>
               <label className="flex items-center gap-1 text-xs font-extrabold text-slate-700 uppercase dark:text-slate-300">
                 <Phone className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                <span>WhatsApp Mobile</span>
+                <span>Mobile No. (Optional)</span>
               </label>
               <input
                 type="tel"
@@ -207,10 +207,10 @@ export function TransactionFormModal({
                 value={customerPhone}
                 onChange={(e) => setCustomerPhone(e.target.value)}
                 placeholder="e.g. 9876543210"
-                className="mt-1.5 min-h-[46px] w-full rounded-xl border-[1.5px] border-slate-300 bg-slate-50 px-3.5 text-sm font-bold text-slate-900 tabular-nums focus:border-orange-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:focus:bg-slate-800"
+                className="mt-1.5 min-h-[48px] w-full rounded-xl border-[1.5px] border-slate-300 bg-slate-50 px-3.5 text-base font-bold text-slate-900 tabular-nums focus:border-orange-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:focus:bg-slate-800"
               />
-              <p className="mt-1 text-[10px] font-medium text-slate-500 dark:text-slate-400">
-                10-digit number for direct WhatsApp send
+              <p className="mt-1 text-xs font-semibold text-slate-500 dark:text-slate-400">
+                Only needed if you want to send a WhatsApp bill
               </p>
             </div>
 

@@ -6,6 +6,7 @@ import {
   Package,
   TrendingUp,
   Users,
+  Wallet,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { addDaysIst, formatShortIsoDate } from '../../shared/date';
@@ -20,6 +21,17 @@ interface AnalyticsPanelProps {
 
 type AnalyticsLang = 'en' | 'hi';
 
+function formatCompactInr(amount: number): string {
+  const safe = Math.round(amount);
+  if (safe <= 0) return '₹0';
+  if (safe >= 100000) return `₹${(safe / 100000).toFixed(1)}L`;
+  if (safe >= 1000) {
+    const k = safe / 1000;
+    return `₹${Number.isInteger(k) ? k : k.toFixed(1)}k`;
+  }
+  return `₹${safe}`;
+}
+
 const COPY: Record<
   AnalyticsLang,
   {
@@ -29,59 +41,71 @@ const COPY: Record<
     collected: string;
     udhaar: string;
     dailyChartTitle: string;
+    tapHint: string;
     mixTitle: string;
     cashLabel: string;
+    cashDesc: string;
     upiLabel: string;
+    upiDesc: string;
     pendingUdhaarLabel: string;
+    pendingDesc: string;
     topItemsTitle: string;
     topCustomersTitle: string;
     entries: string;
     qtySold: string;
+    paidTag: string;
     pendingTag: string;
     noData: string;
-    todayTag: string;
     langToggle: string;
   }
 > = {
   en: {
-    title: 'Sales & Khata Analytics',
-    subtitle: '7-day revenue, collections & items sold',
-    totalVolume: '7-Day Business',
-    collected: 'Cash + UPI Collected',
+    title: 'Shop Business Summary',
+    subtitle: 'Easy 7-day cash, UPI & udhaar overview',
+    totalVolume: '7-Day Total',
+    collected: 'Money In (Cash + UPI)',
     udhaar: 'Udhaar Given',
-    dailyChartTitle: 'Daily Sales vs Udhaar (Last 7 Days)',
-    mixTitle: 'Payment Mode Split',
-    cashLabel: 'Cash Sales',
-    upiLabel: 'UPI / Settled',
-    pendingUdhaarLabel: 'Active Udhaar',
-    topItemsTitle: 'Top Items Sold',
-    topCustomersTitle: 'Top Customers',
-    entries: 'entries',
-    qtySold: 'units sold',
-    pendingTag: 'Due',
-    noData: 'Log entries by voice or + Add Entry to see live charts.',
-    todayTag: 'Today',
-    langToggle: 'HI · हिन्दी',
+    dailyChartTitle: 'Day-by-Day Cash In vs Udhaar (Last 7 Days)',
+    tapHint: 'Tap any day below to inspect exact amounts',
+    mixTitle: 'Where Your Money Is',
+    cashLabel: 'Cash in Hand',
+    cashDesc: 'Direct cash received',
+    upiLabel: 'UPI / Bank',
+    upiDesc: 'Online & settled udhaar',
+    pendingUdhaarLabel: 'Udhaar to Collect',
+    pendingDesc: 'Still pending from customers',
+    topItemsTitle: 'Most Sold Items',
+    topCustomersTitle: 'Regular Customers',
+    entries: 'bills',
+    qtySold: 'pcs sold',
+    paidTag: 'Paid',
+    pendingTag: 'Pending',
+    noData: 'Speak a bill using the Mic above to see your shop report.',
+    langToggle: 'हिन्दी में देखें',
   },
   hi: {
-    title: 'बिक्री और खाता एनालिटिक्स',
-    subtitle: '7 दिन की कुल बिक्री, वसूली और सामान का हिसाब',
-    totalVolume: '7 दिन का कुल व्यापार',
-    collected: 'Cash + UPI वसूली',
-    udhaar: 'दिया गया उधार',
-    dailyChartTitle: 'रोज़ाना बिक्री बनाम उधार (पिछले 7 दिन)',
-    mixTitle: 'पेमेंट का हिस्सा',
-    cashLabel: 'नकद (Cash)',
-    upiLabel: 'UPI व जमा उधार',
-    pendingUdhaarLabel: 'बाकी उधार',
+    title: 'दुकान का हिसाब-किताब',
+    subtitle: 'पिछले 7 दिनों की कमाई, नकद और उधार का सरल ब्यौरा',
+    totalVolume: '7 दिन का कुल काम',
+    collected: 'पैसा आया (Cash + UPI)',
+    udhaar: 'उधार दिया',
+    dailyChartTitle: 'रोज़ की कमाई बनाम उधार (पिछले 7 दिन)',
+    tapHint: 'नीचे किसी भी दिन पर दबाकर पूरा हिसाब देखें',
+    mixTitle: 'पैसे का पूरा बंटवारा',
+    cashLabel: 'गल्ले में नकद (Cash)',
+    cashDesc: 'सीधा हाथ में आया पैसा',
+    upiLabel: 'बैंक / UPI खाता',
+    upiDesc: 'ऑनलाइन और जमा उधार',
+    pendingUdhaarLabel: 'ग्राहकों पर बाकी उधार',
+    pendingDesc: 'जो अभी लेना बाकी है',
     topItemsTitle: 'सबसे ज़्यादा बिका सामान',
     topCustomersTitle: 'प्रमुख ग्राहक',
-    entries: 'एंट्री',
+    entries: 'बिल',
     qtySold: 'पीस बिके',
+    paidTag: 'जमा',
     pendingTag: 'बाकी',
-    noData: 'लाइव ग्राफ देखने के लिए बोलकर या + Add Entry से एंट्री जोड़ें।',
-    todayTag: 'आज',
-    langToggle: 'English',
+    noData: 'रिपोर्ट देखने के लिए ऊपर माइक दबाकर एक बिल बोलें।',
+    langToggle: 'View in English',
   },
 };
 
@@ -117,7 +141,11 @@ export function AnalyticsPanel({
       dayMap.set(iso, {
         iso,
         shortLabel:
-          iso === todayIst ? (lang === 'hi' ? 'आज' : 'Today') : formatShortIsoDate(iso),
+          iso === todayIst
+            ? lang === 'hi'
+              ? 'आज'
+              : 'Today'
+            : formatShortIsoDate(iso),
         collected: 0,
         udhaar: 0,
         count: 0,
@@ -203,9 +231,10 @@ export function AnalyticsPanel({
       ...days.map((d) => Math.max(d.collected, d.udhaar)),
     );
 
-    const mixTotal = Math.max(1, cashTotal + upiTotal + activeUdhaarTotal);
-    const cashPct = Math.round((cashTotal / mixTotal) * 100);
-    const upiPct = Math.round((upiTotal / mixTotal) * 100);
+    const rawMixTotal = cashTotal + upiTotal + activeUdhaarTotal;
+    const mixDenom = Math.max(1, rawMixTotal);
+    const cashPct = Math.round((cashTotal / mixDenom) * 100);
+    const upiPct = Math.round((upiTotal / mixDenom) * 100);
     const udhaarPct = Math.max(0, 100 - cashPct - upiPct);
 
     const topItems = Array.from(itemStats.values())
@@ -229,7 +258,7 @@ export function AnalyticsPanel({
       cashTotal,
       upiTotal,
       activeUdhaarTotal,
-      mixTotal: cashTotal + upiTotal + activeUdhaarTotal,
+      mixTotal: rawMixTotal,
       cashPct,
       upiPct,
       udhaarPct,
@@ -244,37 +273,32 @@ export function AnalyticsPanel({
     analytics.days.find((d) => d.iso === selectedDay) ??
     analytics.days[analytics.days.length - 1];
 
-  const C = 238.76;
-  const cashDash = (analytics.cashPct / 100) * C;
-  const upiDash = (analytics.upiPct / 100) * C;
-  const udhaarDash = Math.max(0, C - cashDash - upiDash);
-
   return (
     <section
       aria-label={t.title}
-      className={`rounded-2xl border-[1.5px] bg-white shadow-xs transition-all dark:bg-slate-900 ${
+      className={`rounded-3xl border-2 bg-white shadow-xs transition-all dark:bg-slate-900 ${
         highlighted
           ? 'border-orange-500 ring-2 ring-orange-200 dark:ring-orange-500/30'
           : 'border-slate-300 dark:border-slate-800'
       }`}
     >
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-5">
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-6">
         <button
           type="button"
           onClick={() => setExpanded((v) => !v)}
-          className="flex min-w-0 flex-1 items-center gap-3 text-left"
+          className="flex min-w-0 flex-1 items-center gap-3.5 text-left"
         >
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-orange-100 text-orange-700 dark:bg-orange-500/15 dark:text-orange-400">
-            <BarChart3 className="h-5 w-5" />
+          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-orange-100 text-orange-700 dark:bg-orange-500/15 dark:text-orange-400">
+            <BarChart3 className="h-6 w-6" />
           </div>
           <div className="min-w-0">
-            <h2 className="truncate text-sm font-extrabold text-slate-900 dark:text-white">
+            <h2 className="truncate text-base font-extrabold text-slate-900 dark:text-white sm:text-lg">
               {t.title}
             </h2>
-            <p className="mt-0.5 truncate text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+            <p className="mt-0.5 truncate text-xs font-bold text-slate-600 dark:text-slate-400 sm:text-sm">
               {t.subtitle} · {t.totalVolume}:{' '}
-              <span className="font-extrabold text-slate-800 dark:text-slate-200">
+              <span className="font-extrabold text-slate-900 dark:text-white">
                 {formatInr(analytics.totalBusiness7d)}
               </span>
             </p>
@@ -285,9 +309,9 @@ export function AnalyticsPanel({
           <button
             type="button"
             onClick={() => setLang((prev) => (prev === 'en' ? 'hi' : 'en'))}
-            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-slate-300 bg-slate-50 px-3 text-xs font-extrabold text-slate-700 transition hover:bg-slate-100 active:scale-95 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+            className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border-2 border-slate-300 bg-slate-50 px-3.5 text-xs font-extrabold text-slate-800 transition hover:bg-slate-100 active:scale-95 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700 sm:text-sm"
           >
-            <Languages className="h-3.5 w-3.5 text-orange-600 dark:text-orange-400" />
+            <Languages className="h-4 w-4 text-orange-600 dark:text-orange-400" />
             <span>{t.langToggle}</span>
           </button>
 
@@ -295,286 +319,313 @@ export function AnalyticsPanel({
             type="button"
             onClick={() => setExpanded((v) => !v)}
             aria-label={expanded ? 'Collapse analytics' : 'Expand analytics'}
-            className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+            className="inline-flex h-11 w-11 items-center justify-center rounded-xl border-2 border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
           >
             {expanded ? (
-              <ChevronUp className="h-4 w-4" />
+              <ChevronUp className="h-5 w-5" />
             ) : (
-              <ChevronDown className="h-4 w-4" />
+              <ChevronDown className="h-5 w-5" />
             )}
           </button>
         </div>
       </div>
 
       {expanded && (
-        <div className="space-y-5 border-t border-slate-200 p-4 dark:border-slate-800 sm:p-5">
+        <div className="space-y-6 border-t border-slate-200 p-4 dark:border-slate-800 sm:p-6">
           {!analytics.hasData ? (
-            <p className="py-5 text-center text-xs font-semibold text-slate-500 dark:text-slate-400">
+            <p className="py-6 text-center text-sm font-bold text-slate-500 dark:text-slate-400">
               {t.noData}
             </p>
           ) : (
             <>
-              {/* Top Row: 7-Day Bar Chart + Donut Payment Split */}
-              <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
-                {/* 7-Day Sales vs Udhaar SVG Chart */}
-                <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-800/45 xl:col-span-7">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5 text-xs font-extrabold text-slate-800 dark:text-slate-100">
-                      <TrendingUp className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+              {/* 1. WIDE-BAR 7-DAY COMPARISON CHART */}
+              <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-800/40 sm:p-5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="flex items-center gap-2 text-sm font-extrabold text-slate-900 dark:text-white sm:text-base">
+                      <TrendingUp className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
                       <span>{t.dailyChartTitle}</span>
                     </div>
-                    <div className="flex items-center gap-3 text-[11px] font-bold">
-                      <span className="inline-flex items-center gap-1.5 text-emerald-800 dark:text-emerald-300">
-                        <span className="h-2.5 w-2.5 rounded-sm bg-emerald-500" />
-                        {t.collected}
-                      </span>
-                      <span className="inline-flex items-center gap-1.5 text-amber-800 dark:text-amber-300">
-                        <span className="h-2.5 w-2.5 rounded-sm bg-amber-500" />
-                        {t.udhaar}
-                      </span>
-                    </div>
+                    <p className="mt-0.5 text-xs font-semibold text-slate-500 dark:text-slate-400">
+                      {t.tapHint}
+                    </p>
                   </div>
 
-                  {/* Interactive Selected Day Summary */}
-                  {activeDay && (
-                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-[11px] font-bold text-slate-700 dark:border-slate-700 dark:bg-slate-900/90 dark:text-slate-300">
-                      <span className="text-slate-900 dark:text-white">
-                        {activeDay.shortLabel} ({activeDay.count} {t.entries})
-                      </span>
-                      <div className="flex items-center gap-3 tabular-nums">
-                        <span className="text-emerald-700 dark:text-emerald-400">
-                          +{formatInr(activeDay.collected)}
-                        </span>
-                        <span className="text-amber-700 dark:text-amber-400">
-                          {t.pendingTag}: {formatInr(activeDay.udhaar)}
-                        </span>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* SVG Grouped Bars */}
-                  <div className="mt-3">
-                    <svg
-                      viewBox="0 0 420 145"
-                      className="h-38 w-full overflow-visible"
-                      role="img"
-                      aria-label={t.dailyChartTitle}
-                    >
-                      {[0, 0.5, 1].map((ratio) => {
-                        const y = 112 - ratio * 96;
-                        return (
-                          <line
-                            key={ratio}
-                            x1={8}
-                            x2={412}
-                            y1={y}
-                            y2={y}
-                            className="stroke-slate-200 dark:stroke-slate-700/70"
-                            strokeDasharray="3 3"
-                          />
-                        );
-                      })}
-
-                      {analytics.days.map((day, idx) => {
-                        const slotWidth = 404 / 7;
-                        const xCenter = 8 + slotWidth * idx + slotWidth / 2;
-                        const barWidth = 14;
-                        const collectedH = Math.max(
-                          day.collected > 0 ? 5 : 2,
-                          Math.round(
-                            (day.collected / analytics.maxDayValue) * 94,
-                          ),
-                        );
-                        const udhaarH = Math.max(
-                          day.udhaar > 0 ? 5 : 2,
-                          Math.round((day.udhaar / analytics.maxDayValue) * 94),
-                        );
-                        const isSelected = day.iso === activeDay?.iso;
-
-                        return (
-                          <g
-                            key={day.iso}
-                            onClick={() => setSelectedDay(day.iso)}
-                            className="cursor-pointer"
-                          >
-                            <rect
-                              x={xCenter - slotWidth / 2 + 2}
-                              y={6}
-                              width={slotWidth - 4}
-                              height={132}
-                              rx={8}
-                              className={
-                                isSelected
-                                  ? 'fill-orange-50 stroke-orange-300 dark:fill-orange-500/10 dark:stroke-orange-500/40'
-                                  : 'fill-transparent stroke-transparent'
-                              }
-                            />
-                            <rect
-                              x={xCenter - barWidth - 1.5}
-                              y={112 - collectedH}
-                              width={barWidth}
-                              height={collectedH}
-                              rx={4}
-                              className={
-                                day.collected > 0
-                                  ? 'fill-emerald-500'
-                                  : 'fill-slate-300 dark:fill-slate-700'
-                              }
-                            />
-                            <rect
-                              x={xCenter + 1.5}
-                              y={112 - udhaarH}
-                              width={barWidth}
-                              height={udhaarH}
-                              rx={4}
-                              className={
-                                day.udhaar > 0
-                                  ? 'fill-amber-500'
-                                  : 'fill-slate-200 dark:fill-slate-700/50'
-                              }
-                            />
-                            <text
-                              x={xCenter}
-                              y={131}
-                              textAnchor="middle"
-                              className={`text-[10px] font-bold ${
-                                isSelected
-                                  ? 'fill-orange-700 dark:fill-orange-400'
-                                  : 'fill-slate-500 dark:fill-slate-400'
-                              }`}
-                            >
-                              {day.shortLabel}
-                            </text>
-                          </g>
-                        );
-                      })}
-                    </svg>
+                  {/* Bold Swatch Legend */}
+                  <div className="flex flex-wrap items-center gap-3 text-xs font-extrabold sm:text-sm">
+                    <span className="inline-flex items-center gap-2 rounded-lg bg-emerald-100 px-3 py-1.5 text-emerald-900 dark:bg-emerald-500/20 dark:text-emerald-300">
+                      <span className="h-3.5 w-3.5 rounded bg-emerald-600 dark:bg-emerald-400" />
+                      {t.collected}
+                    </span>
+                    <span className="inline-flex items-center gap-2 rounded-lg bg-amber-100 px-3 py-1.5 text-amber-900 dark:bg-amber-500/20 dark:text-amber-300">
+                      <span className="h-3.5 w-3.5 rounded bg-amber-500" />
+                      {t.udhaar}
+                    </span>
                   </div>
                 </div>
 
-                {/* Payment Mode Donut Breakdown */}
-                <div className="flex flex-col justify-center gap-4 rounded-2xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-800/45 xl:col-span-5">
-                  <div className="text-xs font-extrabold text-slate-800 dark:text-slate-100">
-                    {t.mixTitle}
-                  </div>
-
-                  <div className="flex flex-col items-center gap-4 sm:flex-row">
-                    <div className="relative h-24 w-24 shrink-0">
-                      <svg viewBox="0 0 100 100" className="h-full w-full -rotate-90">
-                        <circle
-                          cx="50"
-                          cy="50"
-                          r="38"
-                          fill="none"
-                          className="stroke-slate-200 dark:stroke-slate-700"
-                          strokeWidth="12"
-                        />
-                        <circle
-                          cx="50"
-                          cy="50"
-                          r="38"
-                          fill="none"
-                          stroke="#10B981"
-                          strokeWidth="12"
-                          strokeDasharray={`${cashDash} ${C}`}
-                          strokeDashoffset={0}
-                        />
-                        <circle
-                          cx="50"
-                          cy="50"
-                          r="38"
-                          fill="none"
-                          stroke="#0EA5E9"
-                          strokeWidth="12"
-                          strokeDasharray={`${upiDash} ${C}`}
-                          strokeDashoffset={-cashDash}
-                        />
-                        <circle
-                          cx="50"
-                          cy="50"
-                          r="38"
-                          fill="none"
-                          stroke="#F59E0B"
-                          strokeWidth="12"
-                          strokeDasharray={`${udhaarDash} ${C}`}
-                          strokeDashoffset={-(cashDash + upiDash)}
-                        />
-                      </svg>
-                      <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
-                        <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400">
-                          Total
-                        </span>
-                        <span className="text-xs font-extrabold text-slate-900 tabular-nums dark:text-white">
-                          {formatInr(analytics.mixTotal)}
-                        </span>
+                {/* Big Spotlight Summary for Selected Day */}
+                {activeDay && (
+                  <div className="mt-4 grid grid-cols-1 gap-2.5 rounded-2xl border-2 border-orange-200 bg-white p-3.5 dark:border-orange-500/35 dark:bg-slate-900 sm:grid-cols-3 sm:items-center sm:p-4">
+                    <div>
+                      <div className="text-xs font-bold tracking-wide text-slate-500 uppercase dark:text-slate-400">
+                        Selected Day
+                      </div>
+                      <div className="text-lg font-extrabold text-slate-900 dark:text-white">
+                        {activeDay.shortLabel} · {activeDay.count} {t.entries}
                       </div>
                     </div>
+                    <div className="rounded-xl bg-emerald-50 px-3.5 py-2 dark:bg-emerald-500/15">
+                      <div className="text-xs font-bold text-emerald-800 dark:text-emerald-300">
+                        {t.collected}
+                      </div>
+                      <div className="text-xl font-extrabold text-emerald-900 tabular-nums dark:text-emerald-200">
+                        {formatInr(activeDay.collected)}
+                      </div>
+                    </div>
+                    <div className="rounded-xl bg-amber-50 px-3.5 py-2 dark:bg-amber-500/15">
+                      <div className="text-xs font-bold text-amber-900 dark:text-amber-300">
+                        {t.udhaar}
+                      </div>
+                      <div className="text-xl font-extrabold text-amber-900 tabular-nums dark:text-amber-200">
+                        {formatInr(activeDay.udhaar)}
+                      </div>
+                    </div>
+                  </div>
+                )}
 
-                    <div className="min-w-0 flex-1 space-y-2.5 text-[11px]">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="flex items-center gap-1.5 truncate font-bold text-slate-700 dark:text-slate-300">
-                          <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-emerald-500" />
-                          <span className="truncate">{t.cashLabel}</span>
-                        </span>
-                        <span className="shrink-0 whitespace-nowrap font-extrabold text-slate-900 tabular-nums dark:text-slate-100">
-                          {formatInr(analytics.cashTotal)} ({analytics.cashPct}%)
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="flex items-center gap-1.5 truncate font-bold text-slate-700 dark:text-slate-300">
-                          <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-sky-500" />
-                          <span className="truncate">{t.upiLabel}</span>
-                        </span>
-                        <span className="shrink-0 whitespace-nowrap font-extrabold text-slate-900 tabular-nums dark:text-slate-100">
-                          {formatInr(analytics.upiTotal)} ({analytics.upiPct}%)
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="flex items-center gap-1.5 truncate font-bold text-slate-700 dark:text-slate-300">
-                          <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-amber-500" />
-                          <span className="truncate">{t.pendingUdhaarLabel}</span>
-                        </span>
-                        <span className="shrink-0 whitespace-nowrap font-extrabold text-amber-800 tabular-nums dark:text-amber-300">
-                          {formatInr(analytics.activeUdhaarTotal)} ({analytics.udhaarPct}%)
-                        </span>
-                      </div>
+                {/* Wide, Thick Vertical Pillar Columns with Direct Rupee Labels */}
+                <div className="mt-5 overflow-x-auto pb-1">
+                  <div className="grid min-w-[580px] grid-cols-7 gap-2.5">
+                    {analytics.days.map((day) => {
+                      const isSelected = day.iso === activeDay?.iso;
+                      const collectedPct =
+                        day.collected > 0
+                          ? Math.max(
+                              16,
+                              Math.round(
+                                (day.collected / analytics.maxDayValue) * 100,
+                              ),
+                            )
+                          : 0;
+                      const udhaarPct =
+                        day.udhaar > 0
+                          ? Math.max(
+                              16,
+                              Math.round(
+                                (day.udhaar / analytics.maxDayValue) * 100,
+                              ),
+                            )
+                          : 0;
+
+                      return (
+                        <button
+                          key={day.iso}
+                          type="button"
+                          onClick={() => setSelectedDay(day.iso)}
+                          className={`flex flex-col items-center rounded-2xl border-2 px-1.5 pt-3 pb-2.5 transition ${
+                            isSelected
+                              ? 'border-orange-500 bg-white shadow-sm dark:border-orange-500 dark:bg-slate-900'
+                              : 'border-slate-200/80 bg-white/70 hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900/50 dark:hover:border-slate-700'
+                          }`}
+                        >
+                          {/* Bar Stage */}
+                          <div className="flex h-40 w-full items-end justify-center gap-2">
+                            {/* Wide Money-In Pillar */}
+                            <div className="flex h-full flex-col items-center justify-end">
+                              <span className="mb-1 text-[11px] font-extrabold text-emerald-800 tabular-nums dark:text-emerald-300">
+                                {day.collected > 0
+                                  ? formatCompactInr(day.collected)
+                                  : '—'}
+                              </span>
+                              <div
+                                className={`w-7 rounded-t-xl transition-all sm:w-8 ${
+                                  day.collected > 0
+                                    ? 'bg-emerald-600 shadow-xs dark:bg-emerald-500'
+                                    : 'h-2 bg-slate-200 dark:bg-slate-700'
+                                }`}
+                                style={
+                                  day.collected > 0
+                                    ? { height: `${Math.min(82, collectedPct * 0.82)}%` }
+                                    : undefined
+                                }
+                              />
+                            </div>
+
+                            {/* Wide Udhaar Pillar */}
+                            <div className="flex h-full flex-col items-center justify-end">
+                              <span className="mb-1 text-[11px] font-extrabold text-amber-800 tabular-nums dark:text-amber-300">
+                                {day.udhaar > 0
+                                  ? formatCompactInr(day.udhaar)
+                                  : '—'}
+                              </span>
+                              <div
+                                className={`w-7 rounded-t-xl transition-all sm:w-8 ${
+                                  day.udhaar > 0
+                                    ? 'bg-amber-500 shadow-xs'
+                                    : 'h-2 bg-slate-200 dark:bg-slate-700/60'
+                                }`}
+                                style={
+                                  day.udhaar > 0
+                                    ? { height: `${Math.min(82, udhaarPct * 0.82)}%` }
+                                    : undefined
+                                }
+                              />
+                            </div>
+                          </div>
+
+                          {/* Day Label */}
+                          <div
+                            className={`mt-2.5 w-full rounded-lg py-1 text-center text-xs font-extrabold ${
+                              isSelected
+                                ? 'bg-orange-100 text-orange-900 dark:bg-orange-500/20 dark:text-orange-300'
+                                : 'text-slate-700 dark:text-slate-300'
+                            }`}
+                          >
+                            {day.shortLabel}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              {/* 2. THICK PROPORTIONAL MONEY SPLIT METER (Replaces skinny Donut) */}
+              <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-800/40 sm:p-5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-sm font-extrabold text-slate-900 dark:text-white sm:text-base">
+                    <Wallet className="h-5 w-5 text-sky-600 dark:text-sky-400" />
+                    <span>{t.mixTitle}</span>
+                  </div>
+                  <span className="text-sm font-extrabold text-slate-800 tabular-nums dark:text-slate-200">
+                    Total: {formatInr(analytics.mixTotal)}
+                  </span>
+                </div>
+
+                {/* Tall 44px Thick Segmented Bar */}
+                <div className="mt-4 flex h-11 w-full overflow-hidden rounded-2xl border border-slate-300 bg-slate-200 dark:border-slate-700 dark:bg-slate-800">
+                  {analytics.cashPct > 0 && (
+                    <div
+                      style={{ width: `${analytics.cashPct}%` }}
+                      className="flex items-center justify-center bg-emerald-600 text-xs font-extrabold text-white dark:bg-emerald-500 sm:text-sm"
+                    >
+                      {analytics.cashPct >= 14 ? `${analytics.cashPct}%` : ''}
+                    </div>
+                  )}
+                  {analytics.upiPct > 0 && (
+                    <div
+                      style={{ width: `${analytics.upiPct}%` }}
+                      className="flex items-center justify-center bg-sky-600 text-xs font-extrabold text-white dark:bg-sky-500 sm:text-sm"
+                    >
+                      {analytics.upiPct >= 14 ? `${analytics.upiPct}%` : ''}
+                    </div>
+                  )}
+                  {analytics.udhaarPct > 0 && (
+                    <div
+                      style={{ width: `${analytics.udhaarPct}%` }}
+                      className="flex items-center justify-center bg-amber-500 text-xs font-extrabold text-slate-950 sm:text-sm"
+                    >
+                      {analytics.udhaarPct >= 14 ? `${analytics.udhaarPct}%` : ''}
+                    </div>
+                  )}
+                </div>
+
+                {/* 3 Large Plain-Language Breakdown Cards */}
+                <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div className="rounded-2xl border-2 border-emerald-300 bg-white p-3.5 dark:border-emerald-500/35 dark:bg-slate-900">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-2 text-sm font-extrabold text-emerald-900 dark:text-emerald-300">
+                        <span className="h-3.5 w-3.5 rounded-full bg-emerald-600" />
+                        {t.cashLabel}
+                      </span>
+                      <span className="rounded-lg bg-emerald-100 px-2 py-0.5 text-xs font-extrabold text-emerald-900 dark:bg-emerald-500/20 dark:text-emerald-300">
+                        {analytics.cashPct}%
+                      </span>
+                    </div>
+                    <div className="mt-2 text-2xl font-extrabold text-slate-900 tabular-nums dark:text-white">
+                      {formatInr(analytics.cashTotal)}
+                    </div>
+                    <div className="mt-0.5 text-xs font-semibold text-slate-500 dark:text-slate-400">
+                      {t.cashDesc}
+                    </div>
+                  </div>
+
+                  <div className="rounded-2xl border-2 border-sky-300 bg-white p-3.5 dark:border-sky-500/35 dark:bg-slate-900">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-2 text-sm font-extrabold text-sky-900 dark:text-sky-300">
+                        <span className="h-3.5 w-3.5 rounded-full bg-sky-600" />
+                        {t.upiLabel}
+                      </span>
+                      <span className="rounded-lg bg-sky-100 px-2 py-0.5 text-xs font-extrabold text-sky-900 dark:bg-sky-500/20 dark:text-sky-300">
+                        {analytics.upiPct}%
+                      </span>
+                    </div>
+                    <div className="mt-2 text-2xl font-extrabold text-slate-900 tabular-nums dark:text-white">
+                      {formatInr(analytics.upiTotal)}
+                    </div>
+                    <div className="mt-0.5 text-xs font-semibold text-slate-500 dark:text-slate-400">
+                      {t.upiDesc}
+                    </div>
+                  </div>
+
+                  <div className="rounded-2xl border-2 border-amber-300 bg-white p-3.5 dark:border-amber-500/35 dark:bg-slate-900">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-2 text-sm font-extrabold text-amber-900 dark:text-amber-300">
+                        <span className="h-3.5 w-3.5 rounded-full bg-amber-500" />
+                        {t.pendingUdhaarLabel}
+                      </span>
+                      <span className="rounded-lg bg-amber-100 px-2 py-0.5 text-xs font-extrabold text-amber-900 dark:bg-amber-500/20 dark:text-amber-300">
+                        {analytics.udhaarPct}%
+                      </span>
+                    </div>
+                    <div className="mt-2 text-2xl font-extrabold text-amber-900 tabular-nums dark:text-amber-300">
+                      {formatInr(analytics.activeUdhaarTotal)}
+                    </div>
+                    <div className="mt-0.5 text-xs font-semibold text-slate-500 dark:text-slate-400">
+                      {t.pendingDesc}
                     </div>
                   </div>
                 </div>
               </div>
 
-              {/* Bottom Row: Top Items Sold + Top Customers */}
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                {/* Top Items Sold */}
-                <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-800/45">
-                  <div className="mb-3 flex items-center gap-1.5 text-xs font-extrabold text-slate-800 dark:text-slate-100">
-                    <Package className="h-4 w-4 text-orange-600 dark:text-orange-400" />
+              {/* 3. THICK WIDE HORIZONTAL BARS FOR TOP ITEMS + LARGE CUSTOMER CARDS */}
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                {/* Top Items Sold (36px tall thick blocks!) */}
+                <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-800/40 sm:p-5">
+                  <div className="mb-3.5 flex items-center gap-2 text-sm font-extrabold text-slate-900 dark:text-white sm:text-base">
+                    <Package className="h-5 w-5 text-orange-600 dark:text-orange-400" />
                     <span>{t.topItemsTitle}</span>
                   </div>
-                  <div className="space-y-2.5">
-                    {analytics.topItems.map((item) => {
+                  <div className="space-y-3.5">
+                    {analytics.topItems.map((item, idx) => {
                       const widthPct = Math.max(
-                        12,
+                        24,
                         Math.round((item.revenue / analytics.maxItemRevenue) * 100),
                       );
                       return (
-                        <div key={item.name} className="space-y-1.5">
-                          <div className="flex items-center justify-between gap-2 text-xs">
-                            <span className="truncate font-bold text-slate-800 dark:text-slate-200">
-                              {item.name}
+                        <div
+                          key={item.name}
+                          className="rounded-2xl border border-slate-200 bg-white p-3 dark:border-slate-700/80 dark:bg-slate-900"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="truncate text-sm font-extrabold text-slate-900 dark:text-white sm:text-base">
+                              #{idx + 1} {item.name}
                             </span>
-                            <span className="shrink-0 font-bold text-slate-600 tabular-nums dark:text-slate-400">
-                              {item.qty} {t.qtySold} ·{' '}
-                              <span className="text-slate-900 dark:text-white">
-                                {formatInr(item.revenue)}
-                              </span>
+                            <span className="shrink-0 text-sm font-extrabold text-slate-900 tabular-nums dark:text-white">
+                              {formatInr(item.revenue)}
                             </span>
                           </div>
-                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700">
+                          {/* Thick 32px Wide Block Bar */}
+                          <div className="mt-2 h-8 w-full overflow-hidden rounded-xl bg-slate-100 dark:bg-slate-800">
                             <div
-                              className="h-full rounded-full bg-gradient-to-r from-orange-500 to-amber-500"
+                              className="flex h-full items-center rounded-xl bg-gradient-to-r from-orange-600 to-amber-500 px-3 text-xs font-extrabold text-white shadow-2xs"
                               style={{ width: `${widthPct}%` }}
-                            />
+                            >
+                              <span className="truncate">
+                                {item.qty} {t.qtySold}
+                              </span>
+                            </div>
                           </div>
                         </div>
                       );
@@ -583,31 +634,31 @@ export function AnalyticsPanel({
                 </div>
 
                 {/* Top Customers */}
-                <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-800/45">
-                  <div className="mb-3 flex items-center gap-1.5 text-xs font-extrabold text-slate-800 dark:text-slate-100">
-                    <Users className="h-4 w-4 text-sky-600 dark:text-sky-400" />
+                <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-800/40 sm:p-5">
+                  <div className="mb-3.5 flex items-center gap-2 text-sm font-extrabold text-slate-900 dark:text-white sm:text-base">
+                    <Users className="h-5 w-5 text-sky-600 dark:text-sky-400" />
                     <span>{t.topCustomersTitle}</span>
                   </div>
-                  <div className="space-y-2">
+                  <div className="space-y-3">
                     {analytics.topCustomers.map((cust) => (
                       <div
                         key={cust.name}
-                        className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs dark:border-slate-700/80 dark:bg-slate-900/90"
+                        className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 dark:border-slate-700/80 dark:bg-slate-900"
                       >
                         <div className="min-w-0">
-                          <div className="truncate font-extrabold text-slate-900 dark:text-slate-100">
+                          <div className="truncate text-base font-extrabold text-slate-900 dark:text-white">
                             {cust.name}
                           </div>
-                          <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                          <div className="text-xs font-bold text-slate-500 dark:text-slate-400 sm:text-sm">
                             {cust.txCount} {t.entries}
                           </div>
                         </div>
                         <div className="shrink-0 text-right tabular-nums">
-                          <div className="font-extrabold text-emerald-700 dark:text-emerald-400">
-                            {formatInr(cust.totalPaid)}
+                          <div className="text-base font-extrabold text-emerald-700 dark:text-emerald-400">
+                            {t.paidTag}: {formatInr(cust.totalPaid)}
                           </div>
                           {cust.pendingUdhaar > 0 && (
-                            <div className="text-[11px] font-bold text-amber-700 dark:text-amber-400">
+                            <div className="mt-0.5 inline-block rounded-lg bg-amber-100 px-2 py-0.5 text-xs font-extrabold text-amber-900 dark:bg-amber-500/20 dark:text-amber-300">
                               {t.pendingTag}: {formatInr(cust.pendingUdhaar)}
                             </div>
                           )}

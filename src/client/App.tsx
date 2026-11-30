@@ -108,11 +108,41 @@ export function App() {
   const [isSubmittingText, setIsSubmittingText] = useState(false);
   const [bannerError, setBannerError] = useState<string | null>(null);
   const [isBootstrapping, setIsBootstrapping] = useState(true);
+  const [keepMicOn, setKeepMicOn] = useState(false);
 
   const undoTimerRef = useRef<number | null>(null);
   const summaryTimerRef = useRef<number | null>(null);
+  const restartTimerRef = useRef<number | null>(null);
+  const keepMicOnRef = useRef(false);
+  const manualStopRef = useRef(false);
+  const startRecordingRef = useRef<() => void>(() => {});
+
+  useEffect(() => {
+    keepMicOnRef.current = keepMicOn;
+  }, [keepMicOn]);
 
   const { isSpeaking, unlockAudio, playReply, stopPlayback } = useAudioPlayer();
+
+  const clearRestartTimer = useCallback(() => {
+    if (restartTimerRef.current !== null) {
+      window.clearTimeout(restartTimerRef.current);
+      restartTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleContinuousRestart = useCallback(
+    (delayMs = 240) => {
+      clearRestartTimer();
+      restartTimerRef.current = window.setTimeout(() => {
+        restartTimerRef.current = null;
+        if (keepMicOnRef.current) {
+          manualStopRef.current = false;
+          startRecordingRef.current();
+        }
+      }, delayMs);
+    },
+    [clearRestartTimer],
+  );
 
   const clearUndoWindow = useCallback(() => {
     if (undoTimerRef.current !== null) {
@@ -160,6 +190,9 @@ export function App() {
       }
       if (summaryTimerRef.current !== null) {
         window.clearTimeout(summaryTimerRef.current);
+      }
+      if (restartTimerRef.current !== null) {
+        window.clearTimeout(restartTimerRef.current);
       }
     };
   }, []);
@@ -261,8 +294,12 @@ export function App() {
         }
         return 'IDLE';
       });
+
+      if (keepMicOnRef.current) {
+        scheduleContinuousRestart(260);
+      }
     },
-    [clearUndoWindow, playReply],
+    [clearUndoWindow, playReply, scheduleContinuousRestart],
   );
 
   const { isOnline, queuedCount, isSyncing, enqueueClip, drainQueue } =
@@ -329,6 +366,15 @@ export function App() {
   );
 
   const handleSilentOrShort = useCallback(() => {
+    if (keepMicOnRef.current && !manualStopRef.current) {
+      scheduleContinuousRestart(240);
+      return;
+    }
+    if (manualStopRef.current && keepMicOnRef.current) {
+      keepMicOnRef.current = false;
+      setKeepMicOn(false);
+    }
+    manualStopRef.current = false;
     const promptText = getLocaleConfig(detectedLanguage).silencePromptText;
     setUiState('SPEAKING');
     playReply({
@@ -339,19 +385,32 @@ export function App() {
     }).finally(() => {
       setUiState(clarification ? 'AWAITING_CLARIFICATION' : 'IDLE');
     });
-  }, [clarification, detectedLanguage, playReply]);
+  }, [clarification, detectedLanguage, playReply, scheduleContinuousRestart]);
 
-  const handleRecorderError = useCallback((message: string) => {
-    setBannerError(message);
-    setUiState('ERROR');
-  }, []);
+  const handleRecorderError = useCallback(
+    (message: string) => {
+      clearRestartTimer();
+      keepMicOnRef.current = false;
+      setKeepMicOn(false);
+      setBannerError(message);
+      setUiState('ERROR');
+    },
+    [clearRestartTimer],
+  );
 
-  const { isRecording, audioLevel, startRecording, stopRecording } =
-    useVoiceRecorder({
-      onClipReady: handleClipReady,
-      onSilentOrShort: handleSilentOrShort,
-      onError: handleRecorderError,
-    });
+  const {
+    isRecording,
+    audioLevel,
+    startRecording,
+    stopRecording,
+    cancelRecording,
+  } = useVoiceRecorder({
+    onClipReady: handleClipReady,
+    onSilentOrShort: handleSilentOrShort,
+    onError: handleRecorderError,
+  });
+
+  startRecordingRef.current = startRecording;
 
   useEffect(() => {
     if (isRecording) {
@@ -361,8 +420,10 @@ export function App() {
 
   const handleMicPress = () => {
     unlockAudio();
+    clearRestartTimer();
 
     if (isRecording) {
+      manualStopRef.current = true;
       stopRecording();
       return;
     }
@@ -371,8 +432,33 @@ export function App() {
       stopPlayback();
     }
 
+    manualStopRef.current = false;
     setBannerError(null);
     startRecording();
+  };
+
+  const handlePauseContinuous = () => {
+    clearRestartTimer();
+    keepMicOnRef.current = false;
+    setKeepMicOn(false);
+    manualStopRef.current = true;
+    cancelRecording();
+    setUiState('IDLE');
+  };
+
+  const handleToggleKeepMicOn = () => {
+    unlockAudio();
+    if (keepMicOnRef.current) {
+      handlePauseContinuous();
+      return;
+    }
+    setBannerError(null);
+    keepMicOnRef.current = true;
+    setKeepMicOn(true);
+    manualStopRef.current = false;
+    if (!isRecording && uiState !== 'PROCESSING' && uiState !== 'SPEAKING') {
+      startRecording();
+    }
   };
 
   const handleSelectClarifyChip = async (chipValue: string) => {
@@ -543,6 +629,19 @@ export function App() {
     }
   };
 
+  const handleQuickSavePhone = async (txId: string, phone: string) => {
+    const res = await patchTransaction(txId, {
+      shopId: SHOP_ID,
+      customerPhone: phone,
+    });
+    if (res.memorySnapshot) saveMemorySnapshot(SHOP_ID, res.memorySnapshot);
+    setStats(res.stats);
+    setTransactions(res.transactions);
+    setDueReminders(res.dueReminders);
+    if (res.customers) setCustomers(res.customers);
+    setHighlightedTxId(res.transaction.id);
+  };
+
   const handlePersistShopUpi = async (upiId: string) => {
     try {
       const res = await updateShopUpi(SHOP_ID, upiId);
@@ -559,6 +658,11 @@ export function App() {
 
   const handleResetDemo = async () => {
     if (isResetting) return;
+    clearRestartTimer();
+    keepMicOnRef.current = false;
+    setKeepMicOn(false);
+    manualStopRef.current = true;
+    cancelRecording();
     stopPlayback();
     clearUndoWindow();
     clearMemorySnapshot(SHOP_ID);
@@ -621,14 +725,14 @@ export function App() {
         onResetDemo={handleResetDemo}
       />
 
-      <main className="mx-auto max-w-[1360px] px-4 py-4 sm:px-6 lg:px-8 lg:py-6">
+      <main className="mx-auto max-w-[1280px] space-y-6 px-4 py-5 sm:px-6 lg:px-8">
         {bannerError && (
           <div
             role="alert"
-            className="mb-4 flex items-start justify-between gap-2 rounded-2xl border border-amber-400 bg-amber-50 px-4 py-3 text-xs font-bold text-amber-950 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-200"
+            className="flex items-start justify-between gap-2 rounded-2xl border border-amber-400 bg-amber-50 px-4 py-3 text-sm font-bold text-amber-950 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-200"
           >
             <div className="flex items-start gap-2">
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+              <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600 dark:text-amber-400" />
               <span>{bannerError}</span>
             </div>
             <button
@@ -642,99 +746,97 @@ export function App() {
           </div>
         )}
 
-        {/* Top KPI Strip (Full Width on Desktop & Mobile) */}
-        <div className="mb-5">
-          <StatsStrip
-            stats={stats}
-            highlightSummary={highlightSummary}
-            onOpenReminders={() => setReminderSheetOpen(true)}
+        {/* 1. Top Large-Print Business Totals */}
+        <StatsStrip
+          stats={stats}
+          highlightSummary={highlightSummary}
+          onOpenReminders={() => setReminderSheetOpen(true)}
+        />
+
+        {/* 2. Center-Stage Hero Mic & Hands-Free Voice Register */}
+        <div className="mx-auto w-full max-w-4xl space-y-4">
+          <VoiceDock
+            uiState={uiState}
+            audioLevel={audioLevel}
+            disabled={isBootstrapping}
+            keepMicOn={keepMicOn}
+            variant="hero"
+            onMicPress={handleMicPress}
+            onToggleKeepMicOn={handleToggleKeepMicOn}
+            onPauseContinuous={handlePauseContinuous}
+          />
+
+          {undoTarget && (
+            <div className="hidden lg:block">
+              <UndoToast
+                transaction={undoTarget.tx}
+                expiresAt={undoTarget.expiresAt}
+                isUndoing={isUndoing}
+                onUndo={handleUndo}
+              />
+            </div>
+          )}
+
+          {latestTurn && (
+            <VoiceTranscriptBanner
+              turn={latestTurn}
+              isSpeaking={isSpeaking}
+              onReplay={handleReplayAudio}
+            />
+          )}
+
+          {clarification && (
+            <ClarificationCard
+              clarification={clarification}
+              disabled={uiState === 'PROCESSING'}
+              onSelectChip={handleSelectClarifyChip}
+            />
+          )}
+
+          <DemoPresetsBar
+            activePreset={activePreset}
+            isSubmittingText={isSubmittingText}
+            disabled={uiState === 'PROCESSING' || isRecording}
+            capabilities={capabilities}
+            onRunPreset={handleRunPreset}
+            onRunTextCommand={handleRunTextCommand}
           />
         </div>
 
-        {/* Responsive 2-Column Workspace on Desktop, Single Stack on Mobile */}
-        <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-start lg:gap-7">
-          {/* Right Sticky Voice & Simulator Studio on Desktop; Top Flow on Mobile */}
-          <aside className="order-1 space-y-4 lg:sticky lg:top-[94px] lg:order-2 lg:col-span-5 xl:col-span-4">
-            <div className="hidden lg:block">
-              <VoiceDock
-                uiState={uiState}
-                audioLevel={audioLevel}
-                disabled={isBootstrapping}
-                variant="desktop-card"
-                onMicPress={handleMicPress}
-              />
-            </div>
-
-            {undoTarget && (
-              <div className="hidden lg:block">
-                <UndoToast
-                  transaction={undoTarget.tx}
-                  expiresAt={undoTarget.expiresAt}
-                  isUndoing={isUndoing}
-                  onUndo={handleUndo}
-                />
-              </div>
-            )}
-
-            {latestTurn && (
-              <VoiceTranscriptBanner
-                turn={latestTurn}
-                isSpeaking={isSpeaking}
-                onReplay={handleReplayAudio}
-              />
-            )}
-
-            {clarification && (
-              <ClarificationCard
-                clarification={clarification}
-                disabled={uiState === 'PROCESSING'}
-                onSelectChip={handleSelectClarifyChip}
-              />
-            )}
-
-            <DemoPresetsBar
-              activePreset={activePreset}
-              isSubmittingText={isSubmittingText}
-              disabled={uiState === 'PROCESSING' || isRecording}
-              capabilities={capabilities}
-              onRunPreset={handleRunPreset}
-              onRunTextCommand={handleRunTextCommand}
-            />
-          </aside>
-
-          {/* Main Left Column: Analytics Graphs + Searchable Ledger */}
-          <div className="order-2 space-y-5 lg:order-1 lg:col-span-7 xl:col-span-8">
-            <AnalyticsPanel
-              transactions={transactions}
-              todayIst={todayIst}
-              highlighted={highlightSummary}
-            />
-
-            {isBootstrapping ? (
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                <div className="h-36 animate-pulse rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900" />
-                <div className="h-36 animate-pulse rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900" />
-              </div>
-            ) : (
-              <LedgerList
-                transactions={transactions}
-                todayIst={todayIst}
-                highlightedTxId={highlightedTxId}
-                settlingTxId={settlingTxId}
-                onAddTransaction={() =>
-                  setModalState({ open: true, mode: 'create' })
-                }
-                onEditTransaction={(tx) =>
-                  setModalState({ open: true, mode: 'edit', tx })
-                }
-                onSettleTransaction={handleSettleTransaction}
-              />
-            )}
+        {/* 3. Khata Ledger Cards (Immediately visible right below the Mic) */}
+        {isBootstrapping ? (
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            <div className="h-40 animate-pulse rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900" />
+            <div className="h-40 animate-pulse rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900" />
           </div>
+        ) : (
+          <LedgerList
+            transactions={transactions}
+            todayIst={todayIst}
+            highlightedTxId={highlightedTxId}
+            settlingTxId={settlingTxId}
+            onAddTransaction={() =>
+              setModalState({ open: true, mode: 'create' })
+            }
+            onEditTransaction={(tx) =>
+              setModalState({ open: true, mode: 'edit', tx })
+            }
+            onSettleTransaction={handleSettleTransaction}
+            onSavePhone={(tx, phone) => handleQuickSavePhone(tx.id, phone)}
+          />
+        )}
+
+        {/* 4. Wide-Bar Senior-Friendly Shop Visual Report */}
+        <div className="pb-28 lg:pb-4">
+          <AnalyticsPanel
+            transactions={transactions}
+            todayIst={todayIst}
+            highlighted={highlightSummary}
+          />
         </div>
       </main>
 
-      {/* Mobile-Only Sticky Bottom Undo Toast + Hero Voice Dock */}
+      {/* Mobile-Only Sticky Bottom Quick Mic Bar */}
       <div className="pointer-events-none fixed right-0 bottom-0 left-0 z-30 mx-auto max-w-[560px] lg:hidden">
         {undoTarget && (
           <div className="mx-3 mb-2">
@@ -751,8 +853,11 @@ export function App() {
             uiState={uiState}
             audioLevel={audioLevel}
             disabled={isBootstrapping}
+            keepMicOn={keepMicOn}
             variant="sticky-mobile"
             onMicPress={handleMicPress}
+            onToggleKeepMicOn={handleToggleKeepMicOn}
+            onPauseContinuous={handlePauseContinuous}
           />
         </div>
       </div>
@@ -764,6 +869,7 @@ export function App() {
         todayIst={todayIst}
         onClose={() => setReminderSheetOpen(false)}
         onPersistShopUpi={handlePersistShopUpi}
+        onSaveCustomerPhone={handleQuickSavePhone}
       />
 
       {modalState.open && (

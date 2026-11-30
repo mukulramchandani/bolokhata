@@ -5,7 +5,10 @@ import type {
   TransactionStatus,
   TransactionType,
 } from '../../shared/types';
-import { buildFallbackBillMessage } from '../../shared/whatsapp';
+import {
+  buildFallbackBillMessage,
+  hasValidWhatsAppPhone,
+} from '../../shared/whatsapp';
 import { normalizeIndianName } from '../utils/fuzzy';
 
 export const DEMO_VOICE_SAMPLES: DemoVoiceSampleDTO[] = [
@@ -190,7 +193,7 @@ export function buildDemoSeedFixture(
       id: 'cust_murugan',
       displayName: 'Murugan',
       aliases: ['Muruga', 'Murugan Anna'],
-      phone: '9876543214',
+      phone: null,
       lang: 'ta-IN' as const,
       createdAt: now - 2 * 86400_000,
     },
@@ -198,7 +201,7 @@ export function buildDemoSeedFixture(
       id: 'cust_priya',
       displayName: 'Priya Nair',
       aliases: ['Priya', 'Priya ji'],
-      phone: '9876543215',
+      phone: null,
       lang: 'en-IN' as const,
       createdAt: now - 2 * 86400_000,
     },
@@ -404,6 +407,8 @@ export function buildDemoSeedFixture(
     },
   ];
 
+  const phoneByCustId = new Map(rawCustomers.map((c) => [c.id, c.phone]));
+
   return {
     shop: {
       id: shopId,
@@ -435,16 +440,18 @@ export function buildDemoSeedFixture(
       due_date: t.dueDate,
       business_date: t.businessDate,
       detected_language: t.lang,
-      whatsapp_text: buildFallbackBillMessage({
-        shopName,
-        upiId,
-        customerName: t.customerName,
-        type: t.type,
-        totalAmount: t.totalAmount,
-        items: t.items,
-        dueDate: t.dueDate,
-        locale: t.lang,
-      }),
+      whatsapp_text: hasValidWhatsAppPhone(phoneByCustId.get(t.customerId) ?? null)
+        ? buildFallbackBillMessage({
+            shopName,
+            upiId,
+            customerName: t.customerName,
+            type: t.type,
+            totalAmount: t.totalAmount,
+            items: t.items,
+            dueDate: t.dueDate,
+            locale: t.lang,
+          })
+        : '',
       source_turn_id: t.id === 'tx_seed_4' ? 'turn_seed_4' : null,
       settled_by_tx_id: t.settledByTxId ?? null,
       created_at: t.createdAt,

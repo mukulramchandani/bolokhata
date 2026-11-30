@@ -28,22 +28,27 @@ export function buildUpiLink(
   );
 }
 
-export function buildWhatsAppUrl(phone: string | null, message: string): string {
-  const encodedMsg = encodeURIComponent(message || '');
-  if (!phone) {
-    return `https://wa.me/?text=${encodedMsg}`;
+export function hasValidWhatsAppPhone(phone?: string | null): boolean {
+  if (!phone) return false;
+  return phone.replace(/\D/g, '').length >= 8;
+}
+
+export function buildWhatsAppUrl(
+  phone: string | null | undefined,
+  message: string,
+): string | null {
+  if (!hasValidWhatsAppPhone(phone)) {
+    return null;
   }
-  const digits = phone.replace(/\D/g, '');
+  const encodedMsg = encodeURIComponent(message || '');
+  const digits = (phone || '').replace(/\D/g, '');
   if (digits.length === 10) {
     return `https://wa.me/91${digits}?text=${encodedMsg}`;
   }
   if (digits.length >= 11 && digits.startsWith('91')) {
     return `https://wa.me/${digits}?text=${encodedMsg}`;
   }
-  if (digits.length >= 8) {
-    return `https://wa.me/${digits}?text=${encodedMsg}`;
-  }
-  return `https://wa.me/?text=${encodedMsg}`;
+  return `https://wa.me/${digits}?text=${encodedMsg}`;
 }
 
 export function formatItemsCompact(items: LineItem[]): string {
