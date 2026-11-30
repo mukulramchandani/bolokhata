@@ -21,6 +21,7 @@ interface VoiceDockProps {
   audioLevel: number;
   disabled: boolean;
   keepMicOn: boolean;
+  isDesktop?: boolean;
   variant?: 'sticky-mobile' | 'hero';
   onMicPress: () => void;
   onToggleKeepMicOn: () => void;
@@ -32,6 +33,7 @@ export function VoiceDock({
   audioLevel,
   disabled,
   keepMicOn,
+  isDesktop = false,
   variant = 'hero',
   onMicPress,
   onToggleKeepMicOn,
@@ -50,7 +52,9 @@ export function VoiceDock({
           headline: 'Listening… Speak Now',
           subline: keepMicOn
             ? 'सुन रहा हूँ — रुकते ही एंट्री सेव होकर फिर सुनना शुरू होगा'
-            : 'सुन रहा हूँ — बात पूरी होते ही अपने आप सेव हो जाएगा (या बटन दबाएँ)',
+            : isDesktop
+              ? 'सुन रहा हूँ — बात पूरी होते ही सेव हो जाएगा (या Space / बटन दबाएँ)'
+              : 'सुन रहा हूँ — बात पूरी होते ही अपने आप सेव हो जाएगा (या बटन दबाएँ)',
         };
       case 'PROCESSING':
         return {
@@ -62,7 +66,9 @@ export function VoiceDock({
           headline: 'Speaking Reply…',
           subline: keepMicOn
             ? 'जवाब बोल रहा हूँ — इसके बाद माइक फिर अपने आप चालू होगा'
-            : 'जवाब बोल रहा हूँ — रोकने के लिए माइक दबाएँ',
+            : isDesktop
+              ? 'जवाब बोल रहा हूँ — रोकने के लिए Space या माइक दबाएँ'
+              : 'जवाब बोल रहा हूँ — रोकने के लिए माइक दबाएँ',
         };
       case 'AWAITING_CLARIFICATION':
         return {
@@ -71,20 +77,28 @@ export function VoiceDock({
         };
       case 'UNDO_WINDOW':
         return {
-          headline: 'Entry Saved · Speak Next Bill',
+          headline: isDesktop
+            ? 'Entry Added · Press Space for Next Bill'
+            : 'Entry Saved · Speak Next Bill',
           subline: "अगला बिल बोलें — या '550 tha' बोलकर सुधारें",
         };
       case 'ERROR':
         return {
-          headline: 'Tap Mic to Try Again',
-          subline: 'माइक दबाकर दुबारा बोलें',
+          headline: isDesktop
+            ? 'Press Space to Try Again'
+            : 'Tap Mic to Try Again',
+          subline: isDesktop
+            ? 'Space दबाकर या माइक क्लिक करके दुबारा बोलें'
+            : 'माइक दबाकर दुबारा बोलें',
         };
       case 'IDLE':
       default:
         return {
           headline: keepMicOn
             ? 'Hands-Free Mic Ready'
-            : 'Tap Mic & Speak Bill',
+            : isDesktop
+              ? 'Press Space to Speak Bill'
+              : 'Tap Mic & Speak Bill',
           subline:
             'ग्राहक का नाम, सामान और Cash / UPI / Udhaar बोलें',
         };
@@ -230,6 +244,7 @@ export function VoiceDock({
 
           <button
             type="button"
+            data-voice-mic-btn="true"
             disabled={disabled || isProcessing}
             onClick={onMicPress}
             aria-label={
@@ -237,7 +252,9 @@ export function VoiceDock({
                 ? 'Stop recording'
                 : isProcessing
                   ? 'Processing voice'
-                  : 'Tap to speak'
+                  : isDesktop
+                    ? 'Press Space or click to speak'
+                    : 'Tap to speak'
             }
             className={`relative z-10 flex h-[108px] w-[108px] items-center justify-center rounded-full text-white shadow-2xl ring-[6px] ring-white transition active:scale-95 disabled:opacity-75 dark:ring-slate-900 sm:h-[118px] sm:w-[118px] ${buttonColorCls}`}
           >
@@ -288,6 +305,19 @@ export function VoiceDock({
         <p className="mt-1 max-w-xl text-sm font-bold text-slate-600 dark:text-slate-300 sm:text-base">
           {subline}
         </p>
+
+        {isDesktop && (
+          <div className="mt-2.5 inline-flex items-center gap-2 rounded-full border border-slate-200 bg-slate-100/90 px-3.5 py-1 text-xs font-bold text-slate-700 dark:border-slate-700 dark:bg-slate-800/90 dark:text-slate-200">
+            <kbd className="rounded-md border border-b-2 border-slate-300 bg-white px-2 py-0.5 font-mono text-[11px] font-extrabold text-slate-900 shadow-2xs dark:border-slate-600 dark:bg-slate-900 dark:text-orange-300">
+              Space
+            </kbd>
+            <span>
+              {isRecording
+                ? 'Press Space to stop & save'
+                : 'Press Space anywhere to speak · Click mic also works'}
+            </span>
+          </div>
+        )}
 
         {/* Continuous Hands-Free Toggle Bar */}
         <div className="mt-5 flex flex-wrap items-center justify-center gap-3">

@@ -16,6 +16,11 @@ import type {
   TransactionType,
   VoiceTurnResponse,
 } from '../shared/types';
+import { formatInr } from '../shared/whatsapp';
+import {
+  type ActionFeedback,
+  ActionFeedbackToast,
+} from './components/ActionFeedbackToast';
 import { AnalyticsPanel } from './components/AnalyticsPanel';
 import { ClarificationCard } from './components/ClarificationCard';
 import { DemoPresetsBar } from './components/DemoPresetsBar';
@@ -28,6 +33,7 @@ import { UndoToast } from './components/UndoToast';
 import { VoiceDock, type VoiceUiState } from './components/VoiceDock';
 import { VoiceTranscriptBanner } from './components/VoiceTranscriptBanner';
 import { useAudioPlayer } from './hooks/useAudioPlayer';
+import { useIsDesktop } from './hooks/useIsDesktop';
 import { useOfflineSync } from './hooks/useOfflineSync';
 import { type RecordedClip, useVoiceRecorder } from './hooks/useVoiceRecorder';
 import {
@@ -50,15 +56,30 @@ import {
 } from './lib/api';
 
 const SHOP_ID = 'demo_shop_1';
-const THEME_STORAGE_KEY = 'bolokhata_theme_v2';
+const THEME_STORAGE_KEY = 'bolokhata_theme_v3';
+
+function getTxModeLabel(type: TransactionType): string {
+  switch (type) {
+    case 'SALE_UPI':
+      return 'UPI Paid';
+    case 'UDHAAR_GIVEN':
+      return 'Udhaar';
+    case 'UDHAAR_SETTLED':
+      return 'Udhaar Settled';
+    case 'SALE_CASH':
+    default:
+      return 'Cash Paid';
+  }
+}
 
 export function App() {
+  const isDesktop = useIsDesktop();
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
     try {
       const saved = localStorage.getItem(THEME_STORAGE_KEY);
-      return saved === 'dark' ? 'dark' : 'light';
+      return saved === 'light' ? 'light' : 'dark';
     } catch {
-      return 'light';
+      return 'dark';
     }
   });
 
@@ -111,15 +132,21 @@ export function App() {
   const [activePreset, setActivePreset] = useState<DemoPresetId | null>(null);
   const [isSubmittingText, setIsSubmittingText] = useState(false);
   const [bannerError, setBannerError] = useState<string | null>(null);
+  const [actionFeedback, setActionFeedback] = useState<ActionFeedback | null>(
+    null,
+  );
   const [isBootstrapping, setIsBootstrapping] = useState(true);
   const [keepMicOn, setKeepMicOn] = useState(false);
 
   const undoTimerRef = useRef<number | null>(null);
   const summaryTimerRef = useRef<number | null>(null);
+  const feedbackTimerRef = useRef<number | null>(null);
   const restartTimerRef = useRef<number | null>(null);
   const keepMicOnRef = useRef(false);
   const manualStopRef = useRef(false);
   const startRecordingRef = useRef<() => void>(() => {});
+  const handleMicPressRef = useRef<() => void>(() => {});
+  const spaceHandledRef = useRef(false);
 
   useEffect(() => {
     keepMicOnRef.current = keepMicOn;
@@ -146,6 +173,65 @@ export function App() {
       }, delayMs);
     },
     [clearRestartTimer],
+  );
+
+  const dismissActionFeedback = useCallback(() => {
+    if (feedbackTimerRef.current !== null) {
+      window.clearTimeout(feedbackTimerRef.current);
+      feedbackTimerRef.current = null;
+    }
+    setActionFeedback(null);
+  }, []);
+
+  const showActionFeedback = useCallback(
+    (feedback: Omit<ActionFeedback, 'id'>) => {
+      if (feedbackTimerRef.current !== null) {
+        window.clearTimeout(feedbackTimerRef.current);
+      }
+      const durationMs = feedback.durationMs ?? 3200;
+      setActionFeedback({
+        ...feedback,
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        durationMs,
+      });
+      try {
+        if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+          navigator.vibrate(25);
+        }
+      } catch {
+        // ignore unsupported vibration errors
+      }
+      feedbackTimerRef.current = window.setTimeout(() => {
+        feedbackTimerRef.current = null;
+        setActionFeedback(null);
+      }, durationMs);
+    },
+    [],
+  );
+
+  const showTransactionFeedback = useCallback(
+    (
+      badge: string,
+      tx: TransactionDTO,
+      tone: ActionFeedback['tone'] = 'success',
+    ) => {
+      const itemsText =
+        tx.items.length > 0
+          ? ` · ${tx.items
+              .slice(0, 2)
+              .map((it) =>
+                it.qty && it.qty > 1 ? `${it.qty}× ${it.name}` : it.name,
+              )
+              .join(', ')}`
+          : '';
+      showActionFeedback({
+        badge,
+        title: `${formatInr(tx.totalAmount)} · ${getTxModeLabel(tx.type)}`,
+        subtitle: `${tx.customerName}${itemsText}`,
+        tone,
+      });
+    },
+    [showActionFeedback],
   );
 
   const clearUndoWindow = useCallback(() => {
@@ -195,6 +281,9 @@ export function App() {
       if (summaryTimerRef.current !== null) {
         window.clearTimeout(summaryTimerRef.current);
       }
+      if (feedbackTimerRef.current !== null) {
+        window.clearTimeout(feedbackTimerRef.current);
+      }
       if (restartTimerRef.current !== null) {
         window.clearTimeout(restartTimerRef.current);
       }
@@ -231,6 +320,27 @@ export function App() {
               setCustomers(boot.customers);
             })
             .catch(() => {});
+        }
+      }
+
+      if (res.state === 'COMMITTED') {
+        if (res.intent === 'UNDO_LAST') {
+          showActionFeedback({
+            badge: 'Undone!',
+            title: res.affectedTransaction
+              ? `${formatInr(res.affectedTransaction.totalAmount)} removed`
+              : 'Entry undone',
+            subtitle: res.affectedTransaction?.customerName,
+            tone: 'warning',
+          });
+        } else if (res.affectedTransaction) {
+          if (res.intent === 'SETTLE_UDHAAR') {
+            showTransactionFeedback('Settled!', res.affectedTransaction, 'success');
+          } else if (res.intent === 'CORRECT_LAST') {
+            showTransactionFeedback('Updated!', res.affectedTransaction, 'info');
+          } else {
+            showTransactionFeedback('Added!', res.affectedTransaction, 'success');
+          }
         }
       }
 
@@ -303,7 +413,13 @@ export function App() {
         scheduleContinuousRestart(260);
       }
     },
-    [clearUndoWindow, playReply, scheduleContinuousRestart],
+    [
+      clearUndoWindow,
+      playReply,
+      scheduleContinuousRestart,
+      showActionFeedback,
+      showTransactionFeedback,
+    ],
   );
 
   const { isOnline, queuedCount, isSyncing, enqueueClip, drainQueue } =
@@ -441,6 +557,51 @@ export function App() {
     startRecording();
   };
 
+  handleMicPressRef.current = handleMicPress;
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code !== 'Space' && e.key !== ' ') return;
+      if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+      if (modalState.open || reminderSheetOpen) return;
+      if (isBootstrapping || uiState === 'PROCESSING') return;
+
+      const target = e.target as HTMLElement | null;
+      if (target) {
+        const tag = target.tagName;
+        if (
+          tag === 'INPUT' ||
+          tag === 'TEXTAREA' ||
+          tag === 'SELECT' ||
+          tag === 'OPTION' ||
+          target.isContentEditable ||
+          Boolean(target.closest('[contenteditable="true"]'))
+        ) {
+          return;
+        }
+      }
+
+      e.preventDefault();
+      if (e.repeat) return;
+      spaceHandledRef.current = true;
+      handleMicPressRef.current();
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      if ((e.code === 'Space' || e.key === ' ') && spaceHandledRef.current) {
+        e.preventDefault();
+        spaceHandledRef.current = false;
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('keyup', onKeyUp, true);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('keyup', onKeyUp, true);
+    };
+  }, [isBootstrapping, modalState.open, reminderSheetOpen, uiState]);
+
   const handlePauseContinuous = () => {
     clearRestartTimer();
     keepMicOnRef.current = false;
@@ -541,6 +702,12 @@ export function App() {
       setDueReminders(res.dueReminders);
       if (res.customers) setCustomers(res.customers);
       clearUndoWindow();
+      showActionFeedback({
+        badge: 'Undone!',
+        title: `${formatInr(undoTarget.tx.totalAmount)} removed`,
+        subtitle: undoTarget.tx.customerName,
+        tone: 'warning',
+      });
       setUiState('SPEAKING');
       await playReply({
         audioBase64: res.ttsAudioBase64,
@@ -597,6 +764,11 @@ export function App() {
       if (res.customers) setCustomers(res.customers);
       setHighlightedTxId(res.transaction.id);
       setModalState({ open: false });
+      showTransactionFeedback(
+        payload.txId ? 'Updated!' : 'Added!',
+        res.transaction,
+        payload.txId ? 'info' : 'success',
+      );
     } catch (err) {
       setBannerError(
         err instanceof Error ? err.message : 'Failed to save entry.',
@@ -618,6 +790,7 @@ export function App() {
       setDueReminders(res.dueReminders);
       if (res.customers) setCustomers(res.customers);
       setHighlightedTxId(res.transaction.id);
+      showTransactionFeedback('Settled!', res.transaction, 'success');
       await playReply({
         audioBase64: res.ttsAudioBase64,
         mimeType: res.ttsMimeType,
@@ -669,6 +842,7 @@ export function App() {
     cancelRecording();
     stopPlayback();
     clearUndoWindow();
+    dismissActionFeedback();
     clearMemorySnapshot(SHOP_ID);
     setClarification(null);
     setLatestTurn(null);
@@ -729,6 +903,11 @@ export function App() {
         onResetDemo={handleResetDemo}
       />
 
+      <ActionFeedbackToast
+        feedback={actionFeedback}
+        onDismiss={dismissActionFeedback}
+      />
+
       <main className="mx-auto max-w-[1380px] space-y-6 px-4 py-5 sm:px-6 lg:px-8">
         {bannerError && (
           <div
@@ -760,31 +939,60 @@ export function App() {
         {/* 2. Simple Marketing Product Overview */}
         <section
           aria-label="About BoloKhata"
-          className="rounded-2xl border border-orange-200/90 bg-white px-4 py-3.5 shadow-2xs dark:border-orange-500/25 dark:bg-slate-900 sm:px-6 sm:py-4"
+          className="relative overflow-hidden rounded-3xl border border-slate-200/90 bg-gradient-to-br from-white via-orange-50/35 to-slate-50 px-4 py-4 shadow-xs dark:border-slate-800 dark:from-slate-900 dark:via-slate-900 dark:to-slate-950 sm:px-6 sm:py-5"
         >
-          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-            <div className="min-w-0 max-w-3xl">
+          <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between xl:gap-6">
+            <div className="min-w-0 xl:max-w-[400px]">
               <h2 className="text-base font-extrabold tracking-tight text-slate-900 dark:text-white sm:text-lg">
-                Keep doing your shop work — just speak to build your khata &amp; analytics.
+                Just speak your sales to build your khata &amp; analytics.
               </h2>
-              <p className="mt-1 text-xs leading-relaxed font-semibold text-slate-600 dark:text-slate-300 sm:text-sm">
-                No typing or complicated software. Simply say who paid cash, UPI, or took udhaar in your own language — BoloKhata automatically creates your khata ledger, WhatsApp reminders, and shop sales report.
+              <p className="mt-1 text-xs font-semibold text-slate-600 dark:text-slate-300 sm:text-sm">
+                Say cash, UPI, or udhaar in your own language — zero typing needed.
               </p>
             </div>
 
-            <div className="flex shrink-0 flex-wrap items-center gap-2 text-xs font-extrabold">
-              <span className="inline-flex items-center gap-1.5 rounded-xl border border-orange-200 bg-orange-50 px-3 py-1.5 text-orange-900 dark:border-orange-500/30 dark:bg-orange-500/15 dark:text-orange-200">
-                <Mic className="h-3.5 w-3.5 text-orange-600 dark:text-orange-400" />
-                <span>Just Speak Bills</span>
-              </span>
-              <span className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-emerald-900 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-200">
-                <ReceiptText className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                <span>Auto Khata Ledger</span>
-              </span>
-              <span className="inline-flex items-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50 px-3 py-1.5 text-sky-900 dark:border-sky-500/30 dark:bg-sky-500/15 dark:text-sky-200">
-                <BarChart3 className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
-                <span>Shop Analytics</span>
-              </span>
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3 xl:flex-1">
+              <div className="flex items-center gap-3 rounded-2xl border border-orange-200/90 bg-white/90 px-4 py-3 shadow-2xs transition hover:border-orange-300 dark:border-orange-500/25 dark:bg-slate-800/75 dark:hover:border-orange-500/45">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-orange-100 text-orange-600 ring-1 ring-orange-200 dark:bg-orange-500/20 dark:text-orange-300 dark:ring-orange-500/30">
+                  <Mic className="h-5 w-5" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs font-extrabold text-slate-900 dark:text-white sm:text-sm">
+                    Just Speak Bills
+                  </div>
+                  <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                    5 Indian languages
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-3 rounded-2xl border border-emerald-200/90 bg-white/90 px-4 py-3 shadow-2xs transition hover:border-emerald-300 dark:border-emerald-500/25 dark:bg-slate-800/75 dark:hover:border-emerald-500/45">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-100 text-emerald-600 ring-1 ring-emerald-200 dark:bg-emerald-500/20 dark:text-emerald-300 dark:ring-emerald-500/30">
+                  <ReceiptText className="h-5 w-5" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs font-extrabold text-slate-900 dark:text-white sm:text-sm">
+                    Auto Khata Ledger
+                  </div>
+                  <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                    Cash, UPI &amp; udhaar
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-3 rounded-2xl border border-sky-200/90 bg-white/90 px-4 py-3 shadow-2xs transition hover:border-sky-300 dark:border-sky-500/25 dark:bg-slate-800/75 dark:hover:border-sky-500/45">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-sky-100 text-sky-600 ring-1 ring-sky-200 dark:bg-sky-500/20 dark:text-sky-300 dark:ring-sky-500/30">
+                  <BarChart3 className="h-5 w-5" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs font-extrabold text-slate-900 dark:text-white sm:text-sm">
+                    Shop Analytics
+                  </div>
+                  <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                    Live 7-day report
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         </section>
@@ -796,6 +1004,7 @@ export function App() {
             audioLevel={audioLevel}
             disabled={isBootstrapping}
             keepMicOn={keepMicOn}
+            isDesktop={isDesktop}
             variant="hero"
             onMicPress={handleMicPress}
             onToggleKeepMicOn={handleToggleKeepMicOn}
