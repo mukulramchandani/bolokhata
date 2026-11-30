@@ -280,14 +280,38 @@ export async function extractVoiceTurn(
   aiProvider: AiMode;
   demoNote: string | null;
 }> {
+  const demoMode = (env.DEMO_MODE || 'auto').trim().toLowerCase();
   if (isLiveGeminiEnabled(env)) {
-    const res = await extractVoiceTurnWithGemini(env, ctx, input);
-    return {
-      extracted: res.extracted,
-      geminiMs: res.geminiMs,
-      aiProvider: 'gemini_live',
-      demoNote: null,
-    };
+    try {
+      const res = await extractVoiceTurnWithGemini(env, ctx, input);
+      return {
+        extracted: res.extracted,
+        geminiMs: res.geminiMs,
+        aiProvider: 'gemini_live',
+        demoNote: null,
+      };
+    } catch (err) {
+      if (demoMode === 'false') {
+        throw err;
+      }
+      const reason =
+        err instanceof GeminiApiError
+          ? `HTTP ${err.status}`
+          : err instanceof Error
+            ? err.message
+            : 'upstream error';
+      console.warn(
+        `Gemini Live unavailable (${reason}); falling back to Prototype Demo Engine.`,
+      );
+      const startedAt = Date.now();
+      const demo = extractVoiceTurnWithDemoNlu(ctx, input);
+      return {
+        extracted: demo.extracted,
+        geminiMs: Date.now() - startedAt,
+        aiProvider: 'prototype_demo',
+        demoNote: `Gemini Live unavailable (${reason}) — using Prototype Demo Engine fallback`,
+      };
+    }
   }
 
   const startedAt = Date.now();

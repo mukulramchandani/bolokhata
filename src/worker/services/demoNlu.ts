@@ -998,13 +998,23 @@ export function extractVoiceTurnWithDemoNlu(
     };
   }
 
-  // 6. CORRECT_LAST
+  // 6. CORRECT_LAST (ignore workshop service phrases like "spark plug change" / "brake shoe change" / "oil change")
+  const correctionCheckText = lower.replace(
+    /\b(?:spark\s*plug|brake\s*shoe|brake\s*pad|oil|tyre|tire|tube|clutch|wire|chain|filter|bulb|pad|battery|belt|bearing|switch|gear)\s+change\b/gi,
+    ' ',
+  );
+  const looksLikeNewEntryVerb =
+    /\b(likh|haaku|liha|add|mila|aaya|vandhuchu|vandhilla|paid|gave|bought|took)\b/i.test(
+      correctionCheckText,
+    );
+  const hasStrongCorrectionCue =
+    /\b(nahi|nahin|galat|badal|badlo|correct|fix|instead|actually|make\s+it|change\s+(?:the\s+)?(?:amount|name|customer|type|mode|date|item|items|it|to))\b/i.test(
+      correctionCheckText,
+    );
   const looksLikeCorrection =
-    /\b(galat|badal|badlo|change|fix|correct|kar\s*de|karo|tha)\b/i.test(
-      lower,
-    ) &&
-    (/\b(nahi|galat|badal|badlo|change|fix|correct)\b/i.test(lower) ||
-      !/\b(likh|haaku|liha|add|mila|aaya|se\b|from\b)\b/i.test(lower));
+    hasStrongCorrectionCue ||
+    (/\b(change|kar\s*de|karo|tha)\b/i.test(correctionCheckText) &&
+      !looksLikeNewEntryVerb);
 
   if (looksLikeCorrection && ctx.lastActiveTx) {
     const newAmount = extractAmount(textInput);
