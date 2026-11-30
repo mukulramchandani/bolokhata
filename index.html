@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="en" class="dark">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#0B1120" />
+    <meta name="theme-color" content="#F1F5F9" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="description" content="BoloKhata — Hands-free regional voice billing and udhaar khata for Indian micro-entrepreneurs." />
@@ -13,11 +13,11 @@
     <script>
       (function () {
         try {
-          var saved = localStorage.getItem('bolokhata_theme_v1');
-          if (saved === 'light') {
-            document.documentElement.classList.remove('dark');
-          } else {
+          var saved = localStorage.getItem('bolokhata_theme_v2');
+          if (saved === 'dark') {
             document.documentElement.classList.add('dark');
+          } else {
+            document.documentElement.classList.remove('dark');
           }
         } catch (e) {}
       })();

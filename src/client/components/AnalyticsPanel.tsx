@@ -61,7 +61,7 @@ const COPY: Record<
 > = {
   en: {
     title: 'Shop Business Summary',
-    subtitle: 'Easy 7-day cash, UPI & udhaar overview',
+    subtitle: '7-day cash, UPI & udhaar',
     totalVolume: '7-Day Total',
     collected: 'Money In (Cash + UPI)',
     udhaar: 'Udhaar Given',
@@ -85,7 +85,7 @@ const COPY: Record<
   },
   hi: {
     title: 'दुकान का हिसाब-किताब',
-    subtitle: 'पिछले 7 दिनों की कमाई, नकद और उधार का सरल ब्यौरा',
+    subtitle: 'पिछले 7 दिन का सरल ब्यौरा',
     totalVolume: '7 दिन का कुल काम',
     collected: 'पैसा आया (Cash + UPI)',
     udhaar: 'उधार दिया',
@@ -283,20 +283,20 @@ export function AnalyticsPanel({
       }`}
     >
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-6">
+      <div className="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
         <button
           type="button"
           onClick={() => setExpanded((v) => !v)}
           className="flex min-w-0 flex-1 items-center gap-3.5 text-left"
         >
-          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-orange-100 text-orange-700 dark:bg-orange-500/15 dark:text-orange-400">
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-orange-100 text-orange-700 dark:bg-orange-500/15 dark:text-orange-400 sm:h-12 sm:w-12">
             <BarChart3 className="h-6 w-6" />
           </div>
           <div className="min-w-0">
-            <h2 className="truncate text-base font-extrabold text-slate-900 dark:text-white sm:text-lg">
+            <h2 className="text-base font-extrabold text-slate-900 dark:text-white sm:text-lg">
               {t.title}
             </h2>
-            <p className="mt-0.5 truncate text-xs font-bold text-slate-600 dark:text-slate-400 sm:text-sm">
+            <p className="mt-0.5 text-xs font-bold text-slate-600 dark:text-slate-400 sm:text-sm">
               {t.subtitle} · {t.totalVolume}:{' '}
               <span className="font-extrabold text-slate-900 dark:text-white">
                 {formatInr(analytics.totalBusiness7d)}
@@ -305,7 +305,7 @@ export function AnalyticsPanel({
           </div>
         </button>
 
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center justify-end gap-2">
           <button
             type="button"
             onClick={() => setLang((prev) => (prev === 'en' ? 'hi' : 'en'))}
@@ -396,7 +396,7 @@ export function AnalyticsPanel({
 
                 {/* Wide, Thick Vertical Pillar Columns with Direct Rupee Labels */}
                 <div className="mt-5 overflow-x-auto pb-1">
-                  <div className="grid min-w-[580px] grid-cols-7 gap-2.5">
+                  <div className="grid min-w-[440px] grid-cols-7 gap-2 sm:min-w-[490px] sm:gap-2.5">
                     {analytics.days.map((day) => {
                       const isSelected = day.iso === activeDay?.iso;
                       const collectedPct =
@@ -423,23 +423,23 @@ export function AnalyticsPanel({
                           key={day.iso}
                           type="button"
                           onClick={() => setSelectedDay(day.iso)}
-                          className={`flex flex-col items-center rounded-2xl border-2 px-1.5 pt-3 pb-2.5 transition ${
+                          className={`flex flex-col items-center rounded-2xl border-2 px-1 pt-3 pb-2.5 transition sm:px-1.5 ${
                             isSelected
                               ? 'border-orange-500 bg-white shadow-sm dark:border-orange-500 dark:bg-slate-900'
                               : 'border-slate-200/80 bg-white/70 hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900/50 dark:hover:border-slate-700'
                           }`}
                         >
                           {/* Bar Stage */}
-                          <div className="flex h-40 w-full items-end justify-center gap-2">
+                          <div className="flex h-36 w-full items-end justify-center gap-1.5 sm:h-40 sm:gap-2">
                             {/* Wide Money-In Pillar */}
                             <div className="flex h-full flex-col items-center justify-end">
-                              <span className="mb-1 text-[11px] font-extrabold text-emerald-800 tabular-nums dark:text-emerald-300">
+                              <span className="mb-1 text-[10px] font-extrabold text-emerald-800 tabular-nums dark:text-emerald-300 sm:text-[11px]">
                                 {day.collected > 0
                                   ? formatCompactInr(day.collected)
                                   : '—'}
                               </span>
                               <div
-                                className={`w-7 rounded-t-xl transition-all sm:w-8 ${
+                                className={`w-5 rounded-t-xl transition-all sm:w-6 xl:w-7 ${
                                   day.collected > 0
                                     ? 'bg-emerald-600 shadow-xs dark:bg-emerald-500'
                                     : 'h-2 bg-slate-200 dark:bg-slate-700'
@@ -454,13 +454,13 @@ export function AnalyticsPanel({
 
                             {/* Wide Udhaar Pillar */}
                             <div className="flex h-full flex-col items-center justify-end">
-                              <span className="mb-1 text-[11px] font-extrabold text-amber-800 tabular-nums dark:text-amber-300">
+                              <span className="mb-1 text-[10px] font-extrabold text-amber-800 tabular-nums dark:text-amber-300 sm:text-[11px]">
                                 {day.udhaar > 0
                                   ? formatCompactInr(day.udhaar)
                                   : '—'}
                               </span>
                               <div
-                                className={`w-7 rounded-t-xl transition-all sm:w-8 ${
+                                className={`w-5 rounded-t-xl transition-all sm:w-6 xl:w-7 ${
                                   day.udhaar > 0
                                     ? 'bg-amber-500 shadow-xs'
                                     : 'h-2 bg-slate-200 dark:bg-slate-700/60'
@@ -476,7 +476,7 @@ export function AnalyticsPanel({
 
                           {/* Day Label */}
                           <div
-                            className={`mt-2.5 w-full rounded-lg py-1 text-center text-xs font-extrabold ${
+                            className={`mt-2.5 w-full rounded-lg py-1 text-center text-[11px] font-extrabold sm:text-xs ${
                               isSelected
                                 ? 'bg-orange-100 text-orange-900 dark:bg-orange-500/20 dark:text-orange-300'
                                 : 'text-slate-700 dark:text-slate-300'
@@ -590,7 +590,7 @@ export function AnalyticsPanel({
               </div>
 
               {/* 3. THICK WIDE HORIZONTAL BARS FOR TOP ITEMS + LARGE CUSTOMER CARDS */}
-              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+              <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
                 {/* Top Items Sold (36px tall thick blocks!) */}
                 <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-800/40 sm:p-5">
                   <div className="mb-3.5 flex items-center gap-2 text-sm font-extrabold text-slate-900 dark:text-white sm:text-base">

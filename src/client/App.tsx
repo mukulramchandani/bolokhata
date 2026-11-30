@@ -1,4 +1,4 @@
-import { AlertTriangle, X } from 'lucide-react';
+import { AlertTriangle, BarChart3, Mic, ReceiptText, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getTodayIstIso } from '../shared/date';
 import { getLocaleConfig } from '../shared/languages';
@@ -50,21 +50,25 @@ import {
 } from './lib/api';
 
 const SHOP_ID = 'demo_shop_1';
-const THEME_STORAGE_KEY = 'bolokhata_theme_v1';
+const THEME_STORAGE_KEY = 'bolokhata_theme_v2';
 
 export function App() {
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
     try {
       const saved = localStorage.getItem(THEME_STORAGE_KEY);
-      return saved === 'light' ? 'light' : 'dark';
+      return saved === 'dark' ? 'dark' : 'light';
     } catch {
-      return 'dark';
+      return 'light';
     }
   });
 
   useEffect(() => {
     const isDark = theme === 'dark';
     document.documentElement.classList.toggle('dark', isDark);
+    const themeMeta = document.querySelector('meta[name="theme-color"]');
+    if (themeMeta) {
+      themeMeta.setAttribute('content', isDark ? '#0B1120' : '#F1F5F9');
+    }
     try {
       localStorage.setItem(THEME_STORAGE_KEY, theme);
     } catch {
@@ -725,7 +729,7 @@ export function App() {
         onResetDemo={handleResetDemo}
       />
 
-      <main className="mx-auto max-w-[1280px] space-y-6 px-4 py-5 sm:px-6 lg:px-8">
+      <main className="mx-auto max-w-[1380px] space-y-6 px-4 py-5 sm:px-6 lg:px-8">
         {bannerError && (
           <div
             role="alert"
@@ -753,7 +757,39 @@ export function App() {
           onOpenReminders={() => setReminderSheetOpen(true)}
         />
 
-        {/* 2. Center-Stage Hero Mic & Hands-Free Voice Register */}
+        {/* 2. Simple Marketing Product Overview */}
+        <section
+          aria-label="About BoloKhata"
+          className="rounded-2xl border border-orange-200/90 bg-white px-4 py-3.5 shadow-2xs dark:border-orange-500/25 dark:bg-slate-900 sm:px-6 sm:py-4"
+        >
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+            <div className="min-w-0 max-w-3xl">
+              <h2 className="text-base font-extrabold tracking-tight text-slate-900 dark:text-white sm:text-lg">
+                Keep doing your shop work — just speak to build your khata &amp; analytics.
+              </h2>
+              <p className="mt-1 text-xs leading-relaxed font-semibold text-slate-600 dark:text-slate-300 sm:text-sm">
+                No typing or complicated software. Simply say who paid cash, UPI, or took udhaar in your own language — BoloKhata automatically creates your khata ledger, WhatsApp reminders, and shop sales report.
+              </p>
+            </div>
+
+            <div className="flex shrink-0 flex-wrap items-center gap-2 text-xs font-extrabold">
+              <span className="inline-flex items-center gap-1.5 rounded-xl border border-orange-200 bg-orange-50 px-3 py-1.5 text-orange-900 dark:border-orange-500/30 dark:bg-orange-500/15 dark:text-orange-200">
+                <Mic className="h-3.5 w-3.5 text-orange-600 dark:text-orange-400" />
+                <span>Just Speak Bills</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-emerald-900 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-200">
+                <ReceiptText className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                <span>Auto Khata Ledger</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50 px-3 py-1.5 text-sky-900 dark:border-sky-500/30 dark:bg-sky-500/15 dark:text-sky-200">
+                <BarChart3 className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
+                <span>Shop Analytics</span>
+              </span>
+            </div>
+          </div>
+        </section>
+
+        {/* 3. Center-Stage Hero Mic & Hands-Free Voice Register */}
         <div className="mx-auto w-full max-w-4xl space-y-4">
           <VoiceDock
             uiState={uiState}
@@ -803,36 +839,40 @@ export function App() {
           />
         </div>
 
-        {/* 3. Khata Ledger Cards (Immediately visible right below the Mic) */}
-        {isBootstrapping ? (
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-            <div className="h-40 animate-pulse rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900" />
-            <div className="h-40 animate-pulse rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900" />
+        {/* 4. Desktop Side-by-Side Workspace (38% Khata Ledger | 62% Shop Analytics); Stacked on Mobile/Tablet */}
+        <div className="grid grid-cols-1 gap-6 pb-28 lg:grid-cols-[minmax(360px,38%)_minmax(0,1fr)] lg:items-start lg:pb-6">
+          <div className="min-w-0">
+            {isBootstrapping ? (
+              <div className="space-y-3 rounded-3xl border-2 border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+                <div className="h-28 animate-pulse rounded-2xl bg-slate-100 dark:bg-slate-800" />
+                <div className="h-28 animate-pulse rounded-2xl bg-slate-100 dark:bg-slate-800" />
+                <div className="h-28 animate-pulse rounded-2xl bg-slate-100 dark:bg-slate-800" />
+              </div>
+            ) : (
+              <LedgerList
+                transactions={transactions}
+                todayIst={todayIst}
+                highlightedTxId={highlightedTxId}
+                settlingTxId={settlingTxId}
+                onAddTransaction={() =>
+                  setModalState({ open: true, mode: 'create' })
+                }
+                onEditTransaction={(tx) =>
+                  setModalState({ open: true, mode: 'edit', tx })
+                }
+                onSettleTransaction={handleSettleTransaction}
+                onSavePhone={(tx, phone) => handleQuickSavePhone(tx.id, phone)}
+              />
+            )}
           </div>
-        ) : (
-          <LedgerList
-            transactions={transactions}
-            todayIst={todayIst}
-            highlightedTxId={highlightedTxId}
-            settlingTxId={settlingTxId}
-            onAddTransaction={() =>
-              setModalState({ open: true, mode: 'create' })
-            }
-            onEditTransaction={(tx) =>
-              setModalState({ open: true, mode: 'edit', tx })
-            }
-            onSettleTransaction={handleSettleTransaction}
-            onSavePhone={(tx, phone) => handleQuickSavePhone(tx.id, phone)}
-          />
-        )}
 
-        {/* 4. Wide-Bar Senior-Friendly Shop Visual Report */}
-        <div className="pb-28 lg:pb-4">
-          <AnalyticsPanel
-            transactions={transactions}
-            todayIst={todayIst}
-            highlighted={highlightSummary}
-          />
+          <div className="min-w-0">
+            <AnalyticsPanel
+              transactions={transactions}
+              todayIst={todayIst}
+              highlighted={highlightSummary}
+            />
+          </div>
         </div>
       </main>
 

@@ -177,7 +177,7 @@ export function VoiceDock({
           ? 'border-red-400 bg-gradient-to-b from-red-50/70 to-white dark:border-red-500/60 dark:from-red-950/30 dark:to-slate-900'
           : keepMicOn
             ? 'border-emerald-400 bg-gradient-to-b from-emerald-50/60 to-white dark:border-emerald-500/50 dark:from-emerald-950/20 dark:to-slate-900'
-            : 'border-orange-300 bg-gradient-to-b from-orange-50/70 via-white to-white dark:border-orange-500/40 dark:from-slate-900 dark:to-slate-900'
+            : 'border-orange-300 bg-gradient-to-b from-orange-50/70 to-white dark:border-orange-500/40 dark:bg-none dark:bg-slate-900'
       }`}
     >
       {/* Top Status Strip */}

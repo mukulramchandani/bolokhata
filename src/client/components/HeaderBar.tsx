@@ -50,7 +50,7 @@ export function HeaderBar({
 
   return (
     <header className="sticky top-0 z-20 border-b border-slate-300 bg-white/95 backdrop-blur-md transition-colors dark:border-slate-800 dark:bg-slate-900/95">
-      <div className="mx-auto max-w-[1280px] px-4 py-3 sm:px-6 lg:px-8">
+      <div className="mx-auto max-w-[1380px] px-4 py-3 sm:px-6 lg:px-8">
         <div className="flex flex-wrap items-center justify-between gap-3">
           {/* Brand Identity */}
           <div className="flex min-w-0 items-center gap-3">
