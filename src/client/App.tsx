@@ -56,7 +56,7 @@ import {
 } from './lib/api';
 
 const SHOP_ID = 'demo_shop_1';
-const THEME_STORAGE_KEY = 'bolokhata_theme_v3';
+const THEME_STORAGE_KEY = 'bolokhata_theme_v4';
 
 function getTxModeLabel(type: TransactionType): string {
   switch (type) {
@@ -77,9 +77,9 @@ export function App() {
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
     try {
       const saved = localStorage.getItem(THEME_STORAGE_KEY);
-      return saved === 'light' ? 'light' : 'dark';
+      return saved === 'dark' ? 'dark' : 'light';
     } catch {
-      return 'dark';
+      return 'light';
     }
   });
 

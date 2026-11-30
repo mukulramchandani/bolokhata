@@ -113,21 +113,18 @@ export function HeaderBar({
             <button
               type="button"
               onClick={onToggleTheme}
+              title={
+                theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'
+              }
               aria-label={
                 theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'
               }
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-300 bg-slate-50 px-3 text-xs font-extrabold text-slate-800 transition hover:bg-slate-100 active:scale-95 dark:border-slate-700 dark:bg-slate-800 dark:text-amber-300 dark:hover:bg-slate-700"
+              className="inline-flex h-[44px] w-[44px] items-center justify-center rounded-xl border border-slate-300 bg-slate-50 text-slate-800 transition hover:bg-slate-100 active:scale-95 dark:border-slate-700 dark:bg-slate-800 dark:text-amber-300 dark:hover:bg-slate-700"
             >
               {theme === 'dark' ? (
-                <>
-                  <Sun className="h-4 w-4" />
-                  <span className="hidden md:inline">Day</span>
-                </>
+                <Sun className="h-4.5 w-4.5" />
               ) : (
-                <>
-                  <Moon className="h-4 w-4" />
-                  <span className="hidden md:inline">Night</span>
-                </>
+                <Moon className="h-4.5 w-4.5" />
               )}
             </button>
 
