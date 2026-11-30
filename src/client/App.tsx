@@ -50,8 +50,27 @@ import {
 } from './lib/api';
 
 const SHOP_ID = 'demo_shop_1';
+const THEME_STORAGE_KEY = 'bolokhata_theme_v1';
 
 export function App() {
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => {
+    try {
+      const saved = localStorage.getItem(THEME_STORAGE_KEY);
+      return saved === 'light' ? 'light' : 'dark';
+    } catch {
+      return 'dark';
+    }
+  });
+
+  useEffect(() => {
+    const isDark = theme === 'dark';
+    document.documentElement.classList.toggle('dark', isDark);
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, theme);
+    } catch {
+      // ignore storage errors
+    }
+  }, [theme]);
   const [shop, setShop] = useState<ShopDTO | null>(null);
   const [capabilities, setCapabilities] = useState<RuntimeCapabilities | null>(
     null,
@@ -582,7 +601,7 @@ export function App() {
   const todayIst = stats?.todayIst || getTodayIstIso();
 
   return (
-    <div className="min-h-dvh bg-[#F1F5F9]">
+    <div className="min-h-dvh bg-[#F1F5F9] text-slate-900 transition-colors dark:bg-[#0B1120] dark:text-slate-100">
       <HeaderBar
         shop={shop}
         capabilities={capabilities}
@@ -592,27 +611,31 @@ export function App() {
         queuedCount={queuedCount}
         isSyncing={isSyncing}
         isResetting={isResetting}
+        theme={theme}
+        onToggleTheme={() =>
+          setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))
+        }
         onAddTransaction={() => setModalState({ open: true, mode: 'create' })}
         onOpenReminders={() => setReminderSheetOpen(true)}
         onSyncNow={() => drainQueue()}
         onResetDemo={handleResetDemo}
       />
 
-      <main className="mx-auto max-w-[1360px] px-3 pt-3 sm:px-4 lg:px-6 lg:py-5">
+      <main className="mx-auto max-w-[1360px] px-4 py-4 sm:px-6 lg:px-8 lg:py-6">
         {bannerError && (
           <div
             role="alert"
-            className="mb-3 flex items-start justify-between gap-2 rounded-2xl border border-amber-400 bg-amber-50 px-3.5 py-2.5 text-xs font-bold text-amber-950"
+            className="mb-4 flex items-start justify-between gap-2 rounded-2xl border border-amber-400 bg-amber-50 px-4 py-3 text-xs font-bold text-amber-950 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-200"
           >
             <div className="flex items-start gap-2">
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
               <span>{bannerError}</span>
             </div>
             <button
               type="button"
               onClick={() => setBannerError(null)}
               aria-label="Dismiss alert"
-              className="rounded-lg p-1 text-amber-800 hover:bg-amber-200/60"
+              className="rounded-lg p-1 text-amber-800 hover:bg-amber-200/60 dark:text-amber-300 dark:hover:bg-amber-500/20"
             >
               <X className="h-4 w-4" />
             </button>
@@ -620,7 +643,7 @@ export function App() {
         )}
 
         {/* Top KPI Strip (Full Width on Desktop & Mobile) */}
-        <div className="mb-4">
+        <div className="mb-5">
           <StatsStrip
             stats={stats}
             highlightSummary={highlightSummary}
@@ -629,9 +652,9 @@ export function App() {
         </div>
 
         {/* Responsive 2-Column Workspace on Desktop, Single Stack on Mobile */}
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-start lg:gap-6">
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-start lg:gap-7">
           {/* Right Sticky Voice & Simulator Studio on Desktop; Top Flow on Mobile */}
-          <aside className="order-1 space-y-3 lg:sticky lg:top-[84px] lg:order-2 lg:col-span-5 xl:col-span-4">
+          <aside className="order-1 space-y-4 lg:sticky lg:top-[94px] lg:order-2 lg:col-span-5 xl:col-span-4">
             <div className="hidden lg:block">
               <VoiceDock
                 uiState={uiState}
@@ -680,7 +703,7 @@ export function App() {
           </aside>
 
           {/* Main Left Column: Analytics Graphs + Searchable Ledger */}
-          <div className="order-2 space-y-4 lg:order-1 lg:col-span-7 xl:col-span-8">
+          <div className="order-2 space-y-5 lg:order-1 lg:col-span-7 xl:col-span-8">
             <AnalyticsPanel
               transactions={transactions}
               todayIst={todayIst}
@@ -688,9 +711,9 @@ export function App() {
             />
 
             {isBootstrapping ? (
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                <div className="h-36 animate-pulse rounded-2xl border border-slate-200 bg-white" />
-                <div className="h-36 animate-pulse rounded-2xl border border-slate-200 bg-white" />
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <div className="h-36 animate-pulse rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900" />
+                <div className="h-36 animate-pulse rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900" />
               </div>
             ) : (
               <LedgerList

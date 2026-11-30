@@ -114,7 +114,6 @@ export function TransactionFormModal({
       return;
     }
 
-    // Include any pending item text typed into the input box
     const pendingItem = parseItemText(itemDraft);
     const finalItems = pendingItem ? [...items, pendingItem] : items;
 
@@ -135,19 +134,19 @@ export function TransactionFormModal({
       role="dialog"
       aria-modal="true"
       aria-label={mode === 'create' ? 'Add Khata Entry' : 'Edit Khata Entry'}
-      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/55 p-0 backdrop-blur-[2px] sm:items-center sm:p-4"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/65 p-0 backdrop-blur-xs sm:items-center sm:p-4"
       onClick={onClose}
     >
       <div
-        className="animate-sheet-up max-h-[92dvh] w-full max-w-[520px] overflow-y-auto rounded-t-3xl border border-slate-300 bg-white p-5 shadow-2xl sm:rounded-3xl"
+        className="animate-sheet-up max-h-[92dvh] w-full max-w-[520px] overflow-y-auto rounded-t-3xl border border-slate-300 bg-white p-5 shadow-2xl dark:border-slate-800 dark:bg-slate-900 sm:rounded-3xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between gap-2">
           <div>
-            <h2 className="text-lg font-extrabold text-slate-900">
+            <h2 className="text-lg font-extrabold text-slate-900 dark:text-white">
               {mode === 'create' ? 'Add Khata Entry' : 'Edit Khata Entry'}
             </h2>
-            <p className="text-xs font-medium text-slate-500">
+            <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
               Add customer name, WhatsApp number &amp; items sold — receipt updates automatically.
             </p>
           </div>
@@ -155,16 +154,16 @@ export function TransactionFormModal({
             type="button"
             onClick={onClose}
             aria-label="Close entry dialog"
-            className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-300 bg-slate-50 text-slate-700 hover:bg-slate-100"
+            className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-300 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="mt-4 space-y-3.5">
+        <form onSubmit={handleSubmit} className="mt-4 space-y-4">
           {/* Customer Name + Quick Roster Pills */}
           <div>
-            <label className="block text-xs font-extrabold text-slate-700 uppercase">
+            <label className="block text-xs font-extrabold text-slate-700 uppercase dark:text-slate-300">
               Customer Name
             </label>
             <input
@@ -172,20 +171,20 @@ export function TransactionFormModal({
               value={customerName}
               onChange={(e) => setCustomerName(e.target.value)}
               placeholder="e.g. Ramesh Verma"
-              className="mt-1 min-h-[46px] w-full rounded-xl border-[1.5px] border-slate-300 bg-slate-50 px-3.5 text-sm font-bold text-slate-900 focus:border-orange-500 focus:bg-white focus:outline-none"
+              className="mt-1.5 min-h-[46px] w-full rounded-xl border-[1.5px] border-slate-300 bg-slate-50 px-3.5 text-sm font-bold text-slate-900 focus:border-orange-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:focus:bg-slate-800"
             />
             {customers.length > 0 && (
-              <div className="mt-1.5 flex flex-wrap gap-1.5">
+              <div className="mt-2 flex flex-wrap gap-1.5">
                 {customers.slice(0, 6).map((c) => (
                   <button
                     key={c.id}
                     type="button"
                     onClick={() => handleSelectCustomer(c)}
-                    className={`rounded-lg border px-2 py-1 text-[11px] font-bold transition ${
+                    className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold transition ${
                       customerName.trim().toLowerCase() ===
                       c.displayName.toLowerCase()
-                        ? 'border-orange-500 bg-orange-50 text-orange-800'
-                        : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                        ? 'border-orange-500 bg-orange-50 text-orange-800 dark:bg-orange-500/20 dark:text-orange-300'
+                        : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
                     }`}
                   >
                     {c.displayName}
@@ -196,10 +195,10 @@ export function TransactionFormModal({
           </div>
 
           {/* Mobile Number for WhatsApp + Amount */}
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
             <div>
-              <label className="flex items-center gap-1 text-xs font-extrabold text-slate-700 uppercase">
-                <Phone className="h-3.5 w-3.5 text-emerald-600" />
+              <label className="flex items-center gap-1 text-xs font-extrabold text-slate-700 uppercase dark:text-slate-300">
+                <Phone className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
                 <span>WhatsApp Mobile</span>
               </label>
               <input
@@ -208,15 +207,15 @@ export function TransactionFormModal({
                 value={customerPhone}
                 onChange={(e) => setCustomerPhone(e.target.value)}
                 placeholder="e.g. 9876543210"
-                className="mt-1 min-h-[46px] w-full rounded-xl border-[1.5px] border-slate-300 bg-slate-50 px-3.5 text-sm font-bold text-slate-900 tabular-nums focus:border-orange-500 focus:bg-white focus:outline-none"
+                className="mt-1.5 min-h-[46px] w-full rounded-xl border-[1.5px] border-slate-300 bg-slate-50 px-3.5 text-sm font-bold text-slate-900 tabular-nums focus:border-orange-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:focus:bg-slate-800"
               />
-              <p className="mt-0.5 text-[10px] font-medium text-slate-500">
+              <p className="mt-1 text-[10px] font-medium text-slate-500 dark:text-slate-400">
                 10-digit number for direct WhatsApp send
               </p>
             </div>
 
             <div>
-              <label className="block text-xs font-extrabold text-slate-700 uppercase">
+              <label className="block text-xs font-extrabold text-slate-700 uppercase dark:text-slate-300">
                 Amount (₹)
               </label>
               <input
@@ -227,17 +226,17 @@ export function TransactionFormModal({
                 value={amountInput}
                 onChange={(e) => setAmountInput(e.target.value)}
                 placeholder="e.g. 450"
-                className="mt-1 min-h-[46px] w-full rounded-xl border-[1.5px] border-slate-300 bg-slate-50 px-3.5 text-lg font-extrabold text-slate-900 tabular-nums focus:border-orange-500 focus:bg-white focus:outline-none"
+                className="mt-1.5 min-h-[46px] w-full rounded-xl border-[1.5px] border-slate-300 bg-slate-50 px-3.5 text-lg font-extrabold text-slate-900 tabular-nums focus:border-orange-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:focus:bg-slate-800"
               />
             </div>
           </div>
 
           {/* Payment Type */}
           <div>
-            <label className="block text-xs font-extrabold text-slate-700 uppercase">
+            <label className="block text-xs font-extrabold text-slate-700 uppercase dark:text-slate-300">
               Payment Type
             </label>
-            <div className="mt-1 grid grid-cols-4 gap-1.5">
+            <div className="mt-1.5 grid grid-cols-4 gap-2">
               {TX_TYPE_OPTIONS.map((opt) => {
                 const selected = type === opt.value;
                 return (
@@ -247,8 +246,8 @@ export function TransactionFormModal({
                     onClick={() => setType(opt.value)}
                     className={`min-h-[44px] rounded-xl border text-xs font-extrabold transition ${
                       selected
-                        ? 'border-orange-600 bg-orange-600 text-white shadow-xs'
-                        : 'border-slate-300 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                        ? 'border-orange-600 bg-orange-600 text-white shadow-xs dark:border-orange-500 dark:bg-orange-500'
+                        : 'border-slate-300 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
                     }`}
                   >
                     {opt.label}
@@ -260,17 +259,17 @@ export function TransactionFormModal({
 
           {/* Items Bought / Sold */}
           <div>
-            <label className="flex items-center gap-1 text-xs font-extrabold text-slate-700 uppercase">
-              <Tag className="h-3.5 w-3.5 text-orange-600" />
+            <label className="flex items-center gap-1 text-xs font-extrabold text-slate-700 uppercase dark:text-slate-300">
+              <Tag className="h-3.5 w-3.5 text-orange-600 dark:text-orange-400" />
               <span>Items Bought / Sold</span>
             </label>
 
             {items.length > 0 && (
-              <div className="mt-1.5 flex flex-wrap gap-1.5">
+              <div className="mt-2 flex flex-wrap gap-1.5">
                 {items.map((item, idx) => (
                   <span
                     key={`${item.name}-${idx}`}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-orange-200 bg-orange-50 px-2.5 py-1 text-xs font-bold text-orange-950"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-orange-200 bg-orange-50 px-2.5 py-1 text-xs font-bold text-orange-950 dark:border-orange-500/35 dark:bg-orange-500/15 dark:text-orange-200"
                   >
                     <span>
                       {item.qty && item.qty > 0 ? `${item.qty}× ` : ''}
@@ -280,7 +279,7 @@ export function TransactionFormModal({
                       type="button"
                       onClick={() => handleRemoveItem(idx)}
                       aria-label={`Remove ${item.name}`}
-                      className="rounded p-0.5 text-orange-700 hover:bg-orange-200/70"
+                      className="rounded p-0.5 text-orange-700 hover:bg-orange-200/70 dark:text-orange-300 dark:hover:bg-orange-500/30"
                     >
                       <X className="h-3 w-3" />
                     </button>
@@ -289,7 +288,7 @@ export function TransactionFormModal({
               </div>
             )}
 
-            <div className="mt-1.5 flex gap-1.5">
+            <div className="mt-2 flex gap-2">
               <input
                 type="text"
                 value={itemDraft}
@@ -301,26 +300,26 @@ export function TransactionFormModal({
                   }
                 }}
                 placeholder='e.g. "2 PVC pipe" or "Engine oil"'
-                className="min-h-[42px] min-w-0 flex-1 rounded-xl border border-slate-300 bg-slate-50 px-3 text-xs font-semibold text-slate-900 focus:border-orange-500 focus:bg-white focus:outline-none"
+                className="min-h-[42px] min-w-0 flex-1 rounded-xl border border-slate-300 bg-slate-50 px-3 text-xs font-semibold text-slate-900 focus:border-orange-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:bg-slate-800"
               />
               <button
                 type="button"
                 onClick={() => handleAddItem()}
                 disabled={!itemDraft.trim()}
-                className="inline-flex min-h-[42px] items-center gap-1 rounded-xl border border-slate-300 bg-slate-100 px-3 text-xs font-extrabold text-slate-800 hover:bg-slate-200 disabled:opacity-45"
+                className="inline-flex min-h-[42px] items-center gap-1 rounded-xl border border-slate-300 bg-slate-100 px-3 text-xs font-extrabold text-slate-800 hover:bg-slate-200 disabled:opacity-45 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
               >
                 <Plus className="h-3.5 w-3.5" />
                 <span>Add</span>
               </button>
             </div>
 
-            <div className="mt-1.5 flex flex-wrap gap-1">
+            <div className="mt-2 flex flex-wrap gap-1.5">
               {QUICK_ITEMS.map((label) => (
                 <button
                   key={label}
                   type="button"
                   onClick={() => handleAddItem(label)}
-                  className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-bold text-slate-600 hover:bg-slate-100"
+                  className="rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-[10px] font-bold text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
                 >
                   + {label}
                 </button>
@@ -330,36 +329,36 @@ export function TransactionFormModal({
 
           {type === 'UDHAAR_GIVEN' && (
             <div>
-              <label className="block text-xs font-extrabold text-slate-700 uppercase">
+              <label className="block text-xs font-extrabold text-slate-700 uppercase dark:text-slate-300">
                 Due Date (IST)
               </label>
               <input
                 type="date"
                 value={dueDate}
                 onChange={(e) => setDueDate(e.target.value)}
-                className="mt-1 min-h-[46px] w-full rounded-xl border-[1.5px] border-slate-300 bg-slate-50 px-3.5 text-sm font-bold text-slate-900 focus:border-orange-500 focus:bg-white focus:outline-none"
+                className="mt-1.5 min-h-[46px] w-full rounded-xl border-[1.5px] border-slate-300 bg-slate-50 px-3.5 text-sm font-bold text-slate-900 focus:border-orange-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:focus:bg-slate-800"
               />
             </div>
           )}
 
           {error && (
-            <p className="rounded-xl bg-red-50 px-3 py-2 text-xs font-bold text-red-700">
+            <p className="rounded-xl bg-red-50 px-3 py-2 text-xs font-bold text-red-700 dark:bg-rose-500/15 dark:text-rose-300">
               {error}
             </p>
           )}
 
-          <div className="flex gap-2 pt-2">
+          <div className="flex gap-2.5 pt-2">
             <button
               type="button"
               onClick={onClose}
-              className="min-h-[46px] flex-1 rounded-xl border-[1.5px] border-slate-300 bg-white text-sm font-extrabold text-slate-700 hover:bg-slate-50"
+              className="min-h-[46px] flex-1 rounded-xl border-[1.5px] border-slate-300 bg-white text-sm font-extrabold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={isSaving}
-              className="inline-flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-xl bg-orange-600 text-sm font-extrabold text-white shadow-sm hover:bg-orange-700 disabled:opacity-60"
+              className="inline-flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-xl bg-orange-600 text-sm font-extrabold text-white shadow-sm hover:bg-orange-700 disabled:opacity-60 dark:bg-orange-500 dark:hover:bg-orange-400"
             >
               {isSaving && <Loader2 className="h-4 w-4 animate-spin" />}
               <span>

@@ -39,7 +39,7 @@ export function UndoToast({
           : 'Cash';
 
   return (
-    <div className="pointer-events-auto overflow-hidden rounded-2xl border border-slate-700 bg-slate-900 text-white shadow-xl">
+    <div className="pointer-events-auto overflow-hidden rounded-2xl border border-slate-700 bg-slate-900 text-white shadow-xl dark:border-orange-500/40 dark:bg-slate-800">
       <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
         <div className="min-w-0">
           <div className="truncate text-sm font-extrabold">

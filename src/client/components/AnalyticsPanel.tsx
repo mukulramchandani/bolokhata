@@ -52,7 +52,7 @@ const COPY: Record<
     dailyChartTitle: 'Daily Sales vs Udhaar (Last 7 Days)',
     mixTitle: 'Payment Mode Split',
     cashLabel: 'Cash Sales',
-    upiLabel: 'UPI & Settled',
+    upiLabel: 'UPI / Settled',
     pendingUdhaarLabel: 'Active Udhaar',
     topItemsTitle: 'Top Items Sold',
     topCustomersTitle: 'Top Customers',
@@ -61,7 +61,7 @@ const COPY: Record<
     pendingTag: 'Due',
     noData: 'Log entries by voice or + Add Entry to see live charts.',
     todayTag: 'Today',
-    langToggle: 'हिन्दी',
+    langToggle: 'HI · हिन्दी',
   },
   hi: {
     title: 'बिक्री और खाता एनालिटिक्स',
@@ -140,7 +140,6 @@ export function AnalyticsPanel({
     >();
 
     for (const tx of activeTxns) {
-      // Payment mode split across ledger
       if (tx.type === 'SALE_CASH') cashTotal += tx.totalAmount;
       if (tx.type === 'SALE_UPI' || tx.type === 'UDHAAR_SETTLED') {
         upiTotal += tx.totalAmount;
@@ -149,7 +148,6 @@ export function AnalyticsPanel({
         activeUdhaarTotal += tx.totalAmount;
       }
 
-      // 7-day chart bucket
       const bucket = dayMap.get(tx.businessDate);
       if (bucket) {
         bucket.count += 1;
@@ -162,7 +160,6 @@ export function AnalyticsPanel({
         }
       }
 
-      // Item aggregation (avoid double counting settled receipts for item qty)
       if (tx.type !== 'UDHAAR_SETTLED' && tx.items.length > 0) {
         const sharePerItem = tx.totalAmount / tx.items.length;
         for (const item of tx.items) {
@@ -182,7 +179,6 @@ export function AnalyticsPanel({
         }
       }
 
-      // Customer aggregation
       const custKey = (tx.customerId || tx.customerName).toLowerCase();
       const prevCust = customerStats.get(custKey) ?? {
         name: tx.customerName,
@@ -248,7 +244,6 @@ export function AnalyticsPanel({
     analytics.days.find((d) => d.iso === selectedDay) ??
     analytics.days[analytics.days.length - 1];
 
-  // SVG Donut geometry (radius = 38, circumference = 2 * pi * 38 = 238.76)
   const C = 238.76;
   const cashDash = (analytics.cashPct / 100) * C;
   const upiDash = (analytics.upiPct / 100) * C;
@@ -257,42 +252,42 @@ export function AnalyticsPanel({
   return (
     <section
       aria-label={t.title}
-      className={`rounded-2xl border-[1.5px] bg-white shadow-xs transition-all ${
+      className={`rounded-2xl border-[1.5px] bg-white shadow-xs transition-all dark:bg-slate-900 ${
         highlighted
-          ? 'border-orange-500 ring-2 ring-orange-200'
-          : 'border-slate-300'
+          ? 'border-orange-500 ring-2 ring-orange-200 dark:ring-orange-500/30'
+          : 'border-slate-300 dark:border-slate-800'
       }`}
     >
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-5">
         <button
           type="button"
           onClick={() => setExpanded((v) => !v)}
-          className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+          className="flex min-w-0 flex-1 items-center gap-3 text-left"
         >
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-orange-100 text-orange-700">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-orange-100 text-orange-700 dark:bg-orange-500/15 dark:text-orange-400">
             <BarChart3 className="h-5 w-5" />
           </div>
           <div className="min-w-0">
-            <h2 className="truncate text-sm font-extrabold text-slate-900">
+            <h2 className="truncate text-sm font-extrabold text-slate-900 dark:text-white">
               {t.title}
             </h2>
-            <p className="truncate text-[11px] font-semibold text-slate-500">
+            <p className="mt-0.5 truncate text-[11px] font-semibold text-slate-500 dark:text-slate-400">
               {t.subtitle} · {t.totalVolume}:{' '}
-              <span className="font-extrabold text-slate-800">
+              <span className="font-extrabold text-slate-800 dark:text-slate-200">
                 {formatInr(analytics.totalBusiness7d)}
               </span>
             </p>
           </div>
         </button>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={() => setLang((prev) => (prev === 'en' ? 'hi' : 'en'))}
-            className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-slate-300 bg-slate-50 px-2.5 text-xs font-extrabold text-slate-700 transition hover:bg-slate-100 active:scale-95"
+            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-slate-300 bg-slate-50 px-3 text-xs font-extrabold text-slate-700 transition hover:bg-slate-100 active:scale-95 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
           >
-            <Languages className="h-3.5 w-3.5 text-orange-600" />
+            <Languages className="h-3.5 w-3.5 text-orange-600 dark:text-orange-400" />
             <span>{t.langToggle}</span>
           </button>
 
@@ -300,7 +295,7 @@ export function AnalyticsPanel({
             type="button"
             onClick={() => setExpanded((v) => !v)}
             aria-label={expanded ? 'Collapse analytics' : 'Expand analytics'}
-            className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100"
+            className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
           >
             {expanded ? (
               <ChevronUp className="h-4 w-4" />
@@ -312,9 +307,9 @@ export function AnalyticsPanel({
       </div>
 
       {expanded && (
-        <div className="space-y-4 border-t border-slate-200 p-4">
+        <div className="space-y-5 border-t border-slate-200 p-4 dark:border-slate-800 sm:p-5">
           {!analytics.hasData ? (
-            <p className="py-4 text-center text-xs font-semibold text-slate-500">
+            <p className="py-5 text-center text-xs font-semibold text-slate-500 dark:text-slate-400">
               {t.noData}
             </p>
           ) : (
@@ -322,18 +317,18 @@ export function AnalyticsPanel({
               {/* Top Row: 7-Day Bar Chart + Donut Payment Split */}
               <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
                 {/* 7-Day Sales vs Udhaar SVG Chart */}
-                <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3.5 xl:col-span-7">
+                <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-800/45 xl:col-span-7">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5 text-xs font-extrabold text-slate-800">
-                      <TrendingUp className="h-4 w-4 text-emerald-600" />
+                    <div className="flex items-center gap-1.5 text-xs font-extrabold text-slate-800 dark:text-slate-100">
+                      <TrendingUp className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
                       <span>{t.dailyChartTitle}</span>
                     </div>
                     <div className="flex items-center gap-3 text-[11px] font-bold">
-                      <span className="inline-flex items-center gap-1 text-emerald-800">
+                      <span className="inline-flex items-center gap-1.5 text-emerald-800 dark:text-emerald-300">
                         <span className="h-2.5 w-2.5 rounded-sm bg-emerald-500" />
                         {t.collected}
                       </span>
-                      <span className="inline-flex items-center gap-1 text-amber-800">
+                      <span className="inline-flex items-center gap-1.5 text-amber-800 dark:text-amber-300">
                         <span className="h-2.5 w-2.5 rounded-sm bg-amber-500" />
                         {t.udhaar}
                       </span>
@@ -342,15 +337,15 @@ export function AnalyticsPanel({
 
                   {/* Interactive Selected Day Summary */}
                   {activeDay && (
-                    <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-[11px] font-bold text-slate-700">
-                      <span className="text-slate-900">
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-[11px] font-bold text-slate-700 dark:border-slate-700 dark:bg-slate-900/90 dark:text-slate-300">
+                      <span className="text-slate-900 dark:text-white">
                         {activeDay.shortLabel} ({activeDay.count} {t.entries})
                       </span>
                       <div className="flex items-center gap-3 tabular-nums">
-                        <span className="text-emerald-700">
+                        <span className="text-emerald-700 dark:text-emerald-400">
                           +{formatInr(activeDay.collected)}
                         </span>
-                        <span className="text-amber-700">
+                        <span className="text-amber-700 dark:text-amber-400">
                           {t.pendingTag}: {formatInr(activeDay.udhaar)}
                         </span>
                       </div>
@@ -361,11 +356,10 @@ export function AnalyticsPanel({
                   <div className="mt-3">
                     <svg
                       viewBox="0 0 420 145"
-                      className="h-36 w-full overflow-visible"
+                      className="h-38 w-full overflow-visible"
                       role="img"
                       aria-label={t.dailyChartTitle}
                     >
-                      {/* Horizontal guide lines */}
                       {[0, 0.5, 1].map((ratio) => {
                         const y = 112 - ratio * 96;
                         return (
@@ -375,7 +369,7 @@ export function AnalyticsPanel({
                             x2={412}
                             y1={y}
                             y2={y}
-                            stroke="#E2E8F0"
+                            className="stroke-slate-200 dark:stroke-slate-700/70"
                             strokeDasharray="3 3"
                           />
                         );
@@ -409,34 +403,44 @@ export function AnalyticsPanel({
                               width={slotWidth - 4}
                               height={132}
                               rx={8}
-                              fill={isSelected ? '#FFF7ED' : 'transparent'}
-                              stroke={isSelected ? '#FDBA74' : 'transparent'}
+                              className={
+                                isSelected
+                                  ? 'fill-orange-50 stroke-orange-300 dark:fill-orange-500/10 dark:stroke-orange-500/40'
+                                  : 'fill-transparent stroke-transparent'
+                              }
                             />
-                            {/* Collected bar */}
                             <rect
                               x={xCenter - barWidth - 1.5}
                               y={112 - collectedH}
                               width={barWidth}
                               height={collectedH}
                               rx={4}
-                              fill={day.collected > 0 ? '#10B981' : '#CBD5E1'}
+                              className={
+                                day.collected > 0
+                                  ? 'fill-emerald-500'
+                                  : 'fill-slate-300 dark:fill-slate-700'
+                              }
                             />
-                            {/* Udhaar bar */}
                             <rect
                               x={xCenter + 1.5}
                               y={112 - udhaarH}
                               width={barWidth}
                               height={udhaarH}
                               rx={4}
-                              fill={day.udhaar > 0 ? '#F59E0B' : '#E2E8F0'}
+                              className={
+                                day.udhaar > 0
+                                  ? 'fill-amber-500'
+                                  : 'fill-slate-200 dark:fill-slate-700/50'
+                              }
                             />
-                            {/* Label */}
                             <text
                               x={xCenter}
                               y={131}
                               textAnchor="middle"
                               className={`text-[10px] font-bold ${
-                                isSelected ? 'fill-orange-700' : 'fill-slate-500'
+                                isSelected
+                                  ? 'fill-orange-700 dark:fill-orange-400'
+                                  : 'fill-slate-500 dark:fill-slate-400'
                               }`}
                             >
                               {day.shortLabel}
@@ -449,12 +453,12 @@ export function AnalyticsPanel({
                 </div>
 
                 {/* Payment Mode Donut Breakdown */}
-                <div className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-slate-50/70 p-3.5 xl:col-span-5">
-                  <div className="text-xs font-extrabold text-slate-800">
+                <div className="flex flex-col justify-center gap-4 rounded-2xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-800/45 xl:col-span-5">
+                  <div className="text-xs font-extrabold text-slate-800 dark:text-slate-100">
                     {t.mixTitle}
                   </div>
 
-                  <div className="my-2 flex items-center gap-3">
+                  <div className="flex flex-col items-center gap-4 sm:flex-row">
                     <div className="relative h-24 w-24 shrink-0">
                       <svg viewBox="0 0 100 100" className="h-full w-full -rotate-90">
                         <circle
@@ -462,7 +466,7 @@ export function AnalyticsPanel({
                           cy="50"
                           r="38"
                           fill="none"
-                          stroke="#E2E8F0"
+                          className="stroke-slate-200 dark:stroke-slate-700"
                           strokeWidth="12"
                         />
                         <circle
@@ -497,40 +501,40 @@ export function AnalyticsPanel({
                         />
                       </svg>
                       <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
-                        <span className="text-[10px] font-bold text-slate-500">
+                        <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400">
                           Total
                         </span>
-                        <span className="text-xs font-extrabold text-slate-900 tabular-nums">
+                        <span className="text-xs font-extrabold text-slate-900 tabular-nums dark:text-white">
                           {formatInr(analytics.mixTotal)}
                         </span>
                       </div>
                     </div>
 
-                    <div className="min-w-0 flex-1 space-y-2 text-[11px]">
+                    <div className="min-w-0 flex-1 space-y-2.5 text-[11px]">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="flex items-center gap-1.5 truncate font-bold text-slate-700">
+                        <span className="flex items-center gap-1.5 truncate font-bold text-slate-700 dark:text-slate-300">
                           <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-emerald-500" />
                           <span className="truncate">{t.cashLabel}</span>
                         </span>
-                        <span className="shrink-0 whitespace-nowrap font-extrabold text-slate-900 tabular-nums">
+                        <span className="shrink-0 whitespace-nowrap font-extrabold text-slate-900 tabular-nums dark:text-slate-100">
                           {formatInr(analytics.cashTotal)} ({analytics.cashPct}%)
                         </span>
                       </div>
                       <div className="flex items-center justify-between gap-2">
-                        <span className="flex items-center gap-1.5 truncate font-bold text-slate-700">
+                        <span className="flex items-center gap-1.5 truncate font-bold text-slate-700 dark:text-slate-300">
                           <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-sky-500" />
                           <span className="truncate">{t.upiLabel}</span>
                         </span>
-                        <span className="shrink-0 whitespace-nowrap font-extrabold text-slate-900 tabular-nums">
+                        <span className="shrink-0 whitespace-nowrap font-extrabold text-slate-900 tabular-nums dark:text-slate-100">
                           {formatInr(analytics.upiTotal)} ({analytics.upiPct}%)
                         </span>
                       </div>
                       <div className="flex items-center justify-between gap-2">
-                        <span className="flex items-center gap-1.5 truncate font-bold text-slate-700">
+                        <span className="flex items-center gap-1.5 truncate font-bold text-slate-700 dark:text-slate-300">
                           <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-amber-500" />
                           <span className="truncate">{t.pendingUdhaarLabel}</span>
                         </span>
-                        <span className="shrink-0 whitespace-nowrap font-extrabold text-amber-800 tabular-nums">
+                        <span className="shrink-0 whitespace-nowrap font-extrabold text-amber-800 tabular-nums dark:text-amber-300">
                           {formatInr(analytics.activeUdhaarTotal)} ({analytics.udhaarPct}%)
                         </span>
                       </div>
@@ -542,31 +546,31 @@ export function AnalyticsPanel({
               {/* Bottom Row: Top Items Sold + Top Customers */}
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                 {/* Top Items Sold */}
-                <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3.5">
-                  <div className="mb-2.5 flex items-center gap-1.5 text-xs font-extrabold text-slate-800">
-                    <Package className="h-4 w-4 text-orange-600" />
+                <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-800/45">
+                  <div className="mb-3 flex items-center gap-1.5 text-xs font-extrabold text-slate-800 dark:text-slate-100">
+                    <Package className="h-4 w-4 text-orange-600 dark:text-orange-400" />
                     <span>{t.topItemsTitle}</span>
                   </div>
-                  <div className="space-y-2">
+                  <div className="space-y-2.5">
                     {analytics.topItems.map((item) => {
                       const widthPct = Math.max(
                         12,
                         Math.round((item.revenue / analytics.maxItemRevenue) * 100),
                       );
                       return (
-                        <div key={item.name} className="space-y-1">
+                        <div key={item.name} className="space-y-1.5">
                           <div className="flex items-center justify-between gap-2 text-xs">
-                            <span className="truncate font-bold text-slate-800">
+                            <span className="truncate font-bold text-slate-800 dark:text-slate-200">
                               {item.name}
                             </span>
-                            <span className="shrink-0 font-bold text-slate-600 tabular-nums">
+                            <span className="shrink-0 font-bold text-slate-600 tabular-nums dark:text-slate-400">
                               {item.qty} {t.qtySold} ·{' '}
-                              <span className="text-slate-900">
+                              <span className="text-slate-900 dark:text-white">
                                 {formatInr(item.revenue)}
                               </span>
                             </span>
                           </div>
-                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700">
                             <div
                               className="h-full rounded-full bg-gradient-to-r from-orange-500 to-amber-500"
                               style={{ width: `${widthPct}%` }}
@@ -579,31 +583,31 @@ export function AnalyticsPanel({
                 </div>
 
                 {/* Top Customers */}
-                <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3.5">
-                  <div className="mb-2.5 flex items-center gap-1.5 text-xs font-extrabold text-slate-800">
-                    <Users className="h-4 w-4 text-sky-600" />
+                <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-800/45">
+                  <div className="mb-3 flex items-center gap-1.5 text-xs font-extrabold text-slate-800 dark:text-slate-100">
+                    <Users className="h-4 w-4 text-sky-600 dark:text-sky-400" />
                     <span>{t.topCustomersTitle}</span>
                   </div>
                   <div className="space-y-2">
                     {analytics.topCustomers.map((cust) => (
                       <div
                         key={cust.name}
-                        className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs"
+                        className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs dark:border-slate-700/80 dark:bg-slate-900/90"
                       >
                         <div className="min-w-0">
-                          <div className="truncate font-extrabold text-slate-900">
+                          <div className="truncate font-extrabold text-slate-900 dark:text-slate-100">
                             {cust.name}
                           </div>
-                          <div className="text-[11px] font-semibold text-slate-500">
+                          <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
                             {cust.txCount} {t.entries}
                           </div>
                         </div>
                         <div className="shrink-0 text-right tabular-nums">
-                          <div className="font-extrabold text-emerald-700">
+                          <div className="font-extrabold text-emerald-700 dark:text-emerald-400">
                             {formatInr(cust.totalPaid)}
                           </div>
                           {cust.pendingUdhaar > 0 && (
-                            <div className="text-[11px] font-bold text-amber-700">
+                            <div className="text-[11px] font-bold text-amber-700 dark:text-amber-400">
                               {t.pendingTag}: {formatInr(cust.pendingUdhaar)}
                             </div>
                           )}

@@ -56,19 +56,19 @@ export function VoiceDock({
       ? 'bg-amber-600 cursor-wait shadow-amber-500/30'
       : isSpeaking
         ? 'bg-emerald-600 hover:bg-emerald-700 shadow-emerald-500/30'
-        : 'bg-[#EA580C] hover:bg-[#C2410C] shadow-orange-500/35';
+        : 'bg-[#EA580C] hover:bg-[#C2410C] shadow-orange-500/35 dark:bg-orange-500 dark:hover:bg-orange-400';
 
   const containerCls =
     variant === 'desktop-card'
-      ? 'rounded-2xl border-[1.5px] border-slate-300 bg-gradient-to-b from-white to-orange-50/40 p-4 shadow-xs'
-      : 'pb-safe border-t border-slate-300 bg-white/95 px-4 pt-3 backdrop-blur-md';
+      ? 'rounded-2xl border-[1.5px] border-slate-300 bg-gradient-to-b from-white to-orange-50/40 p-5 shadow-xs dark:border-slate-800 dark:from-slate-900 dark:to-slate-900/95'
+      : 'pb-safe border-t border-slate-300 bg-white/95 px-4 pt-3 backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/95';
 
   return (
     <div className={containerCls}>
       {variant === 'desktop-card' && (
-        <div className="mb-2 flex items-center justify-between text-xs font-extrabold tracking-wide text-slate-800 uppercase">
+        <div className="mb-3 flex items-center justify-between text-xs font-extrabold tracking-wide text-slate-800 uppercase dark:text-slate-100">
           <span>Voice Khata Assistant</span>
-          <span className="rounded-full bg-orange-100 px-2 py-0.5 text-[10px] font-bold text-orange-800">
+          <span className="rounded-full bg-orange-100 px-2.5 py-0.5 text-[10px] font-bold text-orange-800 dark:bg-orange-500/15 dark:text-orange-300">
             5 Indian Languages
           </span>
         </div>
@@ -114,7 +114,7 @@ export function VoiceDock({
                   ? 'Processing voice'
                   : 'Tap to speak'
             }
-            className={`relative z-10 flex h-[80px] w-[80px] items-center justify-center rounded-full text-white shadow-xl ring-4 ring-white transition active:scale-95 disabled:opacity-75 ${buttonColorCls}`}
+            className={`relative z-10 flex h-[80px] w-[80px] items-center justify-center rounded-full text-white shadow-xl ring-4 ring-white transition active:scale-95 disabled:opacity-75 dark:ring-slate-900 ${buttonColorCls}`}
           >
             {isProcessing ? (
               <Loader2 className="h-9 w-9 animate-spin" />
@@ -131,21 +131,21 @@ export function VoiceDock({
         </div>
 
         <p
-          className={`mt-1 text-center text-xs font-extrabold tracking-wide ${
+          className={`mt-2 text-center text-xs font-extrabold tracking-wide ${
             isRecording
-              ? 'text-red-700'
+              ? 'text-red-700 dark:text-red-400'
               : isProcessing
-                ? 'text-amber-800'
+                ? 'text-amber-800 dark:text-amber-300'
                 : isSpeaking
-                  ? 'text-emerald-700'
-                  : 'text-slate-700'
+                  ? 'text-emerald-700 dark:text-emerald-400'
+                  : 'text-slate-700 dark:text-slate-200'
           }`}
         >
           {caption}
         </p>
 
         {variant === 'desktop-card' && (
-          <p className="mt-1 text-center text-[11px] font-medium text-slate-500">
+          <p className="mt-1 text-center text-[11px] font-medium text-slate-500 dark:text-slate-400">
             Speak customer name, items &amp; cash/UPI/udhaar — or test below.
           </p>
         )}

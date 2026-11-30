@@ -75,16 +75,16 @@ export function LedgerList({
   return (
     <section className="pb-36 lg:pb-6">
       {/* Header + Add Entry CTA */}
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <h2 className="flex items-center gap-1.5 text-sm font-extrabold tracking-wide text-slate-800 uppercase">
-          <ReceiptText className="h-4 w-4 text-orange-600" />
+      <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2">
+        <h2 className="flex items-center gap-2 text-sm font-extrabold tracking-wide text-slate-800 uppercase dark:text-slate-100">
+          <ReceiptText className="h-4 w-4 text-orange-600 dark:text-orange-400" />
           <span>Khata Ledger</span>
         </h2>
 
         <button
           type="button"
           onClick={onAddTransaction}
-          className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-orange-600 px-3.5 text-xs font-extrabold text-white shadow-xs transition hover:bg-orange-700 active:scale-95"
+          className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-orange-600 px-3.5 text-xs font-extrabold text-white shadow-xs transition hover:bg-orange-700 active:scale-95 dark:bg-orange-500 dark:hover:bg-orange-400"
         >
           <Plus className="h-4 w-4" />
           <span>Add Entry</span>
@@ -92,8 +92,8 @@ export function LedgerList({
       </div>
 
       {/* Filter Pills + Search */}
-      <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:items-center">
-        <div className="flex flex-1 gap-1.5 rounded-2xl border border-slate-300 bg-slate-100 p-1">
+      <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center">
+        <div className="flex flex-1 gap-1.5 rounded-2xl border border-slate-300 bg-slate-100 p-1 dark:border-slate-800 dark:bg-slate-900">
           {tabs.map((tab) => {
             const active = filter === tab.id;
             return (
@@ -103,16 +103,16 @@ export function LedgerList({
                 onClick={() => setFilter(tab.id)}
                 className={`min-h-[38px] flex-1 rounded-xl px-2.5 text-xs font-extrabold transition ${
                   active
-                    ? 'bg-white text-slate-900 shadow-xs ring-1 ring-slate-200'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-white text-slate-900 shadow-xs ring-1 ring-slate-200 dark:bg-slate-800 dark:text-white dark:ring-slate-700'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
                 }`}
               >
                 {tab.label}{' '}
                 <span
                   className={`ml-0.5 rounded-full px-1.5 py-0.5 text-[10px] ${
                     active
-                      ? 'bg-orange-100 text-orange-800'
-                      : 'bg-slate-200 text-slate-700'
+                      ? 'bg-orange-100 text-orange-800 dark:bg-orange-500/20 dark:text-orange-300'
+                      : 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-400'
                   }`}
                 >
                   {tab.count}
@@ -122,22 +122,22 @@ export function LedgerList({
           })}
         </div>
 
-        <div className="relative sm:w-56">
-          <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+        <div className="relative sm:w-60">
+          <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400 dark:text-slate-500" />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search customer or item…"
             aria-label="Search ledger by customer or item"
-            className="min-h-[42px] w-full rounded-xl border border-slate-300 bg-white pr-8 pl-8 text-xs font-semibold text-slate-900 placeholder:text-slate-400 focus:border-orange-500 focus:outline-none"
+            className="min-h-[42px] w-full rounded-xl border border-slate-300 bg-white pr-8 pl-8 text-xs font-semibold text-slate-900 placeholder:text-slate-400 focus:border-orange-500 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500"
           />
           {searchQuery && (
             <button
               type="button"
               onClick={() => setSearchQuery('')}
               aria-label="Clear search"
-              className="absolute top-1/2 right-2 -translate-y-1/2 rounded p-1 text-slate-400 hover:text-slate-700"
+              className="absolute top-1/2 right-2 -translate-y-1/2 rounded p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -147,16 +147,16 @@ export function LedgerList({
 
       {/* Transaction Cards Grid */}
       {filtered.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center">
-          <p className="text-sm font-bold text-slate-700">
+        <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center dark:border-slate-700 dark:bg-slate-900">
+          <p className="text-sm font-bold text-slate-700 dark:text-slate-200">
             Is filter mein abhi koi entry nahi hai.
           </p>
-          <p className="mt-1 text-xs text-slate-500">
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
             Mic dabakar bolein, Voice Simulator chalayein, ya &ldquo;+ Add Entry&rdquo; dabayein.
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3.5 sm:gap-4 md:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">
           {filtered.map((tx) => (
             <LedgerCard
               key={tx.id}
