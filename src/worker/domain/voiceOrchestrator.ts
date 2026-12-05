@@ -564,6 +564,109 @@ export class VoiceTurnOrchestrator {
         });
       }
 
+      // 4.5 Spoken correction patch on a pending (uncommitted) clarification draft (e.g. "450 nahi 550 tha")
+      if (
+        extraction.intent === 'CORRECT_LAST' &&
+        extraction.correction_patch &&
+        shopContext.lastVoiceTurn &&
+        !shopContext.lastVoiceTurn.resultEntityId &&
+        shopContext.pendingClarificationDraft &&
+        typeof shopContext.pendingClarificationDraft === 'object' &&
+        'extraction' in shopContext.pendingClarificationDraft
+      ) {
+        const patch = extraction.correction_patch;
+        const patchedExtraction = structuredClone(
+          shopContext.pendingClarificationDraft.extraction as VoiceExtractionResult
+        );
+        patchedExtraction.detected_locale = extraction.detected_locale;
+        patchedExtraction.raw_transcript = extraction.raw_transcript;
+
+        if (patch.field === 'TOTAL_AMOUNT' && patch.new_amount_inr != null) {
+          patchedExtraction.explicit_total_inr = patch.new_amount_inr;
+          patchedExtraction.amount_confidence = 1.0;
+          if (patchedExtraction.payment_splits.length === 1) {
+            patchedExtraction.payment_splits[0]!.amount_inr = patch.new_amount_inr;
+          }
+        } else if (patch.field === 'PARTY_NAME' && patch.new_party_name) {
+          patchedExtraction.party_ref = {
+            matched_party_id: null,
+            spoken_name: patch.new_party_name,
+            role: patchedExtraction.party_ref?.role ?? 'CUSTOMER',
+          };
+          patchedExtraction.party_confidence = 1.0;
+        } else if (patch.field === 'PAYMENT_MODE' && patch.new_payment_mode) {
+          patchedExtraction.payment_splits = [
+            {
+              mode: patch.new_payment_mode,
+              amount_inr: patchedExtraction.explicit_total_inr ?? null,
+              is_remainder: true,
+            },
+          ];
+          patchedExtraction.payment_mode_confidence = 1.0;
+        }
+
+        await this.deps.db
+          .prepare(`UPDATE voice_turns SET pending_draft_json = NULL WHERE shop_id = ?1 AND id = ?2`)
+          .bind(shop.id, shopContext.lastVoiceTurn.id)
+          .run();
+
+        if (
+          patchedExtraction.payment_splits.length > 0 &&
+          (patchedExtraction.explicit_total_inr || patchedExtraction.items.length > 0)
+        ) {
+          patchedExtraction.intent =
+            patchedExtraction.intent === 'CLARIFY_NEEDED'
+              ? 'LOG_SALE_OR_UDHAAR'
+              : patchedExtraction.intent;
+          patchedExtraction.intent_confidence = 0.96;
+          const committed = await this.executeIntentAction({
+            voiceTurnId,
+            auth: params.auth,
+            meta: params.meta,
+            shopContext,
+            extraction: patchedExtraction,
+            effectiveConfidence: 0.96,
+            primaryModel,
+            escalatedAsrProvider,
+            aiLatencyMs,
+            startedAtMs,
+            suppressTtsAudio,
+            intakeImageBytes: params.intakeImageBytes ?? null,
+            intakeImageMimeType: params.intakeImageMimeType ?? null,
+          });
+          committed.response.replacesPendingTurnId = shopContext.lastVoiceTurn.id;
+          return committed;
+        }
+
+        const patchedChips = this.buildClarificationChipsFromExtraction(patchedExtraction);
+        const patchedAmtLabel = patchedExtraction.explicit_total_inr
+          ? `${formatInr(rupeesToPaise(patchedExtraction.explicit_total_inr))} `
+          : '';
+        const patchedPartyLabel = patchedExtraction.party_ref?.spoken_name
+          ? `${patchedExtraction.party_ref.spoken_name} ka `
+          : '';
+        const patchedQuestion = `${patchedPartyLabel}${patchedAmtLabel}Cash mila, UPI ya Udhaar likhna hai?`.trim();
+
+        const clarifyRes = await this.emitClarificationResponse({
+          voiceTurnId,
+          shopId: shop.id,
+          idempotencyKey: params.meta.idempotencyKey,
+          meta: params.meta,
+          primaryModel,
+          escalatedAsrProvider,
+          extraction: patchedExtraction,
+          effectiveConfidence: 0.72,
+          question: patchedQuestion,
+          chips: patchedChips,
+          aiLatencyMs,
+          startedAtMs,
+          suppressTtsAudio,
+          businessDateIst: params.meta.businessDateIst,
+        });
+        clarifyRes.response.replacesPendingTurnId = shopContext.lastVoiceTurn.id;
+        return clarifyRes;
+      }
+
       // 5. Execute Intent Domain Action
       return await this.executeIntentAction({
         voiceTurnId,

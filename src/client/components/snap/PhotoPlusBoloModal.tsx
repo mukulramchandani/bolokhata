@@ -1,76 +1,181 @@
 // src/client/components/snap/PhotoPlusBoloModal.tsx
-import React, { useReducer, useRef, useState } from 'react';
-import { Camera, X, Loader2, Upload } from 'lucide-react';
-import { BoloKhataMicEmblem } from '../layout/BoloKhataLogo';
+import React, { useEffect, useReducer, useRef, useState } from 'react';
+import { motion } from 'framer-motion';
+import {
+  Camera,
+  Flashlight,
+  ImagePlus,
+  Loader2,
+  Mic,
+  RefreshCw,
+  ScanLine,
+  Sparkles,
+  X,
+} from 'lucide-react';
 import type { SnapAnalyzeResponseDto } from '@shared/contracts';
+import { formatIstTimeLabel, getCurrentIstDate } from '@shared/istDate';
 import { generateUlid } from '@shared/ulid';
-import { getCurrentIstDate, formatIstTimeLabel } from '@shared/istDate';
 import { usePlatform } from '../../adapters/PlatformProvider';
 import { Earcons } from '../../adapters/media/earconsAndHaptics';
-import { transitionSnapComposer } from '../../state/snapComposerMachine';
 import { apiFetchJson, appStore, useAppState } from '../../state/appStore';
+import { transitionSnapComposer } from '../../state/snapComposerMachine';
+import { VerifyStockInSheet } from '../inventory/VerifyStockInSheet';
 import { MathMismatchReviewSheet } from './MathMismatchReviewSheet';
 
 interface Props {
   onClose: () => void;
 }
 
+const ROLE_HINTS = [
+  { id: 'AUTO' as const, label: 'Auto AI' },
+  { id: 'CUSTOMER_KACCHA_BILL' as const, label: 'Grahak Parchi' },
+  { id: 'SUPPLIER_STOCK_IN' as const, label: 'Supplier Maal' },
+];
+
 export const PhotoPlusBoloModal: React.FC<Props> = ({ onClose }) => {
   const { audioRecorder, cameraBridge, syncCoordinator } = usePlatform();
-  const { shop, focusedPartyId, isOnline } = useAppState();
-  const [snapState, dispatch] = useReducer(transitionSnapComposer, { phase: 'OPEN_CAMERA' as never });
-  const [roleHint, setRoleHint] = useState<'AUTO' | 'CUSTOMER_KACCHA_BILL' | 'SUPPLIER_STOCK_IN'>('AUTO');
-  const [voiceClip, setVoiceClip] = useState<{ blob: Blob; mimeType: string } | null>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const { shop, focusedPartyId } = useAppState();
 
-  // Initialize into CAMERA_ACTIVE cleanly
-  const phase = (snapState as { phase: string }).phase === 'OPEN_CAMERA' ? 'CAMERA_ACTIVE' : snapState.phase;
+  const [state, dispatch] = useReducer(transitionSnapComposer, { phase: 'CAMERA_ACTIVE' });
+  const [roleHint, setRoleHint] = useState<'AUTO' | 'CUSTOMER_KACCHA_BILL' | 'SUPPLIER_STOCK_IN'>(
+    'AUTO',
+  );
+  const [recordedVoice, setRecordedVoice] = useState<{ blob: Blob; mimeType: string } | null>(null);
+  const [torchOn, setTorchOn] = useState(false);
+  const [cameraError, setCameraError] = useState(false);
 
-  const handleFilePicked = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const fileRef = useRef<HTMLInputElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+
+  const stopLiveCamera = () => {
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    }
+    setTorchOn(false);
+  };
+
+  useEffect(() => {
+    if (state.phase !== 'CAMERA_ACTIVE') {
+      stopLiveCamera();
+      return;
+    }
+    let cancelled = false;
+    setCameraError(false);
+
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      setCameraError(true);
+      return;
+    }
+
+    void navigator.mediaDevices
+      .getUserMedia({
+        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 1600 } },
+        audio: false,
+      })
+      .then((stream) => {
+        if (cancelled) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        streamRef.current = stream;
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setCameraError(true);
+      });
+
+    return () => {
+      cancelled = true;
+      stopLiveCamera();
+    };
+  }, [state.phase]);
+
+  const toggleTorch = async () => {
+    const track = streamRef.current?.getVideoTracks()[0];
+    if (!track) return;
+    const nextTorch = !torchOn;
+    try {
+      await track.applyConstraints({
+        advanced: [{ torch: nextTorch } as unknown as MediaTrackConstraintSet],
+      });
+      setTorchOn(nextTorch);
+    } catch {
+      appStore.showToast('AMBER', 'Is camera par flash control available nahi hai.');
+    }
+  };
+
+  const handleCaptureFrame = () => {
+    const video = videoRef.current;
+    if (!video || video.readyState < 2) {
+      fileRef.current?.click();
+      return;
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = video.videoWidth || 1080;
+    canvas.height = video.videoHeight || 1440;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    canvas.toBlob(
+      (blob) => {
+        if (!blob) return;
+        const previewUrl = URL.createObjectURL(blob);
+        dispatch({ type: 'PHOTO_SELECTED', file: blob, previewUrl });
+      },
+      'image/jpeg',
+      0.92,
+    );
+  };
+
+  const onFilePicked = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     const previewUrl = URL.createObjectURL(file);
     dispatch({ type: 'PHOTO_SELECTED', file, previewUrl });
   };
 
-  const handleHoldVoiceStart = async () => {
+  const startVoiceOverlay = async () => {
+    if (state.phase !== 'PHOTO_CAPTURED_HOLD_MIC_READY') return;
     audioRecorder.unlockAudioSync();
-    Earcons.listening();
     dispatch({ type: 'START_VOICE_CONTEXT' });
-    try {
-      await audioRecorder.startRecording({
-        onRmsTick: (rmsDb) => dispatch({ type: 'VOICE_CONTEXT_RMS', rmsDb }),
-        onAutoStop: () => {
-          void handleHoldVoiceEnd();
-        },
-      });
-    } catch {
-      appStore.showToast('AMBER', 'Mic unavailable — photo seedha scan karein.');
-    }
+    await audioRecorder.startRecording({
+      onRmsTick: (rmsDb) => dispatch({ type: 'VOICE_CONTEXT_RMS', rmsDb }),
+      onAutoStop: () => {
+        void stopVoiceAndUpload();
+      },
+    });
   };
 
-  const handleHoldVoiceEnd = async () => {
-    if (snapState.phase !== 'RECORDING_3S_CONTEXT') return;
+  const stopVoiceAndUpload = async () => {
+    if (state.phase !== 'RECORDING_3S_CONTEXT') return;
     const clip = await audioRecorder.stopRecording();
-    if (!clip.discardedAsShortTap) {
-      setVoiceClip({ blob: clip.blob, mimeType: clip.mimeType });
+    if (clip) {
+      setRecordedVoice({ blob: clip.blob, mimeType: clip.mimeType });
+      await submitPhotoAnalysis(clip);
     }
-    await runAnalyze(snapState.rawFile, clip.discardedAsShortTap ? null : { blob: clip.blob, mimeType: clip.mimeType });
   };
 
-  const runAnalyze = async (
-    rawFile: File | Blob,
-    audioOverride?: { blob: Blob; mimeType: string } | null
-  ) => {
-    if (!shop) return;
+  const submitPhotoAnalysis = async (voiceClipOverride?: { blob: Blob; mimeType: string } | null) => {
+    if (
+      state.phase !== 'PHOTO_CAPTURED_HOLD_MIC_READY' &&
+      state.phase !== 'RECORDING_3S_CONTEXT'
+    ) {
+      return;
+    }
+    const rawFile = state.rawFile;
     dispatch({ type: 'START_COMPRESSION' });
-    try {
-      const compressed = await cameraBridge.compressShopPhotoUnder300KB(rawFile);
-      const idempotencyKey = generateUlid();
-      const businessDateIst = getCurrentIstDate();
-      const activeAudio = audioOverride !== undefined ? audioOverride : voiceClip;
 
-      if (!isOnline) {
+    const compressed = await cameraBridge.compressShopPhotoUnder300KB(rawFile);
+    const activeAudio = voiceClipOverride ?? recordedVoice;
+    const idempotencyKey = generateUlid();
+    const businessDateIst = getCurrentIstDate();
+
+    if (!navigator.onLine) {
+      if (shop) {
         Earcons.offlineQueued();
         await syncCoordinator.enqueueAndTryFlush({
           idempotencyKey,
@@ -92,58 +197,55 @@ export const PhotoPlusBoloModal: React.FC<Props> = ({ onClose }) => {
           nextRetryAtMs: Date.now(),
         });
         appStore.showToast('AMBER', 'Parchi offline queue mein save ho gayi.');
-        onClose();
-        return;
       }
+      onClose();
+      return;
+    }
 
-      dispatch({ type: 'START_UPLOAD' });
-      const fd = new FormData();
-      fd.append('image', compressed.blob, 'parchi.webp');
-      if (activeAudio) {
-        fd.append('audio', activeAudio.blob, 'context.webm');
-      }
-      fd.append(
-        'meta',
-        JSON.stringify({
-          idempotencyKey,
-          businessDateIst,
-          documentRoleHint: roleHint,
-          focusedPartyId,
-          offlineReplayed: false,
-        })
-      );
+    dispatch({ type: 'START_UPLOAD' });
+    const fd = new FormData();
+    fd.append('image', compressed.blob, 'bill.jpg');
+    if (activeAudio) {
+      fd.append('audio', activeAudio.blob, 'voice-note.webm');
+    }
+    fd.append(
+      'meta',
+      JSON.stringify({
+        idempotencyKey,
+        businessDateIst,
+        documentRoleHint: roleHint,
+        focusedPartyId,
+        offlineReplayed: false,
+      }),
+    );
 
+    try {
       const res = await apiFetchJson<SnapAnalyzeResponseDto>('/api/snap/analyze', {
         method: 'POST',
-        headers: { 'Idempotency-Key': idempotencyKey },
         body: fd,
       });
 
-      if (res.data.hasGrandTotalMismatch || res.data.stagingRecord) {
+      if (res.data.documentRole === 'SUPPLIER_STOCK_IN' && res.data.stagingRecord) {
         Earcons.verifyStaging();
+      } else if (res.data.hasGrandTotalMismatch) {
+        Earcons.clarification();
       } else {
         Earcons.committed();
       }
-      void audioRecorder.playTtsPayload(res.data.tts);
-
-      if (res.data.documentRole === 'SUPPLIER_STOCK_IN' && res.data.stagingRecord) {
-        appStore.setState({ verifyStagingSheetId: res.data.stagingRecord.id });
-        appStore.showToast('AMBER', 'Supplier bill Verify Stock-In queue mein add hua.');
-        onClose();
-        return;
-      }
-
       dispatch({ type: 'ANALYZE_SUCCEEDED', analysis: res.data });
     } catch (err) {
-      appStore.showToast('CRIMSON', err instanceof Error ? err.message : 'Parchi scan fail hua');
+      appStore.showToast(
+        'CRIMSON',
+        err instanceof Error ? err.message : 'Parchi padh nahi paaye, dobara photo lein.',
+      );
       onClose();
     }
   };
 
-  if (snapState.phase === 'MATH_MISMATCH_SHEET') {
+  if (state.phase === 'MATH_MISMATCH_SHEET') {
     return (
       <MathMismatchReviewSheet
-        analysis={snapState.analysis}
+        analysis={state.analysis}
         onClose={() => {
           dispatch({ type: 'CLOSE_RESET' });
           onClose();
@@ -152,111 +254,251 @@ export const PhotoPlusBoloModal: React.FC<Props> = ({ onClose }) => {
     );
   }
 
+  if (state.phase === 'STOCK_IN_VERIFY_SHEET') {
+    return (
+      <VerifyStockInSheet
+        staging={state.staging}
+        onClose={() => {
+          dispatch({ type: 'CLOSE_RESET' });
+          onClose();
+        }}
+      />
+    );
+  }
+
+  const orbScale =
+    state.phase === 'RECORDING_3S_CONTEXT'
+      ? Math.max(1, Math.min(1.24, 1 + (state.rmsDb + 45) / 100))
+      : 1;
+
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 flex items-end md:items-center justify-center md:p-6">
-      <div className="w-full max-w-md md:max-w-lg bg-white rounded-t-2xl md:rounded-2xl md:shadow-2xl p-4 md:p-6 space-y-4">
-        <div className="flex items-center justify-between">
-          <h2 className="text-lg font-bold">Snap-to-Khata (Photo + Bolo)</h2>
-          <button type="button" onClick={onClose} className="p-1">
+    <div className="fixed inset-0 z-50 bg-[#080C14] flex justify-center">
+      <div className="relative w-full max-w-md h-[100dvh] flex flex-col justify-between overflow-hidden text-white">
+        {/* Top AR Vision Status Header */}
+        <header className="relative z-20 flex items-center justify-between px-4 pt-4 pb-2 bg-gradient-to-b from-[#080C14] via-[#080C14]/85 to-transparent">
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close AR scanner"
+            className="w-10 h-10 rounded-full bg-white/10 border border-white/15 flex items-center justify-center text-white"
+          >
             <X className="w-5 h-5" />
           </button>
-        </div>
 
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept="image/*"
-          capture="environment"
-          className="hidden"
-          onChange={handleFilePicked}
-        />
-
-        {phase === 'CAMERA_ACTIVE' && (
-          <div className="space-y-3">
-            <div className="grid grid-cols-3 gap-1.5">
-              {(
-                [
-                  ['AUTO', 'Auto Detect'],
-                  ['CUSTOMER_KACCHA_BILL', 'Kaccha Bill'],
-                  ['SUPPLIER_STOCK_IN', 'Supplier Bill'],
-                ] as const
-              ).map(([code, label]) => (
-                <button
-                  key={code}
-                  type="button"
-                  onClick={() => setRoleHint(code)}
-                  className={`py-2 rounded-xl text-xs font-bold border ${
-                    roleHint === code
-                      ? 'bg-[#E3F7ED] border-[#066E43] text-[#044B2D]'
-                      : 'border-[#C9C4B8]'
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="w-full min-h-[140px] rounded-2xl border-2 border-dashed border-[#0A5C36] bg-[#E3F7ED]/40 flex flex-col items-center justify-center gap-2 text-[#044B2D]"
-            >
-              <Camera className="w-10 h-10" />
-              <span className="font-bold text-base">Parchi / Bill ki Photo Lein</span>
-              <span className="text-xs text-[#3D474D]">Auto-compress &lt;300 KB (WebP/JPEG)</span>
-            </button>
+          <div className="px-3.5 py-1.5 rounded-full bg-[#00E5FF]/15 border border-[#00E5FF]/35 flex items-center gap-1.5">
+            <ScanLine className="w-3.5 h-3.5 text-[#00E5FF]" />
+            <span className="font-mono text-[10px] font-bold tracking-wider uppercase text-[#00E5FF]">
+              AR Vision • Photo + Bolo
+            </span>
           </div>
-        )}
 
-        {(snapState.phase === 'PHOTO_CAPTURED_HOLD_MIC_READY' ||
-          snapState.phase === 'RECORDING_3S_CONTEXT') && (
-          <div className="space-y-3">
-            <img
-              src={snapState.previewUrl}
-              alt="Captured parchi"
-              className="w-full h-52 object-contain bg-[#F6F4EE] rounded-xl border border-[#C9C4B8]"
-            />
+          {state.phase === 'CAMERA_ACTIVE' ? (
             <button
               type="button"
-              onPointerDown={() => void handleHoldVoiceStart()}
-              onPointerUp={() => void handleHoldVoiceEnd()}
-              className={`w-full min-h-[58px] rounded-xl text-white font-bold text-base flex items-center justify-center gap-2 touch-none ${
-                snapState.phase === 'RECORDING_3S_CONTEXT'
-                  ? 'bg-[#DC2626]'
-                  : 'bg-gradient-to-br from-[#F97316] to-[#C2410C]'
+              onClick={() => void toggleTorch()}
+              aria-label="Toggle flash"
+              className={`w-10 h-10 rounded-full border flex items-center justify-center transition-all ${
+                torchOn
+                  ? 'bg-[#FF9900] border-[#FF9900] text-[#080C14] shadow-[0_0_16px_rgba(255,153,0,0.6)]'
+                  : 'bg-white/10 border-white/15 text-slate-200'
               }`}
             >
-              <BoloKhataMicEmblem
-                size={24}
-                rupeeColor={snapState.phase === 'RECORDING_3S_CONTEXT' ? '#DC2626' : '#EA580C'}
-              />
-              <span>
-                {snapState.phase === 'RECORDING_3S_CONTEXT'
-                  ? 'Bolte Rahiye... (Chhodne par Scan)'
-                  : 'Dabakar Bolo: "Yeh Verma ka Udhaar Hai"'}
-              </span>
+              <Flashlight className="w-4 h-4" />
             </button>
+          ) : (
             <button
               type="button"
-              onClick={() => void runAnalyze(snapState.rawFile, null)}
-              className="w-full min-h-[46px] rounded-xl bg-[#EFECE4] border border-[#C9C4B8] font-bold text-sm flex items-center justify-center gap-1.5"
+              onClick={() => dispatch({ type: 'OPEN_CAMERA' })}
+              aria-label="Retake photo"
+              className="w-10 h-10 rounded-full bg-white/10 border border-white/15 flex items-center justify-center text-slate-200"
             >
-              <Upload className="w-4 h-4" />
-              <span>Bina Voice ke Seedha Scan Karein</span>
+              <RefreshCw className="w-4 h-4" />
             </button>
-          </div>
-        )}
+          )}
+        </header>
 
-        {(snapState.phase === 'COMPRESSING_IMAGE' || snapState.phase === 'UPLOADING_MULTIMODAL') && (
-          <div className="py-10 flex flex-col items-center gap-3">
-            <Loader2 className="w-10 h-10 text-[#0A5C36] animate-spin" />
-            <div className="font-bold text-base">
-              {snapState.phase === 'COMPRESSING_IMAGE'
-                ? 'Photo compress ho rahi hai...'
-                : 'AI Bill & Hisaab Check ho raha hai...'}
+        {/* Center AR Reticle Viewport */}
+        <div className="relative flex-1 mx-3 my-1 rounded-[28px] overflow-hidden border border-[#00E5FF]/30 bg-black flex items-center justify-center">
+          {state.phase === 'CAMERA_ACTIVE' ? (
+            cameraError ? (
+              <div className="text-center px-6 space-y-4">
+                <div className="w-16 h-16 rounded-3xl bg-[#00E5FF]/10 border border-[#00E5FF]/30 flex items-center justify-center mx-auto text-[#00E5FF]">
+                  <Camera className="w-8 h-8" />
+                </div>
+                <div className="space-y-1">
+                  <div className="font-display text-lg font-bold text-white">
+                    Parchi Photo Upload Karein
+                  </div>
+                  <p className="text-xs text-slate-400">
+                    Camera preview browser mein blocked hai — phone camera ya gallery se photo chunein.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => fileRef.current?.click()}
+                  className="px-6 py-3.5 rounded-full bg-gradient-to-r from-[#00E5FF] to-[#3B82F6] text-[#080C14] font-bold text-sm inline-flex items-center gap-2 shadow-lg"
+                >
+                  <ImagePlus className="w-4 h-4" />
+                  <span>Photo Chunein</span>
+                </button>
+              </div>
+            ) : (
+              <>
+                <video
+                  ref={videoRef}
+                  autoPlay
+                  playsInline
+                  muted
+                  className="w-full h-full object-cover"
+                />
+                {/* Neon Electric Cyan-Indigo Corner Reticles */}
+                <div className="pointer-events-none absolute inset-6">
+                  <span className="absolute top-0 left-0 w-7 h-7 border-t-2 border-l-2 border-[#00E5FF] rounded-tl-xl" />
+                  <span className="absolute top-0 right-0 w-7 h-7 border-t-2 border-r-2 border-[#00E5FF] rounded-tr-xl" />
+                  <span className="absolute bottom-0 left-0 w-7 h-7 border-b-2 border-l-2 border-[#6366F1] rounded-bl-xl" />
+                  <span className="absolute bottom-0 right-0 w-7 h-7 border-b-2 border-r-2 border-[#6366F1] rounded-br-xl" />
+                  <motion.div
+                    animate={{ y: ['10%', '88%', '10%'] }}
+                    transition={{ repeat: Infinity, duration: 2.8, ease: 'easeInOut' }}
+                    className="absolute left-2 right-2 h-0.5 bg-gradient-to-r from-transparent via-[#00E5FF] to-transparent opacity-80"
+                  />
+                </div>
+                <div className="pointer-events-none absolute bottom-4 left-4 right-4 text-center">
+                  <span className="inline-block px-3.5 py-1.5 rounded-full bg-[#080C14]/80 border border-white/15 text-[11px] font-medium text-slate-200">
+                    Kaccha bill, khata page ya supplier parchi frame mein rakho
+                  </span>
+                </div>
+              </>
+            )
+          ) : null}
+          {(state.phase === 'PHOTO_CAPTURED_HOLD_MIC_READY' ||
+            state.phase === 'RECORDING_3S_CONTEXT' ||
+            state.phase === 'COMPRESSING_IMAGE' ||
+            state.phase === 'UPLOADING_MULTIMODAL') && (
+            <div className="relative w-full h-full flex items-center justify-center bg-black">
+              <img
+                src={state.previewUrl}
+                alt="Captured parchi"
+                className="w-full h-full object-contain"
+              />
+              {(state.phase === 'COMPRESSING_IMAGE' || state.phase === 'UPLOADING_MULTIMODAL') && (
+                <div className="absolute inset-0 bg-[#080C14]/75 backdrop-blur-sm flex flex-col items-center justify-center gap-3 px-6 text-center">
+                  <Loader2 className="w-10 h-10 text-[#00E5FF] animate-spin" />
+                  <div className="font-display text-base font-bold text-white">
+                    {state.phase === 'COMPRESSING_IMAGE'
+                      ? 'Photo optimize ho raha hai (<300 KB)...'
+                      : 'AI Vision Parchi & Math Audit chal raha hai...'}
+                  </div>
+                  <p className="text-xs text-[#00E5FF]">Handwritten items &amp; total verify ho rahe hain</p>
+                </div>
+              )}
             </div>
+          )}
+
+          <input
+            ref={fileRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            className="hidden"
+            onChange={onFilePicked}
+          />
+        </div>
+
+        {/* Bottom AR Control / Fusion Deck */}
+        <div className="relative z-20 px-4 pt-2 pb-5 space-y-3 bg-gradient-to-t from-[#080C14] via-[#080C14]/95 to-transparent">
+          {/* Role Selector Pills */}
+          <div className="flex items-center justify-center gap-1.5">
+            {ROLE_HINTS.map((r) => (
+              <button
+                key={r.id}
+                type="button"
+                onClick={() => setRoleHint(r.id)}
+                className={`px-3 py-1.5 rounded-full text-[11px] font-bold transition-all ${
+                  roleHint === r.id
+                    ? 'bg-[#00E5FF] text-[#080C14] shadow-[0_0_14px_rgba(0,229,255,0.4)]'
+                    : 'bg-white/10 text-slate-300 border border-white/10'
+                }`}
+              >
+                {r.label}
+              </button>
+            ))}
           </div>
-        )}
+
+          {state.phase === 'CAMERA_ACTIVE' ? (
+            <div className="flex items-center justify-between px-4">
+              <button
+                type="button"
+                onClick={() => fileRef.current?.click()}
+                className="w-12 h-12 rounded-2xl bg-white/10 border border-white/15 flex items-center justify-center text-slate-200"
+                aria-label="Choose from gallery"
+              >
+                <ImagePlus className="w-5 h-5" />
+              </button>
+
+              <button
+                type="button"
+                onClick={handleCaptureFrame}
+                aria-label="Capture photo"
+                className="w-[74px] h-[74px] rounded-full p-1 bg-gradient-to-tr from-[#00E5FF] via-[#3B82F6] to-[#6366F1] shadow-[0_0_28px_rgba(0,229,255,0.45)] active:scale-95 transition-transform"
+              >
+                <span className="w-full h-full rounded-full bg-white flex items-center justify-center text-[#080C14]">
+                  <Camera className="w-7 h-7" />
+                </span>
+              </button>
+
+              <div className="w-12 text-right font-mono text-[10px] text-slate-400">
+                AUTO
+                <br />
+                &lt;300KB
+              </div>
+            </div>
+          ) : (
+            (state.phase === 'PHOTO_CAPTURED_HOLD_MIC_READY' ||
+              state.phase === 'RECORDING_3S_CONTEXT') && (
+              <div className="obsidian-glass rounded-3xl p-4 space-y-3 border border-white/15">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-[#FF9900] flex items-center gap-1">
+                      <Sparkles className="w-3 h-3" /> Photo + Bolo Fusion
+                    </div>
+                    <p className="text-xs text-slate-200 mt-0.5 leading-snug">
+                      {state.phase === 'RECORDING_3S_CONTEXT'
+                        ? 'Sun rahe hain... Grahak naam ya cash/udhaar bolein!'
+                        : 'Mic dabake bolein (e.g. "Isko Sharma ji ke udhaar mein daal do")'}
+                    </p>
+                  </div>
+
+                  {/* 76px Solar-Vermilion Hold-to-Speak Orb */}
+                  <button
+                    type="button"
+                    onPointerDown={() => void startVoiceOverlay()}
+                    onPointerUp={() => void stopVoiceAndUpload()}
+                    onPointerCancel={() => void stopVoiceAndUpload()}
+                    style={{ transform: `scale(${orbScale})` }}
+                    className={`w-[72px] h-[72px] rounded-full shrink-0 flex flex-col items-center justify-center font-bold text-[10px] text-white transition-transform select-none ${
+                      state.phase === 'RECORDING_3S_CONTEXT'
+                        ? 'liquid-orb-solar ring-4 ring-[#FF512F]/40'
+                        : 'liquid-orb-solar'
+                    }`}
+                  >
+                    <Mic className="w-6 h-6 mb-0.5" />
+                    <span>{state.phase === 'RECORDING_3S_CONTEXT' ? 'Bolein...' : 'Hold Mic'}</span>
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => void submitPhotoAnalysis(null)}
+                  className="w-full py-3.5 rounded-full bg-gradient-to-r from-[#00E5FF] to-[#00F5A0] text-[#080C14] font-bold text-sm flex items-center justify-center gap-2 shadow-lg active:scale-[0.98] transition-transform"
+                >
+                  <ScanLine className="w-4 h-4" />
+                  <span>Scan &amp; Audit Math</span>
+                </button>
+              </div>
+            )
+          )}
+        </div>
       </div>
     </div>
   );

@@ -1,9 +1,9 @@
 // src/client/components/analytics/QuickCostModal.tsx
 import React, { useState } from 'react';
+import { motion } from 'framer-motion';
 import { IndianRupee, Sparkles, X } from 'lucide-react';
 import { formatInr, paiseToRupees, rupeesToPaise } from '@shared/currency';
-import { usePlatform } from '../../adapters/PlatformProvider';
-import { apiFetchJson, appStore, fetchAndHydrateBootstrap } from '../../state/appStore';
+import { apiFetchJson, appStore } from '../../state/appStore';
 
 export interface QuickCostTarget {
   inventoryItemId: string;
@@ -19,41 +19,31 @@ interface Props {
 }
 
 export const QuickCostModal: React.FC<Props> = ({ target, onClose, onSaved }) => {
-  const { localStore } = usePlatform();
-  const [purchaseInr, setPurchaseInr] = useState('');
-  const [sellingInr, setSellingInr] = useState(
-    target.sellingPricePaise > 0 ? String(paiseToRupees(target.sellingPricePaise)) : ''
+  const sellingInr = target.sellingPricePaise > 0 ? Number(paiseToRupees(target.sellingPricePaise)) : 0;
+  const [costInr, setCostInr] = useState(
+    sellingInr > 0 ? String(Math.max(1, Math.round(sellingInr * 0.8))) : '',
   );
+  const [sellInr, setSellInr] = useState(sellingInr > 0 ? String(sellingInr) : '');
+  const [saving, setSaving] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const applyMarginPreset = (marginPct: number) => {
+    if (sellingInr <= 0) return;
+    const suggested = Math.max(1, Math.round(sellingInr * (1 - marginPct / 100)));
+    setCostInr(String(suggested));
+  };
+
+  const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
-    const costPaise = rupeesToPaise(Number(purchaseInr || 0));
-    if (costPaise <= 0) {
-      appStore.showToast('AMBER', 'Khareed bhav 0 se zyada daalein.');
-      return;
-    }
+    const costPaise = rupeesToPaise(Number(costInr || 0));
+    const sellingPaise = sellInr.trim() ? rupeesToPaise(Number(sellInr)) : undefined;
+    if (costPaise <= 0 || saving) return;
 
-    const sellingPaise = sellingInr.trim() ? rupeesToPaise(Number(sellingInr)) : undefined;
-    const prevItems = appStore.getState().inventoryItems;
-    const activityId = `cost:${target.inventoryItemId}`;
-
-    appStore.setState({
-      inventoryItems: prevItems.map((it) =>
-        it.id === target.inventoryItemId
-          ? {
-              ...it,
-              lastPurchasePricePaise: costPaise,
-              ...(sellingPaise && sellingPaise > 0 ? { sellingPricePaise: sellingPaise } : {}),
-            }
-          : it
-      ),
-    });
-    appStore.beginLiveActivity(activityId, `${target.canonicalName} ka bhav save ho raha hai...`);
-    onClose();
+    setSaving(true);
+    const activityId = `quick-cost:${target.inventoryItemId}`;
+    appStore.beginLiveActivity(activityId, `${target.canonicalName} ka khareed bhav save ho raha hai...`);
 
     void apiFetchJson(`/api/inventory/${encodeURIComponent(target.inventoryItemId)}/cost`, {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         purchaseUnitPricePaise: costPaise,
         ...(sellingPaise && sellingPaise > 0 ? { sellingUnitPricePaise: sellingPaise } : {}),
@@ -63,98 +53,108 @@ export const QuickCostModal: React.FC<Props> = ({ target, onClose, onSaved }) =>
         appStore.finishLiveActivity(
           activityId,
           'EMERALD',
-          'Bhav save — pichhle 7 din ka munafa update ho gaya!'
+          `${target.canonicalName} khareed bhav save — asli munafa updated!`,
         );
         onSaved();
-        void fetchAndHydrateBootstrap((d) => localStore.hydrateFromBootstrap(d)).catch(() => undefined);
+        onClose();
       })
       .catch((err) => {
-        appStore.setState({ inventoryItems: prevItems });
+        setSaving(false);
         appStore.finishLiveActivity(
           activityId,
           'CRIMSON',
-          err instanceof Error ? err.message : 'Cost update failed'
+          err instanceof Error ? err.message : 'Save failed',
         );
       });
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/55 flex items-end md:items-center justify-center md:p-6">
-      <form
-        onSubmit={handleSubmit}
-        className="w-full max-w-md md:max-w-lg bg-white rounded-t-2xl md:rounded-2xl md:shadow-2xl p-4 pb-6 md:p-6 space-y-3.5 shadow-dock"
+    <div
+      className="fixed inset-0 z-50 bg-[#080C14]/75 backdrop-blur-md flex items-end justify-center p-2 sm:p-4"
+      onClick={(e) => e.target === e.currentTarget && onClose()}
+    >
+      <motion.form
+        initial={{ opacity: 0, y: 30 }}
+        animate={{ opacity: 1, y: 0 }}
+        onSubmit={handleSave}
+        className="w-full max-w-md bg-[#F2F5FA] border border-white/50 rounded-[28px] overflow-hidden shadow-2xl"
       >
-        <div className="flex items-start justify-between gap-2">
+        <div className="obsidian-glass px-5 py-4 text-white flex items-center justify-between">
           <div>
-            <div className="text-[11px] font-extrabold uppercase tracking-wide text-[#B85600]">
-              MUNAFA SETUP
+            <div className="text-[10px] font-bold uppercase tracking-wider text-[#00E5FF] flex items-center gap-1">
+              <Sparkles className="w-3 h-3" /> Unlock Asli Munafa
             </div>
-            <h3 className="text-lg font-extrabold text-[#111618] leading-snug">
-              {target.canonicalName} ka Khareed Bhav
-            </h3>
+            <h3 className="font-display text-lg font-bold truncate">{target.canonicalName}</h3>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close modal"
-            className="w-10 h-10 rounded-full bg-[#EFECE4] flex items-center justify-center text-[#3D474D]"
+            className="w-8 h-8 rounded-full bg-white/10 flex items-center justify-center text-slate-300"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="p-3 rounded-xl bg-[#E3F7ED] border border-[#066E43]/25 text-xs font-semibold text-[#044B2D] flex items-start gap-2 leading-relaxed">
-          <Sparkles className="w-4 h-4 shrink-0 mt-0.5 text-[#066E43]" />
-          <span>
-            Ek baar purchase rate daalte hi pichhle 7 din ke sabhi uncosted bills mein asli munafa apne aap jud jayega.
-          </span>
-        </div>
+        <div className="p-4 space-y-3">
+          {target.sellingPricePaise > 0 && (
+            <div className="space-y-1.5">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-[#5C6B80]">
+                1-Tap Margin Estimate (Bikri {formatInr(target.sellingPricePaise)}/{target.unitLabel})
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                {[15, 20, 25].map((pct) => (
+                  <button
+                    key={pct}
+                    type="button"
+                    onClick={() => applyMarginPreset(pct)}
+                    className="py-2 rounded-full bg-white border border-[#DCE4F0] text-xs font-bold text-[#0F172A] hover:border-[#047857]"
+                  >
+                    {pct}% Margin
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
-        <div className="space-y-1.5">
-          <label className="block text-xs font-bold text-[#3D474D]">
-            Khareed Rate (₹ per {target.unitLabel})
-          </label>
-          <div className="relative">
-            <IndianRupee className="w-4 h-4 text-[#3D474D] absolute left-3 top-1/2 -translate-y-1/2" />
+          <div>
+            <label className="text-[11px] font-bold uppercase tracking-wider text-[#5C6B80] flex items-center gap-1">
+              <IndianRupee className="w-3 h-3 text-[#047857]" /> Khareed Rate (per {target.unitLabel})
+            </label>
             <input
+              value={costInr}
+              onChange={(e) => setCostInr(e.target.value)}
               type="number"
-              step="0.01"
-              min="0.01"
+              step="0.5"
+              min="0.5"
               required
               autoFocus
-              value={purchaseInr}
-              onChange={(e) => setPurchaseInr(e.target.value)}
-              placeholder="e.g. 42"
-              className="w-full pl-9 pr-3 py-3 rounded-xl border-2 border-[#066E43] text-xl font-extrabold tabular-inr text-[#111618]"
+              className="w-full mt-1 px-4 py-3 rounded-2xl border border-[#DCE4F0] bg-white font-display text-lg font-bold tabular-nums text-[#0F172A]"
             />
           </div>
-        </div>
 
-        <div className="space-y-1.5">
-          <label className="block text-xs font-bold text-[#3D474D]">
-            Bikri Rate (₹ per {target.unitLabel}){' '}
-            {target.sellingPricePaise > 0 && (
-              <span className="text-[#044B2D]">• Abhi: {formatInr(target.sellingPricePaise)}</span>
-            )}
-          </label>
-          <input
-            type="number"
-            step="0.01"
-            min="0"
-            value={sellingInr}
-            onChange={(e) => setSellingInr(e.target.value)}
-            placeholder="Optional — selling rate"
-            className="w-full px-3 py-2.5 rounded-xl border border-[#C9C4B8] text-base font-bold tabular-inr text-[#111618]"
-          />
-        </div>
+          <div>
+            <label className="text-[11px] font-bold uppercase tracking-wider text-[#5C6B80]">
+              Bikri Rate (optional update)
+            </label>
+            <input
+              value={sellInr}
+              onChange={(e) => setSellInr(e.target.value)}
+              type="number"
+              step="0.5"
+              min="0"
+              className="w-full mt-1 px-4 py-2.5 rounded-2xl border border-[#DCE4F0] bg-white font-display text-sm font-bold tabular-nums text-[#0F172A]"
+            />
+          </div>
 
-        <button
-          type="submit"
-          className="w-full min-h-[48px] rounded-xl bg-gradient-to-r from-[#0A5C36] to-[#066E43] text-white font-extrabold text-base shadow-sm active:scale-[0.99] transition-transform"
-        >
-          Bhav Save Karein
-        </button>
-      </form>
+          <button
+            type="submit"
+            disabled={saving}
+            className="w-full py-3.5 rounded-full bg-gradient-to-r from-[#059669] to-[#047857] text-white font-bold text-sm shadow-lg disabled:opacity-50"
+          >
+            {saving ? 'Saving...' : 'Khareed Bhav Save Karein'}
+          </button>
+        </div>
+      </motion.form>
     </div>
   );
 };

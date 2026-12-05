@@ -1,7 +1,21 @@
 // src/client/components/onboarding/SpokenShopSetupScreen.tsx
-import React, { useRef, useState } from 'react';
-import { QrCode, Check, Store, ArrowRight } from 'lucide-react';
-import { BoloKhataLogo, BoloKhataMicEmblem } from '../layout/BoloKhataLogo';
+import React, { useEffect, useRef, useState } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
+import {
+  ArrowRight,
+  Camera,
+  CheckCircle2,
+  Mic,
+  Pencil,
+  QrCode,
+  Square,
+  Store,
+  Upload,
+  Volume2,
+  Wrench,
+  X,
+  Zap,
+} from 'lucide-react';
 import {
   TRADE_VERTICAL_CONFIG,
   type ShopProfileDto,
@@ -14,6 +28,7 @@ import { getCurrentIstDate } from '@shared/istDate';
 import { usePlatform } from '../../adapters/PlatformProvider';
 import { Earcons } from '../../adapters/media/earconsAndHaptics';
 import { apiFetchJson, appStore, fetchAndHydrateBootstrap } from '../../state/appStore';
+import { BoloKhataLogo } from '../layout/BoloKhataLogo';
 
 interface Props {
   shop: ShopProfileDto;
@@ -21,18 +36,100 @@ interface Props {
 
 export const SpokenShopSetupScreen: React.FC<Props> = ({ shop }) => {
   const { audioRecorder, cameraBridge, localStore } = usePlatform();
-  const [step, setStep] = useState<'VOICE_SHOP' | 'UPI_STANDEE'>(
-    shop.onboardingStep === 'UPI_SETUP' ? 'UPI_STANDEE' : 'VOICE_SHOP'
-  );
   const [listening, setListening] = useState(false);
   const [processing, setProcessing] = useState(false);
+  const [liveTranscript, setLiveTranscript] = useState<string | null>(null);
   const [shopName, setShopName] = useState(shop.shopName === 'Meri Dukaan' ? '' : shop.shopName);
   const [tradeCategory, setTradeCategory] = useState<TradeCategory>(shop.tradeCategory);
   const [city, setCity] = useState(shop.cityLocality ?? '');
   const [upiVpa, setUpiVpa] = useState(shop.upiVpa ?? '');
   const [upiPayee, setUpiPayee] = useState(shop.upiPayeeName ?? shop.shopName);
   const [errMsg, setErrMsg] = useState<string | null>(null);
+
+  // Live AR QR Video Scanner + manual fallback sheet
+  const [liveQrActive, setLiveQrActive] = useState(false);
+  const [showManualSheet, setShowManualSheet] = useState(false);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const streamRef = useRef<MediaStream | null>(null);
   const qrInputRef = useRef<HTMLInputElement>(null);
+
+  const stopLiveQrCamera = () => {
+    if (streamRef.current) {
+      for (const track of streamRef.current.getTracks()) track.stop();
+      streamRef.current = null;
+    }
+    setLiveQrActive(false);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (streamRef.current) {
+        for (const track of streamRef.current.getTracks()) track.stop();
+        streamRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!liveQrActive || !videoRef.current) return;
+    let active = true;
+    const videoEl = videoRef.current;
+
+    const interval = window.setInterval(async () => {
+      if (!active || !videoEl || videoEl.readyState < 2) return;
+      try {
+        const scanned = await cameraBridge.scanUpiStandeeFromVideoElement(videoEl);
+        if (scanned && active) {
+          Earcons.committed();
+          setUpiVpa(scanned.upiVpa);
+          setUpiPayee(scanned.payeeName);
+          appStore.showToast('EMERALD', `QR Auto-Linked: ${scanned.upiVpa}`);
+          stopLiveQrCamera();
+        }
+      } catch {
+        // ignore frame error
+      }
+    }, 350);
+
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+    };
+  }, [liveQrActive, cameraBridge]);
+
+  const handleStartLiveQrCamera = async () => {
+    setErrMsg(null);
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        qrInputRef.current?.click();
+        return;
+      }
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'environment' },
+        audio: false,
+      });
+      streamRef.current = stream;
+      setLiveQrActive(true);
+      window.setTimeout(() => {
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          void videoRef.current.play().catch(() => undefined);
+        }
+      }, 60);
+    } catch {
+      qrInputRef.current?.click();
+    }
+  };
+
+  const handlePlayWelcomeVoice = () => {
+    audioRecorder.unlockAudioSync();
+    void audioRecorder.playTtsPayload({
+      mode: 'CLIENT_SPEECH_SYNTHESIS',
+      provider: 'client-webspeech',
+      locale: shop.preferredLocale,
+      spokenText: 'Namaste! Apni dukaan ka naam aur kaam boliye.',
+    });
+  };
 
   const handleStartVoiceSetup = async () => {
     audioRecorder.unlockAudioSync();
@@ -48,7 +145,8 @@ export const SpokenShopSetupScreen: React.FC<Props> = ({ shop }) => {
       });
     } catch {
       setListening(false);
-      setErrMsg('Mic permission nahi mili — neeche naam aur kaam type kar sakte hain.');
+      setErrMsg('Mic permission nahi mili — neeche Edit se dukaan naam likh sakte hain.');
+      setShowManualSheet(true);
     }
   };
 
@@ -57,7 +155,7 @@ export const SpokenShopSetupScreen: React.FC<Props> = ({ shop }) => {
     setListening(false);
     const clip = await audioRecorder.stopRecording();
     if (clip.discardedAsShortTap) {
-      setErrMsg('Thoda lamba boliye (kam se kam 1 second).');
+      setErrMsg('Mic dabakar 1–2 second boliye.');
       return;
     }
     setProcessing(true);
@@ -82,6 +180,11 @@ export const SpokenShopSetupScreen: React.FC<Props> = ({ shop }) => {
         method: 'POST',
         body: fd,
       });
+
+      if (res.data.transcript) {
+        setLiveTranscript(res.data.transcript);
+      }
+
       void (async () => {
         let ttsToPlay = res.data.tts;
         if (ttsToPlay.mode === 'CLIENT_SPEECH_SYNTHESIS' && navigator.onLine && ttsToPlay.spokenText) {
@@ -96,51 +199,24 @@ export const SpokenShopSetupScreen: React.FC<Props> = ({ shop }) => {
             });
             ttsToPlay = ttsRes.data;
           } catch {
-            // Fall back to instant WebSpeech
+            // fallback
           }
         }
         await audioRecorder.playTtsPayload(ttsToPlay).catch(() => undefined);
       })();
+
       if (res.data.updatedShopProfile) {
+        Earcons.committed();
         setShopName(res.data.updatedShopProfile.shopName);
         setTradeCategory(res.data.updatedShopProfile.tradeCategory);
         setCity(res.data.updatedShopProfile.cityLocality ?? '');
         await localStore.upsertShopProfile(res.data.updatedShopProfile);
         appStore.setState({ shop: res.data.updatedShopProfile });
-        setStep('UPI_STANDEE');
       } else {
-        setErrMsg(`Suna: "${res.data.transcript}" — kripya shop naam aur kaam confirm karein.`);
+        setErrMsg(`Suna: "${res.data.transcript}" — Edit par tap karke confirm kar sakte hain.`);
       }
     } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : 'Voice setup fail hua — manual save karein.');
-    } finally {
-      setProcessing(false);
-    }
-  };
-
-  const handleSaveShopManual = async () => {
-    if (shopName.trim().length < 2) {
-      setErrMsg('Dukaan ka naam daalein');
-      return;
-    }
-    setProcessing(true);
-    setErrMsg(null);
-    try {
-      const res = await apiFetchJson<ShopProfileDto>('/api/onboarding/shop-profile', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          shopName: shopName.trim(),
-          tradeCategory,
-          cityLocality: city.trim() || null,
-          onboardingStep: 'UPI_SETUP',
-        }),
-      });
-      await localStore.upsertShopProfile(res.data);
-      appStore.setState({ shop: res.data });
-      setStep('UPI_STANDEE');
-    } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : 'Save error');
+      setErrMsg(err instanceof Error ? err.message : 'Voice setup fail hua — Edit se save karein.');
     } finally {
       setProcessing(false);
     }
@@ -154,12 +230,13 @@ export const SpokenShopSetupScreen: React.FC<Props> = ({ shop }) => {
     try {
       const scanned = await cameraBridge.scanUpiStandeeFromImage(file);
       if (!scanned) {
-        setErrMsg('QR code saaf nahi dikha — dobara photo lein ya UPI ID type karein.');
+        setErrMsg('QR code saaf nahi dikha — dobara photo lein ya UPI ID likhein.');
         return;
       }
+      Earcons.committed();
       setUpiVpa(scanned.upiVpa);
       setUpiPayee(scanned.payeeName);
-      appStore.showToast('EMERALD', `QR mila: ${scanned.upiVpa}`);
+      appStore.showToast('EMERALD', `Auto-Linked UPI: ${scanned.upiVpa}`);
     } catch {
       setErrMsg('QR scan fail hua.');
     } finally {
@@ -167,122 +244,165 @@ export const SpokenShopSetupScreen: React.FC<Props> = ({ shop }) => {
     }
   };
 
-  const handleCompleteOnboarding = async (skipUpi: boolean) => {
+  const handleLaunchCounter = async () => {
+    const resolvedShopName = shopName.trim() || (shop.shopName !== 'Meri Dukaan' ? shop.shopName : 'Meri Dukaan');
     setProcessing(true);
     setErrMsg(null);
+    stopLiveQrCamera();
     try {
       await apiFetchJson<ShopProfileDto>('/api/onboarding/shop-profile', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          upiVpa: !skipUpi && upiVpa.trim() ? upiVpa.trim() : null,
-          upiPayeeName: !skipUpi && upiPayee.trim() ? upiPayee.trim() : null,
+          shopName: resolvedShopName.length >= 2 ? resolvedShopName : 'Meri Dukaan',
+          tradeCategory,
+          cityLocality: city.trim() || null,
+          upiVpa: upiVpa.trim() || null,
+          upiPayeeName: upiPayee.trim() || resolvedShopName,
           onboardingStep: 'FIRST_MAGIC',
         }),
       });
       await fetchAndHydrateBootstrap((d) => localStore.hydrateFromBootstrap(d));
     } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : 'UPI ID format check karein (e.g. name@okaxis)');
+      setErrMsg(
+        err instanceof Error ? err.message : 'Profile ya UPI ID format check karein (e.g. shop@ybl)'
+      );
     } finally {
       setProcessing(false);
     }
   };
 
+  const tradeCfg = TRADE_VERTICAL_CONFIG[tradeCategory];
+  const isServiceTrade = tradeCfg.primaryVerticalMode === 'SERVICE_JOB_CARDS';
+  const modulePills = isServiceTrade
+    ? ['Voice Billing', '4-Stage Job Cards', 'Parts Stock']
+    : ['Voice Billing', 'Walk & Talk Stock', 'Udhaar Khata'];
+
   return (
-    <div className="min-h-screen bg-[#F6F4EE] text-[#111618] px-4 py-6 max-w-md mx-auto lg:max-w-2xl lg:py-12 flex flex-col justify-between lg:justify-center">
-      <div className="space-y-5 lg:bg-white lg:rounded-3xl lg:p-8 lg:shadow-xl lg:border lg:border-[#D5D0C5]">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <BoloKhataLogo size={32} />
-            <span className="font-bold text-base text-[#111618]">BoloKhata</span>
+    <div className="min-h-screen bg-[#F2F5FA] text-[#0F172A]">
+      <div className="max-w-md mx-auto min-h-screen ambient-mesh-cyan flex flex-col justify-between px-4 py-4 gap-3.5">
+        {/* Top Obsidian AI Voice Capsule */}
+        <header
+          onClick={handlePlayWelcomeVoice}
+          role="button"
+          tabIndex={0}
+          onKeyDown={(e) => e.key === 'Enter' && handlePlayWelcomeVoice()}
+          className="obsidian-glass rounded-full px-4 py-2.5 flex items-center justify-between gap-2 border border-[#CBD5E1]/25 cursor-pointer"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Volume2 className="w-4 h-4 text-[#00E5FF] shrink-0" />
+            <span className="text-[13px] font-medium text-[#F8FAFC] truncate">
+              &ldquo;Namaste! Apni dukaan ka naam aur kaam boliye...&rdquo;
+            </span>
           </div>
-          <span className="px-3 py-1 rounded-full bg-[#E3F7ED] text-[#044B2D] text-xs font-bold">
-            {step === 'VOICE_SHOP' ? 'Step 2 of 3 • Dukaan Setup' : 'Step 3 of 3 • Shop UPI QR'}
-          </span>
-        </div>
+          <div className="flex items-center gap-0.5 shrink-0">
+            <span className="w-1 h-3 bg-[#00E5FF] rounded-full wave-bar" />
+            <span
+              className="w-1 h-5 bg-[#00F5A0] rounded-full wave-bar"
+              style={{ animationDelay: '0.12s' }}
+            />
+            <span
+              className="w-1 h-2.5 bg-[#00E5FF] rounded-full wave-bar"
+              style={{ animationDelay: '0.24s' }}
+            />
+            <span
+              className="w-1 h-4 bg-[#00F5A0] rounded-full wave-bar"
+              style={{ animationDelay: '0.36s' }}
+            />
+          </div>
+        </header>
 
-        {step === 'VOICE_SHOP' ? (
-          <div className="space-y-4">
-            <h1 className="text-2xl font-bold">Apni dukaan ka naam aur kaam boliye</h1>
-            <p className="text-[16px] text-[#3D474D]">
-              Jaise: <em>&ldquo;Meri Ramesh Bike Point hai, bike mechanic, Bengaluru&rdquo;</em> ya{' '}
-              <em>&ldquo;Gupta Kirana Store, Jaipur&rdquo;</em>
-            </p>
-
-            <div className="bg-white rounded-[14px] p-5 shadow-card flex flex-col items-center gap-3">
+        <main className="flex flex-col gap-3 my-auto">
+          {/* Streaming User Voice Transcript Card */}
+          <section className="frosted-alabaster rounded-[24px] p-4 border border-[#DCE4F0] space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <span
+                  className={`w-2 h-2 rounded-full ${
+                    listening ? 'bg-[#FF512F] animate-ping' : 'bg-[#10B981]'
+                  }`}
+                />
+                <span className="text-[11px] font-bold uppercase tracking-wider text-[#047857]">
+                  {processing
+                    ? 'AI Materializing Shop...'
+                    : listening
+                      ? 'Listening Now...'
+                      : 'Live Voice Transcript'}
+                </span>
+              </div>
               <button
                 type="button"
-                disabled={processing}
-                onClick={() => (listening ? void handleStopVoiceSetup() : void handleStartVoiceSetup())}
-                className={`w-20 h-20 rounded-full text-white flex items-center justify-center shadow-lg ring-4 ring-orange-100 transition-transform ${
-                  listening ? 'bg-[#DC2626] scale-110' : 'bg-gradient-to-br from-[#F97316] to-[#C2410C] animate-orb-idle'
-                }`}
+                onClick={() => setShowManualSheet(true)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#E8EEF7] border border-[#DCE4F0] text-[11px] font-bold text-[#0F172A]"
               >
-                <BoloKhataMicEmblem size={50} rupeeColor="#EA580C" />
-              </button>
-              <div className="text-sm font-bold text-[#111618]">
-                {processing
-                  ? 'Samajh rahe hain...'
-                  : listening
-                    ? 'Bolte rahiye... Rokne ke liye tap karein'
-                    : 'Mic dabakar boliye (15 sec)'}
-              </div>
-            </div>
-
-            {errMsg && (
-              <div className="p-3 rounded-xl bg-[#FEECEC] text-[#7F1D1D] text-sm font-semibold">
-                {errMsg}
-              </div>
-            )}
-
-            <div className="bg-white rounded-[14px] p-4 shadow-card space-y-3">
-              <div className="flex items-center gap-2 font-bold text-sm text-[#3D474D]">
-                <Store className="w-4 h-4" />
-                <span>Ya Type Karein</span>
-              </div>
-              <input
-                type="text"
-                value={shopName}
-                onChange={(e) => setShopName(e.target.value)}
-                placeholder="Dukaan ka naam (e.g. Ramesh Bike Point)"
-                className="w-full px-3 py-3 rounded-xl border border-[#C9C4B8] text-base font-semibold"
-              />
-              <select
-                value={tradeCategory}
-                onChange={(e) => setTradeCategory(e.target.value as TradeCategory)}
-                className="w-full px-3 py-3 rounded-xl border border-[#C9C4B8] text-base font-semibold bg-white"
-              >
-                {Object.entries(TRADE_VERTICAL_CONFIG).map(([key, cfg]) => (
-                  <option key={key} value={key}>
-                    {cfg.label} ({cfg.primaryVerticalMode === 'SERVICE_JOB_CARDS' ? 'Job Cards + Bills' : 'Stock + Bills'})
-                  </option>
-                ))}
-              </select>
-              <input
-                type="text"
-                value={city}
-                onChange={(e) => setCity(e.target.value)}
-                placeholder="Shahar / Ilaka (Optional)"
-                className="w-full px-3 py-3 rounded-xl border border-[#C9C4B8] text-base"
-              />
-              <button
-                type="button"
-                disabled={processing}
-                onClick={handleSaveShopManual}
-                className="w-full min-h-[50px] rounded-xl bg-[#0A5C36] text-white font-bold text-base flex items-center justify-center gap-2"
-              >
-                <span>Aage Badhein</span>
-                <ArrowRight className="w-5 h-5" />
+                <Pencil className="w-3 h-3 text-[#047857]" />
+                <span>Edit</span>
               </button>
             </div>
-          </div>
-        ) : (
-          <div className="space-y-4">
-            <h1 className="text-2xl font-bold">Counter QR Standee Scan Karein</h1>
-            <p className="text-[16px] text-[#3D474D]">
-              Apne PhonePe / GPay / Paytm standee ki photo lein — WhatsApp bill aur udhaar reminder
-              mein automatic pay link lag jayega.
+            <p className="text-[18px] font-semibold leading-[25px] text-[#0F172A]">
+              {liveTranscript
+                ? `"${liveTranscript}"`
+                : shopName
+                  ? `"${shopName} — ${tradeCfg.label}${city ? `, ${city}` : ''}"`
+                  : '"Meri Ramesh Bike Point hai, two-wheeler mechanic, Bengaluru"'}
             </p>
+          </section>
+
+          {/* Self-Assembling Holographic Shop Identity Card */}
+          <motion.section
+            layout
+            className="obsidian-glass rounded-[24px] p-4 border-2 border-[#00E5FF] text-[#F8FAFC] flex flex-col gap-3"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <BoloKhataLogo size={42} className="border border-white/25 rounded-full" />
+                <div className="min-w-0">
+                  <h1 className="font-display text-[20px] font-bold text-[#F8FAFC] truncate leading-tight">
+                    {shopName || 'Meri Dukaan'}
+                  </h1>
+                  <p className="text-[12px] font-medium text-[#94A3B8] truncate">
+                    {(city || 'Bharat') + ' • ' + tradeCfg.label}
+                  </p>
+                </div>
+              </div>
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#111827] border border-[#00E5FF] text-[11px] font-bold text-[#00E5FF] shrink-0">
+                {isServiceTrade ? (
+                  <Wrench className="w-3 h-3" />
+                ) : (
+                  <Store className="w-3 h-3" />
+                )}
+                <span>{isServiceTrade ? 'Service OS' : 'Retail OS'}</span>
+              </span>
+            </div>
+
+            {/* Staggered Module Pills Snapping ON */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              {modulePills.map((mod, idx) => (
+                <motion.span
+                  key={mod}
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ delay: idx * 0.06 }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#D1FAE5] text-[#064E3B] text-[11px] font-bold"
+                >
+                  <CheckCircle2 className="w-3 h-3" />
+                  <span>{mod}</span>
+                </motion.span>
+              ))}
+            </div>
+          </motion.section>
+
+          {/* Embedded AR Counter UPI QR Scanner Card */}
+          <section className="frosted-alabaster rounded-[24px] p-3.5 border border-[#DCE4F0] flex flex-col gap-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-[#475569]">
+                AR Counter UPI QR Scan
+              </span>
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#D1FAE5] text-[#064E3B] text-[11px] font-bold">
+                <Zap className="w-3 h-3" />
+                <span>Zero Typing</span>
+              </span>
+            </div>
 
             <input
               ref={qrInputRef}
@@ -290,56 +410,182 @@ export const SpokenShopSetupScreen: React.FC<Props> = ({ shop }) => {
               accept="image/*"
               capture="environment"
               className="hidden"
-              onChange={handleScanQrFile}
+              onChange={(e) => void handleScanQrFile(e)}
             />
 
-            <button
-              type="button"
-              disabled={processing}
-              onClick={() => qrInputRef.current?.click()}
-              className="w-full min-h-[60px] rounded-[14px] bg-[#E3F7ED] border-2 border-[#066E43] text-[#044B2D] font-bold text-lg flex items-center justify-center gap-2.5"
-            >
-              <QrCode className="w-6 h-6" />
-              <span>{processing ? 'QR Padh rahe hain...' : 'Shop QR Scan Karein'}</span>
-            </button>
+            <div className="relative rounded-[18px] overflow-hidden border-2 border-[#00E5FF] h-40 bg-[#080C14]">
+              {liveQrActive ? (
+                <video
+                  ref={videoRef}
+                  playsInline
+                  muted
+                  autoPlay
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                <div className="w-full h-full flex flex-col items-center justify-center gap-2 px-4 text-center bg-[radial-gradient(circle_at_50%_50%,rgba(0,229,255,0.16),rgba(8,12,20,0.96))]">
+                  <QrCode className="w-9 h-9 text-[#00E5FF]" />
+                  <div className="flex items-center gap-2 flex-wrap justify-center">
+                    <button
+                      type="button"
+                      onClick={() => void handleStartLiveQrCamera()}
+                      className="px-3 py-1.5 rounded-full bg-[#047857] text-white text-xs font-bold flex items-center gap-1 cursor-pointer"
+                    >
+                      <Camera className="w-3.5 h-3.5" />
+                      <span>Live AR Scan</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => qrInputRef.current?.click()}
+                      className="px-3 py-1.5 rounded-full bg-[#111827] border border-white/20 text-[#F8FAFC] text-xs font-bold flex items-center gap-1 cursor-pointer"
+                    >
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>Photo</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowManualSheet(true)}
+                      className="px-3 py-1.5 rounded-full bg-[#111827] border border-white/20 text-[#94A3B8] text-xs font-bold cursor-pointer"
+                    >
+                      Type UPI
+                    </button>
+                  </div>
+                </div>
+              )}
 
-            {errMsg && (
-              <div className="p-3 rounded-xl bg-[#FEECEC] text-[#7F1D1D] text-sm font-semibold">
-                {errMsg}
+              {/* AR Laser Reticle Overlay */}
+              <div className="absolute inset-2.5 border border-[#00E5FF]/80 rounded-[12px] pointer-events-none flex items-end justify-center p-1.5">
+                <div className="obsidian-glass px-3 py-1 rounded-full flex items-center gap-1.5 pointer-events-auto">
+                  <span
+                    className={`w-2 h-2 rounded-full ${
+                      upiVpa ? 'bg-[#10B981]' : 'bg-[#00E5FF]'
+                    }`}
+                  />
+                  <span className="text-[11px] font-bold text-[#00F5A0] truncate max-w-[230px]">
+                    {upiVpa ? `Auto-Linked UPI: ${upiVpa}` : 'GPay / PhonePe / Paytm Standee'}
+                  </span>
+                  {liveQrActive && (
+                    <button
+                      type="button"
+                      onClick={stopLiveQrCamera}
+                      className="ml-1 text-[#F8FAFC]"
+                      aria-label="Stop QR camera"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
               </div>
-            )}
-
-            <div className="bg-white rounded-[14px] p-4 shadow-card space-y-3">
-              <label className="block text-sm font-bold text-[#3D474D]">
-                Ya UPI ID Seedha Likhein (Optional)
-              </label>
-              <input
-                type="text"
-                value={upiVpa}
-                onChange={(e) => setUpiVpa(e.target.value)}
-                placeholder="rameshbike@ybl"
-                className="w-full px-3 py-3 rounded-xl border border-[#C9C4B8] text-base font-semibold"
-              />
-              <button
-                type="button"
-                disabled={processing}
-                onClick={() => void handleCompleteOnboarding(false)}
-                className="w-full min-h-[52px] rounded-xl bg-[#0A5C36] text-white font-bold text-base flex items-center justify-center gap-2"
-              >
-                <Check className="w-5 h-5" />
-                <span>Save Karein &amp; Shuru Karein</span>
-              </button>
-              <button
-                type="button"
-                disabled={processing}
-                onClick={() => void handleCompleteOnboarding(true)}
-                className="w-full py-2.5 text-sm font-semibold text-[#3D474D] underline"
-              >
-                Baad mein set karunga (Skip)
-              </button>
             </div>
-          </div>
-        )}
+          </section>
+
+          {errMsg && (
+            <div className="p-2.5 rounded-[16px] bg-[#FFE4E6] text-[#881337] text-xs font-bold border border-[#F43F5E]/40">
+              {errMsg}
+            </div>
+          )}
+        </main>
+
+        {/* Bottom 64px Sonic Orb + Launch Shop Counter */}
+        <footer className="flex items-center justify-between gap-3 pt-1">
+          <button
+            type="button"
+            disabled={processing}
+            onClick={() => (listening ? void handleStopVoiceSetup() : void handleStartVoiceSetup())}
+            aria-label="Voice Microphone Setup"
+            className={`w-16 h-16 shrink-0 rounded-full flex items-center justify-center active:scale-95 transition-transform cursor-pointer ${
+              listening
+                ? 'liquid-orb-solar text-[#F8FAFC]'
+                : 'liquid-orb-emerald text-[#080C14] animate-orb-idle'
+            }`}
+          >
+            {listening ? <Square className="w-6 h-6 fill-current" /> : <Mic className="w-7 h-7" />}
+          </button>
+
+          <button
+            type="button"
+            disabled={processing}
+            onClick={() => void handleLaunchCounter()}
+            className="flex-1 min-h-[56px] px-5 rounded-full bg-[#047857] text-white flex items-center justify-center gap-2 shadow-lg active:scale-[0.97] transition-transform disabled:opacity-60 cursor-pointer"
+          >
+            <span className="text-[14px] font-semibold">
+              {processing ? 'Launching...' : 'Launch Shop Counter'}
+            </span>
+            <ArrowRight className="w-4 h-4 text-[#00F5A0]" />
+          </button>
+        </footer>
+
+        {/* Quick Edit / Fallback Sheet */}
+        <AnimatePresence>
+          {showManualSheet && (
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="fixed inset-0 z-50 bg-[#080C14]/70 backdrop-blur-xs flex items-end justify-center"
+            >
+              <motion.div
+                initial={{ y: '100%' }}
+                animate={{ y: 0 }}
+                exit={{ y: '100%' }}
+                transition={{ duration: 0.28, ease: [0.2, 0, 0, 1] }}
+                className="w-full max-w-md obsidian-glass rounded-t-[28px] border-t border-[#00E5FF]/50 p-5 text-[#F8FAFC] space-y-3"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="font-display text-lg font-bold">Dukaan Details</span>
+                  <button
+                    type="button"
+                    onClick={() => setShowManualSheet(false)}
+                    className="w-9 h-9 rounded-full bg-[#111827] border border-white/15 flex items-center justify-center"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <input
+                  type="text"
+                  value={shopName}
+                  onChange={(e) => setShopName(e.target.value)}
+                  placeholder="Dukaan ka naam (e.g. Ramesh Bike Point)"
+                  className="w-full px-4 py-3 rounded-full bg-[#111827] border border-white/20 text-sm font-semibold text-[#F8FAFC] outline-none"
+                />
+                <select
+                  value={tradeCategory}
+                  onChange={(e) => setTradeCategory(e.target.value as TradeCategory)}
+                  className="w-full px-4 py-3 rounded-full bg-[#111827] border border-white/20 text-sm font-semibold text-[#F8FAFC] outline-none"
+                >
+                  {Object.entries(TRADE_VERTICAL_CONFIG).map(([key, cfg]) => (
+                    <option key={key} value={key}>
+                      {cfg.label}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="text"
+                  value={city}
+                  onChange={(e) => setCity(e.target.value)}
+                  placeholder="Shahar / Ilaka (Optional)"
+                  className="w-full px-4 py-3 rounded-full bg-[#111827] border border-white/20 text-sm text-[#F8FAFC] outline-none"
+                />
+                <input
+                  type="text"
+                  value={upiVpa}
+                  onChange={(e) => setUpiVpa(e.target.value)}
+                  placeholder="Shop UPI ID (e.g. rameshbike@ybl)"
+                  className="w-full px-4 py-3 rounded-full bg-[#111827] border border-[#00E5FF]/40 text-sm font-semibold text-[#F8FAFC] outline-none"
+                />
+
+                <button
+                  type="button"
+                  onClick={() => setShowManualSheet(false)}
+                  className="w-full min-h-[50px] rounded-full bg-[#047857] text-white font-bold text-sm"
+                >
+                  Done
+                </button>
+              </motion.div>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
     </div>
   );

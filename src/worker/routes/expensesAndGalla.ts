@@ -6,16 +6,22 @@ import {
   UndoReqSchema,
 } from '@shared/contracts';
 import { getCurrentIstDate } from '@shared/istDate';
+import { buildMunimAiBriefingText } from '@shared/munimBriefing';
 import type { HonoAppEnv } from '../env';
 import { sessionAuthMiddleware } from '../middleware/sessionAuth';
+import { ResilientTtsChain } from '../ai/ttsChain';
 import {
   buildCaExportPack,
   computeLiveGallaSummary,
   createExpense,
+  listExpenses,
   reconcileGalla,
   resolveEffectiveGallaDate,
   undoExpense,
 } from '../domain/gallaService';
+import { listShopParties, listTransactions } from '../domain/ledgerService';
+import { listJobCards } from '../domain/jobCardService';
+import { listInventoryAndStaging } from '../domain/inventoryService';
 
 export const expenseRoutes = new Hono<HonoAppEnv>();
 expenseRoutes.use('*', sessionAuthMiddleware);
@@ -110,6 +116,63 @@ gallaRoutes.post('/reconcile', async (c) => {
     requestId: c.get('requestId'),
     serverTimeMs: Date.now(),
     data: summary,
+  });
+});
+
+gallaRoutes.get('/briefing', async (c) => {
+  const auth = c.get('auth')!;
+  const { effectiveDateIst, isLateNightCarryover } = await resolveEffectiveGallaDate(
+    c.env.DB,
+    auth.shop.id
+  );
+
+  const [galla, txs, exps, parties, jobs, inv] = await Promise.all([
+    computeLiveGallaSummary(c.env.DB, auth.shop.id, effectiveDateIst, isLateNightCarryover),
+    listTransactions({ db: c.env.DB, shopId: auth.shop.id, dateIst: effectiveDateIst, limit: 40 }),
+    listExpenses(c.env.DB, auth.shop.id, effectiveDateIst),
+    listShopParties(c.env.DB, auth.shop.id),
+    listJobCards({ db: c.env.DB, shopId: auth.shop.id }),
+    listInventoryAndStaging({ db: c.env.DB, shopId: auth.shop.id }),
+  ]);
+
+  const totalReceivablePaise = parties.reduce((sum, p) => sum + p.receivablePaise, 0);
+  const lowStockCount = inv.items.filter(
+    (i) => i.trackQuantity && i.currentQtyMilli <= i.lowStockThresholdMilli
+  ).length;
+
+  const spokenText = buildMunimAiBriefingText({
+    locale: auth.shop.preferredLocale,
+    shopName: auth.shop.shopName,
+    galla,
+    billCount: txs.length,
+    expenseCount: exps.length,
+    totalReceivablePaise,
+    openJobCards: jobs,
+    lowStockCount,
+  });
+
+  const tts = new ResilientTtsChain({
+    gcpSpeechServiceAccountJson: c.env.GCP_SPEECH_SERVICE_ACCOUNT_JSON,
+    gcpTtsApiKey: c.env.GCP_TTS_API_KEY,
+    sarvamApiKey: c.env.SARVAM_API_KEY,
+    geminiApiKey: c.env.GEMINI_API_KEY,
+  });
+  const ttsOut = await tts.synthesize({
+    text: spokenText,
+    locale: auth.shop.preferredLocale,
+    suppressAudio: false,
+    maxWords: 80,
+  });
+
+  return c.json({
+    ok: true,
+    requestId: c.get('requestId'),
+    serverTimeMs: Date.now(),
+    data: {
+      spokenText,
+      locale: auth.shop.preferredLocale,
+      tts: ttsOut.payload,
+    },
   });
 });
 

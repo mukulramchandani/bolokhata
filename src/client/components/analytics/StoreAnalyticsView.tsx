@@ -1,23 +1,33 @@
 // src/client/components/analytics/StoreAnalyticsView.tsx
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { PackagePlus, RefreshCw, WifiOff, BarChart3 } from 'lucide-react';
+import {
+  Activity,
+  FileSpreadsheet,
+  Loader2,
+  Mic,
+  ShoppingBag,
+  Sparkles,
+} from 'lucide-react';
 import type {
   AnalyticsRange,
+  CaExportPackDto,
   ItemAnalyticsLens,
   ItemVelocityMetricDto,
   PartiesAgingAnalyticsDto,
   ReorderDraftGroupDto,
   StoreAnalyticsOverviewDto,
 } from '@shared/contracts';
+import { formatInr } from '@shared/currency';
 import { getCurrentIstDate } from '@shared/istDate';
 import { usePlatform } from '../../adapters/PlatformProvider';
+import { useVoiceCapture } from '../../hooks/useVoiceCapture';
 import { apiFetchJson, appStore, useAppState } from '../../state/appStore';
+import { ItemVelocityCard } from './ItemVelocityCard';
 import { QuickCostModal, type QuickCostTarget } from './QuickCostModal';
 import { SalesAndMarginCards } from './SalesAndMarginCards';
-import { ItemVelocityCard } from './ItemVelocityCard';
 import { ServiceJobsAnalyticsCard } from './ServiceJobsAnalyticsCard';
-import { UdhaarAgingCard } from './UdhaarAgingCard';
 import { SupplierReorderSheet } from './SupplierReorderSheet';
+import { UdhaarAgingCard } from './UdhaarAgingCard';
 
 const RANGE_OPTIONS: Array<{ id: AnalyticsRange; label: string }> = [
   { id: 'TODAY', label: 'Aaj' },
@@ -27,17 +37,17 @@ const RANGE_OPTIONS: Array<{ id: AnalyticsRange; label: string }> = [
 ];
 
 export const StoreAnalyticsView: React.FC = () => {
-  const { localStore } = usePlatform();
+  const { localStore, printBridge } = usePlatform();
   const {
     shop,
     analyticsRange,
     analyticsFocus,
     todayTransactions,
-    todayExpenses,
     inventoryItems,
   } = useAppState();
+  const { triggerTapVoice, orbState } = useVoiceCapture();
 
-  const [selectedMonth, setSelectedMonth] = useState(() => getCurrentIstDate().slice(0, 7));
+  const [selectedMonth, setSelectedMonth] = useState<string>(() => getCurrentIstDate().slice(0, 7));
   const [lens, setLens] = useState<ItemAnalyticsLens>('FAST_QTY');
   const [overview, setOverview] = useState<StoreAnalyticsOverviewDto | null>(null);
   const [items, setItems] = useState<ItemVelocityMetricDto[]>([]);
@@ -47,155 +57,213 @@ export const StoreAnalyticsView: React.FC = () => {
   const [loadingOverview, setLoadingOverview] = useState(true);
   const [loadingItems, setLoadingItems] = useState(true);
   const [loadingReorder, setLoadingReorder] = useState(false);
-  const [showingCached, setShowingCached] = useState(false);
 
   const [quickCostTarget, setQuickCostTarget] = useState<QuickCostTarget | null>(null);
   const [showReorderSheet, setShowReorderSheet] = useState(false);
   const [refreshTick, setRefreshTick] = useState(0);
 
   const itemsSectionRef = useRef<HTMLDivElement>(null);
-  const jobsSectionRef = useRef<HTMLDivElement>(null);
   const agingSectionRef = useRef<HTMLDivElement>(null);
-
-  const loadReorderDraft = useCallback(async () => {
-    setLoadingReorder(true);
-    const cacheKey = 'reorder:14';
-    const cached = await localStore.getAnalyticsCache<ReorderDraftGroupDto[]>(cacheKey);
-    if (cached) setReorderGroups(cached);
-    try {
-      const res = await apiFetchJson<ReorderDraftGroupDto[]>(
-        '/api/analytics/reorder-draft?coverDaysTarget=14'
-      );
-      setReorderGroups(res.data);
-      await localStore.putAnalyticsCache(cacheKey, res.data);
-    } catch {
-      if (!cached) {
-        appStore.showToast('AMBER', 'Offline — reorder draft load nahi ho paya.');
-      }
-    } finally {
-      setLoadingReorder(false);
-    }
-  }, [localStore]);
+  const jobsSectionRef = useRef<HTMLDivElement>(null);
 
   const openReorderSheet = useCallback(() => {
     setShowReorderSheet(true);
-    void loadReorderDraft();
-  }, [loadReorderDraft]);
+    setLoadingReorder(true);
+    void apiFetchJson<{ groups: ReorderDraftGroupDto[] }>(
+      '/api/analytics/reorder-draft?coverDaysTarget=14',
+    )
+      .then((res) => {
+        if (res.ok && res.data) {
+          setReorderGroups(res.data.groups);
+        }
+      })
+      .finally(() => setLoadingReorder(false));
+  }, []);
 
-  // Handle voice/navigation deep-link focus
+  // Pre-fetch reorder draft summary silently when viewing insights for Bento 4 dock
+  useEffect(() => {
+    let cancelled = false;
+    void apiFetchJson<{ groups: ReorderDraftGroupDto[] }>(
+      '/api/analytics/reorder-draft?coverDaysTarget=14',
+    ).then((res) => {
+      if (!cancelled && res.ok && res.data) {
+        setReorderGroups(res.data.groups);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [refreshTick]);
+
+  // Honor deep-link focus passed from Voice AI
   useEffect(() => {
     if (!analyticsFocus) return;
     if (analyticsFocus === 'SLOW_DEAD_STOCK') {
       setLens('SLOW_DEAD');
-      window.setTimeout(() => itemsSectionRef.current?.scrollIntoView({ behavior: 'smooth' }), 120);
+      setTimeout(() => itemsSectionRef.current?.scrollIntoView({ behavior: 'smooth' }), 150);
     } else if (analyticsFocus === 'TOP_SELLERS') {
-      setLens('FAST_QTY');
-      window.setTimeout(() => itemsSectionRef.current?.scrollIntoView({ behavior: 'smooth' }), 120);
+      setLens('FAST_REVENUE');
+      setTimeout(() => itemsSectionRef.current?.scrollIntoView({ behavior: 'smooth' }), 150);
     } else if (analyticsFocus === 'REORDER_NEEDED') {
       openReorderSheet();
     } else if (analyticsFocus === 'AGING_UDHAAR') {
-      window.setTimeout(() => agingSectionRef.current?.scrollIntoView({ behavior: 'smooth' }), 120);
+      setTimeout(() => agingSectionRef.current?.scrollIntoView({ behavior: 'smooth' }), 150);
     } else if (analyticsFocus === 'JOB_PERFORMANCE') {
-      window.setTimeout(() => jobsSectionRef.current?.scrollIntoView({ behavior: 'smooth' }), 120);
+      setTimeout(() => jobsSectionRef.current?.scrollIntoView({ behavior: 'smooth' }), 150);
     }
     appStore.setState({ analyticsFocus: null });
   }, [analyticsFocus, openReorderSheet]);
 
-  // Load Overview + Parties Aging (stale-while-revalidate via Dexie analyticsCache)
+  // Load Overview + Udhaar Aging (cached first, then live refresh)
   useEffect(() => {
-    let active = true;
-    const monthSuffix = analyticsRange === 'MONTH' ? `&month=${encodeURIComponent(selectedMonth)}` : '';
+    let cancelled = false;
+    const monthSuffix =
+      analyticsRange === 'MONTH' ? `&month=${encodeURIComponent(selectedMonth)}` : '';
     const ovKey = `overview:${analyticsRange}:${analyticsRange === 'MONTH' ? selectedMonth : 'cur'}`;
     const agingKey = `aging:${analyticsRange}`;
 
-    async function load() {
-      setLoadingOverview(true);
-      const [cachedOv, cachedAging] = await Promise.all([
+    setLoadingOverview(true);
+    void (async () => {
+      const [cachedOv, cachedAg] = await Promise.all([
         localStore.getAnalyticsCache<StoreAnalyticsOverviewDto>(ovKey),
         localStore.getAnalyticsCache<PartiesAgingAnalyticsDto>(agingKey),
       ]);
-      if (active) {
+      if (!cancelled) {
         if (cachedOv) setOverview(cachedOv);
-        if (cachedAging) setAging(cachedAging);
+        if (cachedAg) setAging(cachedAg);
+        if (cachedOv) setLoadingOverview(false);
       }
 
-      try {
-        const [ovRes, agRes] = await Promise.all([
-          apiFetchJson<StoreAnalyticsOverviewDto>(
-            `/api/analytics/overview?range=${analyticsRange}${monthSuffix}`
-          ),
-          apiFetchJson<PartiesAgingAnalyticsDto>(
-            `/api/analytics/parties-aging?range=${analyticsRange}`
-          ),
-        ]);
-        if (!active) return;
+      const [ovRes, agRes] = await Promise.all([
+        apiFetchJson<StoreAnalyticsOverviewDto>(
+          `/api/analytics/overview?range=${analyticsRange}${monthSuffix}`,
+        ),
+        apiFetchJson<PartiesAgingAnalyticsDto>(
+          `/api/analytics/parties-aging?range=${analyticsRange}`,
+        ),
+      ]);
+      if (cancelled) return;
+      if (ovRes.ok && ovRes.data) {
         setOverview(ovRes.data);
-        setAging(agRes.data);
-        setShowingCached(false);
-        await Promise.all([
-          localStore.putAnalyticsCache(ovKey, ovRes.data),
-          localStore.putAnalyticsCache(agingKey, agRes.data),
-        ]);
-      } catch {
-        if (active && (cachedOv || cachedAging)) {
-          setShowingCached(true);
-        }
-      } finally {
-        if (active) setLoadingOverview(false);
+        await localStore.putAnalyticsCache(ovKey, ovRes.data);
       }
-    }
+      if (agRes.ok && agRes.data) {
+        setAging(agRes.data);
+        await localStore.putAnalyticsCache(agingKey, agRes.data);
+      }
+      setLoadingOverview(false);
+    })();
 
-    void load();
     return () => {
-      active = false;
+      cancelled = true;
     };
   }, [
     analyticsRange,
     selectedMonth,
     refreshTick,
     todayTransactions.length,
-    todayExpenses.length,
     inventoryItems.length,
     localStore,
   ]);
 
   // Load Item Velocity for selected lens
   useEffect(() => {
-    let active = true;
+    let cancelled = false;
+    const monthSuffix =
+      analyticsRange === 'MONTH' ? `&month=${encodeURIComponent(selectedMonth)}` : '';
     const itemsKey = `items:${analyticsRange}:${lens}`;
 
-    async function loadItems() {
-      setLoadingItems(true);
+    setLoadingItems(true);
+    void (async () => {
       const cached = await localStore.getAnalyticsCache<ItemVelocityMetricDto[]>(itemsKey);
-      if (active && cached) setItems(cached);
-
-      try {
-        const res = await apiFetchJson<ItemVelocityMetricDto[]>(
-          `/api/analytics/items?range=${analyticsRange}&lens=${lens}`
-        );
-        if (!active) return;
-        setItems(res.data);
-        await localStore.putAnalyticsCache(itemsKey, res.data);
-      } catch {
-        if (active && cached) setShowingCached(true);
-      } finally {
-        if (active) setLoadingItems(false);
+      if (!cancelled && cached) {
+        setItems(cached);
+        setLoadingItems(false);
       }
-    }
+      const res = await apiFetchJson<{ items: ItemVelocityMetricDto[] }>(
+        `/api/analytics/items?range=${analyticsRange}&lens=${lens}${monthSuffix}`,
+      );
+      if (cancelled) return;
+      if (res.ok && res.data) {
+        setItems(res.data.items);
+        await localStore.putAnalyticsCache(itemsKey, res.data.items);
+      }
+      setLoadingItems(false);
+    })();
 
-    void loadItems();
     return () => {
-      active = false;
+      cancelled = true;
     };
-  }, [analyticsRange, lens, refreshTick, todayTransactions.length, inventoryItems.length, localStore]);
+  }, [
+    analyticsRange,
+    selectedMonth,
+    lens,
+    refreshTick,
+    todayTransactions.length,
+    inventoryItems.length,
+    localStore,
+  ]);
 
-  if (!shop) return null;
+  const triggerCaExport = (format: 'XLSX' | 'CSV' | 'PDF') => {
+    const activityId = `ca-export-insights:${format}`;
+    appStore.beginLiveActivity(activityId, `CA ${format} file taiyaar ho rahi hai...`);
+    const today = getCurrentIstDate();
+    const fromIst =
+      analyticsRange === 'MONTH' ? `${selectedMonth}-01` : overview?.fromDateIst ?? `${today.slice(0, 7)}-01`;
+    const toIst = overview?.toDateIst ?? today;
+
+    void apiFetchJson<CaExportPackDto>(`/api/exports/ca-pack?fromIst=${fromIst}&toIst=${toIst}`)
+      .then((res) => printBridge.exportCaPack(res.data, format))
+      .then(() => {
+        appStore.finishLiveActivity(activityId, 'EMERALD', `CA ${format} download shuru!`);
+      })
+      .catch((err) => {
+        appStore.finishLiveActivity(
+          activityId,
+          'CRIMSON',
+          err instanceof Error ? err.message : 'Export failed',
+        );
+      });
+  };
+
+  const totalReorderCost = reorderGroups.reduce((s, g) => s + g.estimatedOrderCostPaise, 0);
+  const totalReorderItems = reorderGroups.reduce((s, g) => s + g.items.length, 0);
 
   return (
-    <div className="space-y-3.5 lg:space-y-5">
-      {/* Range Filter Bar & Reorder Action */}
-      <div className="bg-white rounded-2xl p-2.5 lg:px-4 lg:py-3 shadow-card border border-[#E6E1D5] space-y-2 lg:space-y-0 lg:flex lg:items-center lg:justify-between lg:gap-4">
-        <div className="grid grid-cols-4 gap-1.5 lg:w-[360px] lg:shrink-0">
+    <div className="space-y-3.5">
+      {/* Top Obsidian Voice Analyst Bar */}
+      <button
+        type="button"
+        onClick={() => void triggerTapVoice()}
+        className="w-full obsidian-glass rounded-full px-4 py-3 text-white shadow-lg flex items-center justify-between gap-3 active:scale-[0.98] transition-transform"
+      >
+        <div className="flex items-center gap-2.5 min-w-0">
+          <span
+            className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${
+              orbState.phase === 'LISTENING'
+                ? 'liquid-orb-solar animate-pulse'
+                : 'bg-gradient-to-br from-[#00E5FF] to-[#6366F1]'
+            }`}
+          >
+            <Mic className="w-4 h-4 text-[#080C14]" />
+          </span>
+          <div className="min-w-0 text-left">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-[#00E5FF] flex items-center gap-1">
+              <Sparkles className="w-3 h-3" /> Ask Shop AI Analyst
+            </div>
+            <div className="text-xs text-slate-200 truncate">
+              &ldquo;Is hafte kitna munafa hua ya kya mangwana hai?&rdquo;
+            </div>
+          </div>
+        </div>
+        <span className="px-2.5 py-1 rounded-full bg-white/10 text-[10px] font-bold text-[#00F5A0] shrink-0">
+          Bolein
+        </span>
+      </button>
+
+      {/* 4 Horizon Selector Pills */}
+      <div className="frosted-alabaster rounded-3xl p-2 space-y-2">
+        <div className="grid grid-cols-4 gap-1.5">
           {RANGE_OPTIONS.map((opt) => {
             const active = analyticsRange === opt.id;
             return (
@@ -203,10 +271,10 @@ export const StoreAnalyticsView: React.FC = () => {
                 key={opt.id}
                 type="button"
                 onClick={() => appStore.setState({ analyticsRange: opt.id })}
-                className={`min-h-[42px] rounded-xl text-xs font-extrabold transition-colors ${
+                className={`min-h-[38px] rounded-full text-xs font-bold transition-all ${
                   active
-                    ? 'bg-gradient-to-r from-[#EA580C] to-[#C2410C] text-white shadow-xs'
-                    : 'bg-[#F6F4EE] text-[#3D474D] border border-[#E6E1D5]'
+                    ? 'bg-[#080C14] text-[#00F5A0] shadow-sm'
+                    : 'text-[#475569] hover:text-[#0F172A]'
                 }`}
               >
                 {opt.label}
@@ -216,102 +284,105 @@ export const StoreAnalyticsView: React.FC = () => {
         </div>
 
         {analyticsRange === 'MONTH' && (
-          <div className="flex items-center justify-between gap-2 px-1 pt-0.5">
-            <span className="text-xs font-bold text-[#3D474D]">Mahina Chunein:</span>
-            <input
-              type="month"
-              value={selectedMonth}
-              max={getCurrentIstDate().slice(0, 7)}
-              onChange={(e) => setSelectedMonth(e.target.value)}
-              className="px-2.5 py-1.5 rounded-xl border border-[#C9C4B8] text-xs font-bold text-[#111618] bg-white"
-            />
-          </div>
+          <input
+            type="month"
+            value={selectedMonth}
+            onChange={(e) => setSelectedMonth(e.target.value)}
+            className="w-full px-3.5 py-2 rounded-2xl border border-[#DCE4F0] bg-white text-xs font-bold text-[#0F172A]"
+          />
         )}
-
-        <div className="flex items-center justify-between gap-2 pt-0.5 lg:pt-0 px-0.5 lg:gap-3">
-          <div className="flex items-center gap-1.5 text-xs font-bold text-[#3D474D]">
-            {showingCached ? (
-              <span className="px-2 py-0.5 rounded-full bg-[#FFF2E0] text-[#7A3700] flex items-center gap-1">
-                <WifiOff className="w-3 h-3" />
-                <span>Offline Cached</span>
-              </span>
-            ) : (
-              <span className="flex items-center gap-1 text-[#044B2D]">
-                <BarChart3 className="w-3.5 h-3.5" />
-                <span>Live Store Insights</span>
-              </span>
-            )}
-          </div>
-
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => setRefreshTick((t) => t + 1)}
-              aria-label="Refresh analytics"
-              className="w-9 h-9 rounded-xl bg-[#EFECE4] text-[#3D474D] flex items-center justify-center"
-            >
-              <RefreshCw className={`w-4 h-4 ${loadingOverview ? 'animate-spin' : ''}`} />
-            </button>
-            <button
-              type="button"
-              onClick={openReorderSheet}
-              className="min-h-[38px] px-3 rounded-xl bg-[#0A5C36] text-white font-extrabold text-xs flex items-center gap-1.5"
-            >
-              <PackagePlus className="w-3.5 h-3.5" />
-              <span>Mangwayein</span>
-            </button>
-          </div>
-        </div>
       </div>
 
-      {/* Overview Cards A & B */}
-      {overview ? (
-        <SalesAndMarginCards
-          overview={overview}
-          onOpenQuickCost={(target) => setQuickCostTarget(target)}
-          onOpenReorderSheet={openReorderSheet}
-          onJumpSlowDead={() => {
-            setLens('SLOW_DEAD');
-            itemsSectionRef.current?.scrollIntoView({ behavior: 'smooth' });
-          }}
-        />
-      ) : loadingOverview ? (
-        <div className="bg-white rounded-2xl p-6 shadow-card text-center text-sm font-semibold text-[#3D474D]">
-          Dukaan ka hisaab load ho raha hai...
+      {/* Main Analytics Cards */}
+      {loadingOverview && !overview ? (
+        <div className="frosted-alabaster rounded-3xl p-10 flex flex-col items-center gap-2 text-center">
+          <Loader2 className="w-7 h-7 text-[#047857] animate-spin" />
+          <div className="text-xs font-semibold text-[#5C6B80]">
+            Dukaan ka hisaab-kitaab load ho raha hai...
+          </div>
         </div>
-      ) : null}
-
-      {/* Lower Bento Row: Item Velocity (Left) + Service Jobs & Udhaar Aging (Right) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 lg:gap-5 lg:items-start">
-        {/* Card C: Item Velocity */}
-        <div ref={itemsSectionRef} className={overview?.serviceJobSummary || aging ? 'lg:col-span-7' : 'lg:col-span-12'}>
-          <ItemVelocityCard
-            lens={lens}
-            onChangeLens={setLens}
-            items={items}
-            loading={loadingItems}
+      ) : (
+        overview && (
+          <SalesAndMarginCards
+            overview={overview}
             onOpenQuickCost={(target) => setQuickCostTarget(target)}
             onOpenReorderSheet={openReorderSheet}
+            onJumpSlowDead={() => {
+              setLens('SLOW_DEAD');
+              itemsSectionRef.current?.scrollIntoView({ behavior: 'smooth' });
+            }}
           />
+        )
+      )}
+
+      {/* SKU Velocity Matrix */}
+      <div ref={itemsSectionRef}>
+        <ItemVelocityCard
+          lens={lens}
+          onChangeLens={setLens}
+          items={items}
+          loading={loadingItems}
+          onOpenQuickCost={(target) => setQuickCostTarget(target)}
+          onOpenReorderSheet={openReorderSheet}
+        />
+      </div>
+
+      {/* Optional Service Jobs Telemetry */}
+      {overview?.serviceJobSummary && (
+        <div ref={jobsSectionRef}>
+          <ServiceJobsAnalyticsCard summary={overview.serviceJobSummary} />
+        </div>
+      )}
+
+      {/* Udhaar Aging Card */}
+      {aging && (
+        <div ref={agingSectionRef}>
+          <UdhaarAgingCard aging={aging} />
+        </div>
+      )}
+
+      {/* Bento 4: Obsidian-Emerald 1-Tap AI Supplier Order & CA Pack Dock */}
+      <div className="obsidian-glass rounded-[28px] p-4 text-white shadow-xl space-y-3">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-[#00F5A0] flex items-center gap-1">
+              <Sparkles className="w-3 h-3" /> 1-Tap AI Supplier &amp; CA Dock
+            </div>
+            <h3 className="font-display text-base font-bold mt-0.5">
+              {totalReorderItems > 0
+                ? `${totalReorderItems} Low SKUs (~${formatInr(totalReorderCost)})`
+                : 'Stock Cover & GST Reports Ready'}
+            </h3>
+            <p className="text-[11px] text-slate-300">
+              Supplier WhatsApp draft ya CA audit sheet 1-tap mein bhejein
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={openReorderSheet}
+            className="px-3.5 py-2 rounded-full bg-gradient-to-r from-[#00F5A0] to-[#059669] text-[#080C14] font-bold text-xs flex items-center gap-1.5 shrink-0 active:scale-95 transition-transform"
+          >
+            <ShoppingBag className="w-3.5 h-3.5" /> Reorder
+          </button>
         </div>
 
-        {(overview?.serviceJobSummary || aging) && (
-          <div className="lg:col-span-5 space-y-3.5 lg:space-y-5">
-            {/* Card D: Service Jobs (Trade-Adaptive) */}
-            {overview?.serviceJobSummary && (
-              <div ref={jobsSectionRef}>
-                <ServiceJobsAnalyticsCard summary={overview.serviceJobSummary} />
-              </div>
-            )}
-
-            {/* Card E: Udhaar Aging & Top Customers */}
-            {aging && (
-              <div ref={agingSectionRef}>
-                <UdhaarAgingCard aging={aging} />
-              </div>
-            )}
-          </div>
-        )}
+        <div className="grid grid-cols-3 gap-2 pt-1 border-t border-white/10">
+          {(['XLSX', 'CSV', 'PDF'] as const).map((fmt) => (
+            <button
+              key={fmt}
+              type="button"
+              onClick={() => triggerCaExport(fmt)}
+              className="py-2.5 rounded-full bg-white/10 border border-white/15 text-xs font-bold text-white flex items-center justify-center gap-1.5 hover:bg-white/15 active:scale-95 transition-transform"
+            >
+              {fmt === 'PDF' ? (
+                <Activity className="w-3.5 h-3.5 text-[#00E5FF]" />
+              ) : (
+                <FileSpreadsheet className="w-3.5 h-3.5 text-[#00F5A0]" />
+              )}
+              <span>{fmt}</span>
+            </button>
+          ))}
+        </div>
       </div>
 
       {quickCostTarget && (

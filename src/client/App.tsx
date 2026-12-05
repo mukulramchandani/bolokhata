@@ -1,6 +1,7 @@
 // src/client/App.tsx
 import React, { useEffect, useState } from 'react';
-import { X } from 'lucide-react';
+import { MotionConfig } from 'framer-motion';
+import { Lock, QrCode, X } from 'lucide-react';
 import { Toaster } from 'sonner';
 import type { TransactionCardDto } from '@shared/contracts';
 import { formatInr } from '@shared/currency';
@@ -27,7 +28,7 @@ import { SettingsPrivacyScreen } from './components/settings/SettingsPrivacyScre
 
 const DynamicUpiQrModal: React.FC = () => {
   const { printBridge } = usePlatform();
-  const { activeQrModalUri } = useAppState();
+  const { activeQrModalUri, shop } = useAppState();
   const [svg, setSvg] = useState('');
 
   useEffect(() => {
@@ -35,36 +36,76 @@ const DynamicUpiQrModal: React.FC = () => {
       setSvg('');
       return;
     }
-    void printBridge.generateUpiQrSvg(activeQrModalUri.upiUri).then(setSvg).catch(() => setSvg(''));
+    void printBridge
+      .generateUpiQrSvg(activeQrModalUri.upiUri)
+      .then(setSvg)
+      .catch(() => setSvg(''));
   }, [activeQrModalUri, printBridge]);
 
   if (!activeQrModalUri) return null;
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
-      <div className="bg-white rounded-2xl p-5 max-w-xs w-full text-center space-y-3">
-        <div className="flex items-center justify-between">
-          <span className="font-bold text-sm truncate">{activeQrModalUri.label}</span>
+    <div className="fixed inset-0 z-50 bg-[#080C14]/70 backdrop-blur-xs flex items-end sm:items-center justify-center p-3">
+      <div className="frosted-alabaster rounded-[24px] p-4 max-w-sm w-full border-2 border-[#059669] space-y-3 shadow-2xl">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-[#047857]">
+              Dynamic UPI Pass • Locked
+            </span>
+            <h3 className="font-display text-lg font-bold text-[#0F172A] tabular-inr truncate">
+              {activeQrModalUri.amountPaise > 0
+                ? `${formatInr(activeQrModalUri.amountPaise)} • ${activeQrModalUri.label}`
+                : activeQrModalUri.label}
+            </h3>
+          </div>
           <button
             type="button"
             onClick={() => appStore.setState({ activeQrModalUri: null })}
-            className="p-1"
+            aria-label="Close QR pass"
+            className="w-8 h-8 rounded-full bg-[#E8EEF7] border border-[#DCE4F0] flex items-center justify-center text-[#0F172A] shrink-0 cursor-pointer"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
-        <div className="text-2xl font-extrabold tabular-inr text-[#044B2D]">
-          {formatInr(activeQrModalUri.amountPaise)}
-        </div>
-        {svg && (
-          <div className="mx-auto w-52 h-52" dangerouslySetInnerHTML={{ __html: svg }} />
+
+        {shop?.upiVpa && (
+          <div className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#D1FAE5] text-[#064E3B] text-[11px] font-bold">
+            <Lock className="w-3 h-3" />
+            <span>{shop.upiVpa}</span>
+          </div>
         )}
-        <a
-          href={activeQrModalUri.upiUri}
-          className="block w-full py-3 rounded-xl bg-[#0A5C36] text-white font-bold text-sm"
-        >
-          UPI App Kholein
-        </a>
+
+        <div className="rounded-[20px] bg-[#E8EEF7] border border-[#059669] p-3.5 flex items-center gap-3.5">
+          <div className="w-32 h-32 bg-white rounded-[14px] p-1.5 border-2 border-[#047857] flex items-center justify-center shrink-0">
+            {svg ? (
+              <div
+                className="w-full h-full [&>svg]:w-full [&>svg]:h-full"
+                dangerouslySetInnerHTML={{ __html: svg }}
+              />
+            ) : (
+              <QrCode className="w-12 h-12 text-[#047857]" />
+            )}
+          </div>
+
+          <div className="flex flex-col gap-2 flex-1 min-w-0">
+            <div className="flex flex-wrap gap-1">
+              {['GPay', 'PhonePe', 'Paytm'].map((app) => (
+                <span
+                  key={app}
+                  className="px-2 py-0.5 rounded-full bg-white border border-[#DCE4F0] text-[10px] font-bold text-[#0F172A]"
+                >
+                  {app}
+                </span>
+              ))}
+            </div>
+            <a
+              href={activeQrModalUri.upiUri}
+              className="w-full py-2.5 px-3 rounded-full bg-[#047857] text-white font-bold text-xs text-center shadow-sm active:scale-95 transition-transform"
+            >
+              UPI App Kholein
+            </a>
+          </div>
+        </div>
       </div>
     </div>
   );
@@ -85,7 +126,6 @@ const RootRouter: React.FC = () => {
   useEffect(() => {
     let active = true;
     async function boot() {
-      // 1. Hydrate immediately from Dexie for zero-lag / offline cold start
       const cached = await localStore.getCachedBootstrapSnapshot();
       if (active && cached?.shop) {
         appStore.setState({
@@ -106,7 +146,6 @@ const RootRouter: React.FC = () => {
         appStore.setState({ outboundQueue: q });
       }
 
-      // 2. Refresh live state from Edge Worker
       try {
         const fresh = await fetchAndHydrateBootstrap((d) => localStore.hydrateFromBootstrap(d));
         if (fresh) {
@@ -130,14 +169,18 @@ const RootRouter: React.FC = () => {
   }, [localStore, syncCoordinator]);
 
   if (inAppInfo.isInAppBrowser && !bypassInAppRescue) {
-    return <InAppBrowserRescue info={inAppInfo} onContinueAnyway={() => setBypassInAppRescue(true)} />;
+    return (
+      <InAppBrowserRescue info={inAppInfo} onContinueAnyway={() => setBypassInAppRescue(true)} />
+    );
   }
 
   if (appState.authStatus === 'CHECKING') {
     return (
-      <div className="min-h-screen bg-[#F6F4EE] flex flex-col items-center justify-center gap-3">
-        <BoloKhataLogo size={56} className="animate-pulse shadow-md rounded-[14px]" />
-        <div className="text-sm font-bold text-[#3D474D]">BoloKhata khul raha hai...</div>
+      <div className="min-h-screen bg-[#F2F5FA] ambient-mesh-emerald flex flex-col items-center justify-center gap-3 px-4">
+        <BoloKhataLogo size={64} className="animate-pulse rounded-full shadow-lg" />
+        <div className="font-display text-sm font-bold text-[#475569]">
+          BoloKhata OS khul raha hai...
+        </div>
       </div>
     );
   }
@@ -159,7 +202,6 @@ const RootRouter: React.FC = () => {
     : null;
 
   const isServiceTrade = shop.primaryVerticalMode === 'SERVICE_JOB_CARDS';
-  const effectiveDesktopPartyId = appState.focusedPartyId ?? appState.parties[0]?.id ?? null;
 
   return (
     <VoiceCaptureProvider>
@@ -179,48 +221,18 @@ const RootRouter: React.FC = () => {
         {appState.activeTab === 'SECONDARY' &&
           (isServiceTrade ? <JobCardsScreen /> : <InventoryScreen />)}
 
-        {appState.activeTab === 'KHATA' && (
-          <>
-            {/* Mobile Drill-Down Stack */}
-            <div className="lg:hidden">
-              {appState.focusedPartyId ? (
-                <PartyDetailScreen
-                  partyId={appState.focusedPartyId}
-                  onBack={() => appStore.setState({ focusedPartyId: null })}
-                  onEditTx={(tx) => setManualModalTx({ open: true, tx })}
-                />
-              ) : (
-                <KhataListScreen
-                  onSelectParty={(partyId) => appStore.setState({ focusedPartyId: partyId })}
-                />
-              )}
-            </div>
-
-            {/* Desktop Master-Detail Split Workspace */}
-            <div className="hidden lg:grid lg:grid-cols-12 lg:gap-6 lg:items-start">
-              <div className="lg:col-span-5 xl:col-span-4">
-                <KhataListScreen
-                  selectedPartyId={effectiveDesktopPartyId}
-                  onSelectParty={(partyId) => appStore.setState({ focusedPartyId: partyId })}
-                />
-              </div>
-              <div className="lg:col-span-7 xl:col-span-8 lg:sticky lg:top-20">
-                {effectiveDesktopPartyId ? (
-                  <PartyDetailScreen
-                    partyId={effectiveDesktopPartyId}
-                    embeddedDesktop
-                    onBack={() => appStore.setState({ focusedPartyId: null })}
-                    onEditTx={(tx) => setManualModalTx({ open: true, tx })}
-                  />
-                ) : (
-                  <div className="bg-white rounded-2xl p-10 shadow-card border border-[#E6E1D5] text-center text-sm font-semibold text-[#3D474D]">
-                    Kisi customer ya supplier ko bayein list se chunein ya + Add tap karein.
-                  </div>
-                )}
-              </div>
-            </div>
-          </>
-        )}
+        {appState.activeTab === 'KHATA' &&
+          (appState.focusedPartyId ? (
+            <PartyDetailScreen
+              partyId={appState.focusedPartyId}
+              onBack={() => appStore.setState({ focusedPartyId: null })}
+              onEditTx={(tx) => setManualModalTx({ open: true, tx })}
+            />
+          ) : (
+            <KhataListScreen
+              onSelectParty={(partyId) => appStore.setState({ focusedPartyId: partyId })}
+            />
+          ))}
 
         {appState.activeTab === 'GALLA' && <GallaAndReportsScreen />}
 
@@ -264,18 +276,20 @@ const RootRouter: React.FC = () => {
 };
 
 export const App: React.FC = () => (
-  <PlatformProvider>
-    <Toaster
-      position="top-center"
-      richColors
-      closeButton
-      expand={false}
-      offset={{ top: 10 }}
-      mobileOffset={{ top: 10, left: 12, right: 12 }}
-      toastOptions={{
-        className: 'font-sans text-sm font-bold rounded-2xl shadow-lg',
-      }}
-    />
-    <RootRouter />
-  </PlatformProvider>
+  <MotionConfig reducedMotion="user">
+    <PlatformProvider>
+      <Toaster
+        position="top-center"
+        richColors
+        closeButton
+        expand={false}
+        offset={{ top: 12 }}
+        mobileOffset={{ top: 12, left: 12, right: 12 }}
+        toastOptions={{
+          className: 'font-sans text-xs font-bold rounded-full shadow-lg',
+        }}
+      />
+      <RootRouter />
+    </PlatformProvider>
+  </MotionConfig>
 );

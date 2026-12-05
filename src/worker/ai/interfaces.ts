@@ -70,6 +70,7 @@ export interface ITtsProvider {
     text: string;
     locale: SupportedLocale;
     suppressAudio: boolean;
+    maxWords?: number;
   }): Promise<{ payload: TtsResponsePayload; latencyMs: number }>;
 }
 

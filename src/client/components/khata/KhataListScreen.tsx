@@ -1,22 +1,37 @@
 // src/client/components/khata/KhataListScreen.tsx
+// Screen 6: Unified Udhaar Khata & Duplicate-Safe Smart Party Bento Cards
 import React, { useState } from 'react';
-import { Search, Plus, UserCheck, Clock, X, Phone } from 'lucide-react';
+import {
+  MessageCircle,
+  Mic,
+  Plus,
+  Search,
+  Sparkles,
+  Tag,
+  UserCheck,
+  X,
+  Phone,
+} from 'lucide-react';
 import type { PartySummaryDto } from '@shared/contracts';
 import { formatInr } from '@shared/currency';
 import { generateUlid } from '@shared/ulid';
 import { getCurrentIstDate, formatIstDateDisplay } from '@shared/istDate';
+import { buildUpiUri, buildWhatsAppUdhaarReminder } from '@shared/whatsappTemplates';
 import { usePlatform } from '../../adapters/PlatformProvider';
 import { apiFetchJson, appStore, fetchAndHydrateBootstrap, useAppState } from '../../state/appStore';
+import { useVoiceCapture } from '../../hooks/useVoiceCapture';
 
 interface Props {
   onSelectParty: (partyId: string) => void;
   selectedPartyId?: string | null;
 }
 
-export const KhataListScreen: React.FC<Props> = ({ onSelectParty, selectedPartyId }) => {
-  const { localStore } = usePlatform();
-  const { parties } = useAppState();
-  const [filter, setFilter] = useState<'ALL' | 'LENA' | 'DENA' | 'DUE_TODAY'>('ALL');
+export const KhataListScreen: React.FC<Props> = ({ onSelectParty }) => {
+  const { localStore, shareBridge } = usePlatform();
+  const { parties, shop, totalReceivablePaise } = useAppState();
+  const { triggerTapVoice } = useVoiceCapture();
+
+  const [filter, setFilter] = useState<'ALL' | 'DUE_TODAY' | 'LENA' | 'DENA'>('ALL');
   const [query, setQuery] = useState('');
   const [showAdd, setShowAdd] = useState(false);
   const [displayName, setDisplayName] = useState('');
@@ -25,6 +40,11 @@ export const KhataListScreen: React.FC<Props> = ({ onSelectParty, selectedPartyI
   const [partyType, setPartyType] = useState<'CUSTOMER' | 'SUPPLIER'>('CUSTOMER');
 
   const todayIst = getCurrentIstDate();
+  const totalPayablePaise = parties.reduce((sum, p) => sum + p.payablePaise, 0);
+  const dueTodayCount = parties.filter(
+    (p) => p.receivablePaise > 0 && Boolean(p.nextDueDateIst && p.nextDueDateIst <= todayIst)
+  ).length;
+
   const filtered = parties.filter((p) => {
     if (query.trim()) {
       const q = query.trim().toLowerCase();
@@ -32,8 +52,8 @@ export const KhataListScreen: React.FC<Props> = ({ onSelectParty, selectedPartyI
         return false;
       }
     }
-    if (filter === 'LENA') return p.receivablePaise > 0;
-    if (filter === 'DENA') return p.payablePaise > 0;
+    if (filter === 'LENA') return p.receivablePaise > 0 || p.partyType === 'CUSTOMER';
+    if (filter === 'DENA') return p.payablePaise > 0 || p.partyType === 'SUPPLIER';
     if (filter === 'DUE_TODAY') {
       return p.receivablePaise > 0 && Boolean(p.nextDueDateIst && p.nextDueDateIst <= todayIst);
     }
@@ -45,6 +65,33 @@ export const KhataListScreen: React.FC<Props> = ({ onSelectParty, selectedPartyI
     cleanNewDigits.length === 10
       ? parties.find((p) => p.phoneE164 === `+91${cleanNewDigits}`) ?? null
       : null;
+
+  const handleQuickRemind = (e: React.MouseEvent, party: PartySummaryDto) => {
+    e.stopPropagation();
+    if (!shop) return;
+    if (!party.phoneE164) {
+      onSelectParty(party.id);
+      return;
+    }
+    const upiUri =
+      shop.upiVpa && party.receivablePaise > 0
+        ? buildUpiUri({
+            upiVpa: shop.upiVpa,
+            payeeName: shop.upiPayeeName || shop.shopName,
+            amountPaise: party.receivablePaise,
+            note: `${shop.shopName} Khata`,
+          })
+        : undefined;
+    const msg = buildWhatsAppUdhaarReminder({
+      locale: party.preferredLocale ?? shop.preferredLocale,
+      shopName: shop.shopName,
+      partyName: party.fullLabel,
+      receivablePaise: party.receivablePaise,
+      dueDateIst: party.nextDueDateIst,
+      upiUri,
+    });
+    void shareBridge.openWhatsApp(party.phoneE164, msg);
+  };
 
   const handleCreateParty = (e: React.FormEvent) => {
     e.preventDefault();
@@ -110,175 +157,287 @@ export const KhataListScreen: React.FC<Props> = ({ onSelectParty, selectedPartyI
 
   return (
     <div className="space-y-3">
+      {/* Top Dual Glass Summary: KUL LENA & KUL DENA */}
+      <section className="grid grid-cols-2 gap-2.5">
+        <article className="frosted-alabaster rounded-[24px] p-3.5 border border-[#059669]">
+          <span className="text-[10px] font-bold uppercase tracking-wider text-[#047857]">
+            Kul Lena
+          </span>
+          <p className="font-display text-[24px] font-bold text-[#0F172A] tabular-inr leading-tight mt-0.5">
+            {formatInr(totalReceivablePaise)}
+          </p>
+        </article>
+        <article className="frosted-alabaster rounded-[24px] p-3.5 border border-[#F59E0B]">
+          <span className="text-[10px] font-bold uppercase tracking-wider text-[#78350F]">
+            Kul Dena
+          </span>
+          <p className="font-display text-[24px] font-bold text-[#0F172A] tabular-inr leading-tight mt-0.5">
+            {formatInr(totalPayablePaise)}
+          </p>
+        </article>
+      </section>
+
+      {/* Glowing Voice Command Search Bar + Add Button */}
       <div className="flex items-center gap-2">
-        <div className="relative flex-1">
-          <Search className="w-4 h-4 text-[#3D474D] absolute left-3 top-1/2 -translate-y-1/2" />
+        <div className="flex-1 obsidian-glass rounded-full px-3 py-2 flex items-center gap-2 border border-[#00E5FF]">
+          <button
+            type="button"
+            onClick={() => void triggerTapVoice()}
+            aria-label="Speak Khata query"
+            className="text-[#00E5FF] shrink-0 cursor-pointer"
+          >
+            <Mic className="w-4 h-4" />
+          </button>
           <input
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Naam ya tag khojein (e.g. Raju Plumber)"
-            className="w-full pl-9 pr-3 py-2.5 rounded-xl bg-white border border-[#C9C4B8] text-sm font-medium"
+            placeholder='Speak or search: "Raju Plumber"'
+            className="w-full bg-transparent text-xs font-medium text-[#F8FAFC] placeholder:text-[#94A3B8] outline-none min-w-0"
           />
+          {query ? (
+            <button
+              type="button"
+              onClick={() => setQuery('')}
+              aria-label="Clear search"
+              className="text-[#94A3B8] shrink-0 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          ) : (
+            <Sparkles className="w-3.5 h-3.5 text-[#00F5A0] shrink-0" />
+          )}
         </div>
+
         <button
           type="button"
           onClick={() => setShowAdd(true)}
-          className="min-h-[42px] px-3 rounded-xl bg-[#0A5C36] text-white font-bold text-xs flex items-center gap-1 shrink-0"
+          aria-label="Add new party"
+          className="h-10 px-3.5 rounded-full bg-[#047857] text-white font-bold text-xs flex items-center gap-1 shrink-0 shadow-sm active:scale-95 transition-transform cursor-pointer"
         >
-          <Plus className="w-4 h-4" />
+          <Plus className="w-4 h-4 text-[#00F5A0]" />
           <span>Add</span>
         </button>
       </div>
 
-      {/* Filter Pills */}
-      <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-        {(
-          [
-            ['ALL', 'Sab'],
-            ['LENA', 'Lena (Udhaar)'],
-            ['DENA', 'Dena (Supplier)'],
-            ['DUE_TODAY', 'Due Today'],
-          ] as const
-        ).map(([code, label]) => (
-          <button
-            key={code}
-            type="button"
-            onClick={() => setFilter(code)}
-            className={`px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap border ${
-              filter === code
-                ? 'bg-[#0A5C36] text-white border-[#0A5C36]'
-                : 'bg-white text-[#3D474D] border-[#C9C4B8]'
+      {/* Filter Capsules */}
+      <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+        <button
+          type="button"
+          onClick={() => setFilter('ALL')}
+          className={`px-3 py-1.5 rounded-full text-xs font-bold shrink-0 cursor-pointer ${
+            filter === 'ALL'
+              ? 'bg-[#080C14] text-[#F8FAFC]'
+              : 'bg-white border border-[#DCE4F0] text-[#475569]'
+          }`}
+        >
+          All ({parties.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setFilter('DUE_TODAY')}
+          className={`px-3 py-1.5 rounded-full text-xs font-bold shrink-0 flex items-center gap-1.5 cursor-pointer ${
+            filter === 'DUE_TODAY'
+              ? 'bg-[#881337] text-white'
+              : 'bg-[#FFE4E6] text-[#881337]'
+          }`}
+        >
+          <span
+            className={`w-2 h-2 rounded-full ${
+              filter === 'DUE_TODAY' ? 'bg-white' : 'bg-[#F43F5E]'
             }`}
-          >
-            {label}
-          </button>
-        ))}
+          />
+          <span>Due Today ({dueTodayCount})</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setFilter('LENA')}
+          className={`px-3 py-1.5 rounded-full text-xs font-bold shrink-0 cursor-pointer ${
+            filter === 'LENA'
+              ? 'bg-[#047857] text-white'
+              : 'bg-white border border-[#DCE4F0] text-[#475569]'
+          }`}
+        >
+          Customers
+        </button>
+        <button
+          type="button"
+          onClick={() => setFilter('DENA')}
+          className={`px-3 py-1.5 rounded-full text-xs font-bold shrink-0 cursor-pointer ${
+            filter === 'DENA'
+              ? 'bg-[#78350F] text-white'
+              : 'bg-white border border-[#DCE4F0] text-[#475569]'
+          }`}
+        >
+          Suppliers
+        </button>
       </div>
 
+      {/* Duplicate-Safe Smart Party Bento Cards */}
       {filtered.length === 0 ? (
-        <div className="bg-white rounded-[14px] p-6 shadow-card text-center text-sm text-[#3D474D]">
-          Koi party nahi mili. Voice se bill bolein ya + Add tap karein.
+        <div className="frosted-alabaster rounded-[24px] p-6 border border-[#DCE4F0] text-center space-y-1.5">
+          <Search className="w-6 h-6 text-[#5C6B80] mx-auto" />
+          <p className="text-sm font-semibold text-[#475569]">
+            Koi party nahi mili. Voice se bill bolein ya + Add tap karein.
+          </p>
         </div>
       ) : (
-        <div className="space-y-2">
+        <section className="space-y-2.5">
           {filtered.map((p) => {
-            const isSelectedDesktop = selectedPartyId === p.id;
+            const isDueToday =
+              p.receivablePaise > 0 && Boolean(p.nextDueDateIst && p.nextDueDateIst <= todayIst);
             return (
-            <button
-              key={p.id}
-              type="button"
-              onClick={() => onSelectParty(p.id)}
-              className={`w-full bg-white rounded-[14px] p-3.5 shadow-card text-left flex items-center justify-between gap-2 active:scale-[0.99] transition-colors cursor-pointer ${
-                isSelectedDesktop
-                  ? 'lg:ring-2 lg:ring-[#066E43] lg:bg-[#E3F7ED]/35'
-                  : 'hover:bg-[#FAF9F5]'
-              }`}
-            >
-              <div className="min-w-0 space-y-0.5">
-                <div className="flex items-center gap-1.5 flex-wrap">
-                  <span className="font-bold text-base text-[#111618]">{p.displayName}</span>
-                  {p.disambiguatorTag && (
-                    <span className="px-2 py-0.5 rounded-md bg-[#EFECE4] text-[#3D474D] text-xs font-bold">
-                      {p.disambiguatorTag}
-                    </span>
-                  )}
-                </div>
-                <div className="text-xs text-[#3D474D] flex items-center gap-2">
-                  <span>{p.phoneE164 ?? p.partyType}</span>
-                  {p.nextDueDateIst && p.receivablePaise > 0 && (
-                    <span className="inline-flex items-center gap-0.5 text-[#7A3700] font-semibold">
-                      <Clock className="w-3 h-3" />
-                      Due {formatIstDateDisplay(p.nextDueDateIst)}
-                    </span>
-                  )}
-                </div>
-              </div>
+              <article
+                key={p.id}
+                onClick={() => onSelectParty(p.id)}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => e.key === 'Enter' && onSelectParty(p.id)}
+                className={`frosted-alabaster rounded-[24px] p-3.5 flex items-center justify-between gap-2.5 cursor-pointer active:scale-[0.99] transition-transform ${
+                  isDueToday ? 'border border-[#F43F5E]' : 'border border-[#DCE4F0]'
+                }`}
+              >
+                <div className="flex flex-col gap-1.5 min-w-0">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <h2 className="font-display text-[17px] font-bold text-[#0F172A] truncate">
+                      {p.displayName}
+                    </h2>
+                    {p.disambiguatorTag && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#E8EEF7] border border-[#DCE4F0] text-[11px] font-bold text-[#0F172A]">
+                        <Tag className="w-2.5 h-2.5 text-[#047857]" />
+                        <span>{p.disambiguatorTag}</span>
+                      </span>
+                    )}
+                  </div>
 
-              <div className="text-right shrink-0">
-                {p.receivablePaise > 0 ? (
-                  <div>
-                    <div className="text-lg font-extrabold tabular-inr text-[#7A3700]">
-                      {formatInr(p.receivablePaise)}
-                    </div>
-                    <div className="text-[10px] font-bold uppercase text-[#7A3700]">Lena</div>
-                  </div>
-                ) : p.payablePaise > 0 ? (
-                  <div>
-                    <div className="text-lg font-extrabold tabular-inr text-[#B91C1C]">
+                  {p.receivablePaise > 0 ? (
+                    isDueToday ? (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#FFE4E6] text-[#881337] text-[11px] font-bold w-fit">
+                        <span className="w-1.5 h-1.5 rounded-full bg-[#F43F5E]" />
+                        <span>Due Today</span>
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#FEF3C7] text-[#78350F] text-[11px] font-bold w-fit">
+                        <span className="w-1.5 h-1.5 rounded-full bg-[#F59E0B]" />
+                        <span>
+                          {p.nextDueDateIst
+                            ? `Due ${formatIstDateDisplay(p.nextDueDateIst)}`
+                            : 'Pending Udhaar'}
+                        </span>
+                      </span>
+                    )
+                  ) : p.payablePaise > 0 ? (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#FFE4E6] text-[#881337] text-[11px] font-bold w-fit">
+                      Dena Baaki
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#D1FAE5] text-[#064E3B] text-[11px] font-bold w-fit">
+                      <UserCheck className="w-3 h-3" />
+                      <span>Settled ₹0</span>
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  {p.receivablePaise > 0 ? (
+                    <>
+                      <span
+                        className={`font-display text-[20px] font-bold tabular-inr ${
+                          isDueToday ? 'text-[#881337]' : 'text-[#0F172A]'
+                        }`}
+                      >
+                        {formatInr(p.receivablePaise)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={(e) => handleQuickRemind(e, p)}
+                        aria-label={`Send WhatsApp reminder to ${p.displayName}`}
+                        className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 cursor-pointer active:scale-95 transition-transform ${
+                          isDueToday
+                            ? 'bg-[#047857] text-white'
+                            : 'bg-[#E8EEF7] border border-[#DCE4F0] text-[#047857]'
+                        }`}
+                      >
+                        <MessageCircle className="w-4 h-4" />
+                      </button>
+                    </>
+                  ) : p.payablePaise > 0 ? (
+                    <span className="font-display text-[20px] font-bold tabular-inr text-[#881337]">
                       {formatInr(p.payablePaise)}
-                    </div>
-                    <div className="text-[10px] font-bold uppercase text-[#B91C1C]">Dena</div>
-                  </div>
-                ) : (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#E3F7ED] text-[#044B2D] text-xs font-bold">
-                    <UserCheck className="w-3.5 h-3.5" />
-                    <span>Clear</span>
-                  </span>
-                )}
-              </div>
-            </button>
+                    </span>
+                  ) : null}
+                </div>
+              </article>
             );
           })}
-        </div>
+        </section>
       )}
 
+      {/* Add Party Bottom Sheet */}
       {showAdd && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-end md:items-center justify-center md:p-6">
+        <div className="fixed inset-0 z-50 bg-[#080C14]/70 backdrop-blur-xs flex items-end justify-center">
           <form
             onSubmit={handleCreateParty}
-            className="w-full max-w-md md:max-w-lg bg-white rounded-t-2xl md:rounded-2xl md:shadow-2xl p-4 md:p-6 space-y-3"
+            className="w-full max-w-md frosted-alabaster rounded-t-[28px] border-t border-[#DCE4F0] p-4 pb-[max(env(safe-area-inset-bottom),20px)] space-y-3 shadow-2xl"
           >
+            <div className="w-10 h-1 rounded-full bg-[#CBD5E1] mx-auto" />
             <div className="flex items-center justify-between">
-              <h3 className="text-lg font-bold">Nayi Party Jodein</h3>
-              <button type="button" onClick={() => setShowAdd(false)} className="p-1">
-                <X className="w-5 h-5" />
+              <h3 className="font-display text-lg font-bold text-[#0F172A]">Nayi Party Jodein</h3>
+              <button
+                type="button"
+                onClick={() => setShowAdd(false)}
+                className="w-8 h-8 rounded-full bg-[#E8EEF7] flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
               </button>
             </div>
+
             <div className="grid grid-cols-2 gap-2">
               {(['CUSTOMER', 'SUPPLIER'] as const).map((t) => (
                 <button
                   key={t}
                   type="button"
                   onClick={() => setPartyType(t)}
-                  className={`py-2 rounded-xl text-xs font-bold border ${
+                  className={`py-2.5 rounded-full text-xs font-bold border cursor-pointer ${
                     partyType === t
-                      ? 'bg-[#E3F7ED] border-[#066E43] text-[#044B2D]'
-                      : 'border-[#C9C4B8]'
+                      ? 'bg-[#080C14] border-[#059669] text-[#00F5A0]'
+                      : 'bg-white border-[#DCE4F0] text-[#475569]'
                   }`}
                 >
                   {t === 'CUSTOMER' ? 'Customer (Lena)' : 'Supplier (Dena)'}
                 </button>
               ))}
             </div>
+
             <input
               type="text"
               required
               value={displayName}
               onChange={(e) => setDisplayName(e.target.value)}
               placeholder="Naam (e.g. Raju)"
-              className="w-full px-3 py-2.5 rounded-xl border border-[#C9C4B8] text-sm font-semibold"
+              className="w-full px-4 py-2.5 rounded-full border border-[#DCE4F0] bg-white text-sm font-semibold outline-none"
             />
             <input
               type="text"
               value={tag}
               onChange={(e) => setTag(e.target.value)}
-              placeholder="Pehchaan Tag (e.g. Plumber / Indiranagar)"
-              className="w-full px-3 py-2.5 rounded-xl border border-[#C9C4B8] text-sm"
+              placeholder="Pehchaan Tag (e.g. Plumber • Indiranagar)"
+              className="w-full px-4 py-2.5 rounded-full border border-[#DCE4F0] bg-white text-sm outline-none"
             />
             <div className="relative">
-              <Phone className="w-4 h-4 text-[#3D474D] absolute left-3 top-1/2 -translate-y-1/2" />
+              <Phone className="w-4 h-4 text-[#5C6B80] absolute left-4 top-1/2 -translate-y-1/2" />
               <input
                 type="tel"
                 inputMode="numeric"
                 value={phoneDigits}
                 onChange={(e) => setPhoneDigits(e.target.value.replace(/\D/g, '').slice(0, 10))}
                 placeholder="10-digit WhatsApp Number (Optional)"
-                className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-[#C9C4B8] text-sm tabular-inr"
+                className="w-full pl-10 pr-4 py-2.5 rounded-full border border-[#DCE4F0] bg-white text-sm tabular-inr outline-none"
               />
             </div>
+
             {matchedExistingByPhone && (
-              <div className="p-2.5 rounded-xl bg-[#E3F7ED] border border-[#066E43]/30 text-xs font-bold text-[#044B2D] flex items-center justify-between gap-2">
+              <div className="p-3 rounded-[18px] bg-[#D1FAE5] text-xs font-bold text-[#064E3B] flex items-center justify-between gap-2">
                 <span>Pehle se saved: {matchedExistingByPhone.fullLabel}</span>
                 <button
                   type="button"
@@ -286,15 +445,16 @@ export const KhataListScreen: React.FC<Props> = ({ onSelectParty, selectedPartyI
                     setShowAdd(false);
                     onSelectParty(matchedExistingByPhone.id);
                   }}
-                  className="px-2 py-1 rounded-lg bg-[#0A5C36] text-white"
+                  className="px-3 py-1 rounded-full bg-[#047857] text-white"
                 >
                   Kholein
                 </button>
               </div>
             )}
+
             <button
               type="submit"
-              className="w-full min-h-[48px] rounded-xl bg-[#0A5C36] text-white font-bold text-base"
+              className="w-full min-h-[50px] rounded-full bg-[#047857] text-white font-bold text-sm shadow-lg cursor-pointer"
             >
               {matchedExistingByPhone ? `${matchedExistingByPhone.fullLabel} Kholein` : 'Party Save Karein'}
             </button>

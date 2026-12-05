@@ -75,6 +75,17 @@ export interface EntityUndoWindow {
   totalMs: number;
 }
 
+export interface CrystallizedTurnSummary {
+  voiceTurnId: string;
+  transcript: string;
+  partyLabel: string | null;
+  items: Array<{ label: string; amountPaise: number }>;
+  totalAmountPaise: number;
+  modeLabel: string;
+  tone: 'EMERALD' | 'AMBER';
+  createdAtMs: number;
+}
+
 export interface AppState {
   authStatus: 'CHECKING' | 'UNAUTHENTICATED' | 'AUTHENTICATED';
   activeTab: AppTab;
@@ -106,6 +117,8 @@ export interface AppState {
   liveActivities: LiveActivityItem[];
   latestAnalyticsHighlight: NonNullable<VoiceTurnResponseDto['analyticsHighlightCard']> | null;
   latestAnalyticsHighlightTranscript: string | null;
+  lastVoiceLatencyMs: number | null;
+  lastCrystallizedTurn: CrystallizedTurnSummary | null;
 }
 
 const initialState: AppState = {
@@ -139,6 +152,8 @@ const initialState: AppState = {
   liveActivities: [],
   latestAnalyticsHighlight: null,
   latestAnalyticsHighlightTranscript: null,
+  lastVoiceLatencyMs: null,
+  lastCrystallizedTurn: null,
 };
 
 const activityTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -278,7 +293,9 @@ export const appStore = {
 
     if (out.gateOutcome === 'CLARIFICATION_ASKED' && out.clarificationChips) {
       const existingIdx = state.optimisticVoiceTurns.findIndex(
-        (t) => t.idempotencyKey === idempotencyKey
+        (t) =>
+          t.idempotencyKey === idempotencyKey ||
+          (out.replacesPendingTurnId && t.voiceTurnId === out.replacesPendingTurnId)
       );
       const updatedTurn: OptimisticVoiceTurn = {
         idempotencyKey,
@@ -294,10 +311,12 @@ export const appStore = {
         draftPreview: out.clarificationDraftPreview,
         busyClarifying: false,
       };
-      const nextTurns =
-        existingIdx >= 0
-          ? state.optimisticVoiceTurns.map((t, i) => (i === existingIdx ? updatedTurn : t))
-          : [updatedTurn, ...state.optimisticVoiceTurns];
+      const baseTurns = state.optimisticVoiceTurns.filter(
+        (t) =>
+          t.idempotencyKey !== idempotencyKey &&
+          (!out.replacesPendingTurnId || t.voiceTurnId !== out.replacesPendingTurnId)
+      );
+      const nextTurns = [updatedTurn, ...baseTurns];
       state = { ...state, optimisticVoiceTurns: nextTurns };
       emit();
       return;
@@ -429,10 +448,40 @@ export const appStore = {
       }
     }
 
+    let nextCrystallized = state.lastCrystallizedTurn;
+    if (out.committedTransaction && out.committedTransaction.status === 'COMMITTED') {
+      const ctx = out.committedTransaction;
+      const modeParts: string[] = [];
+      if (ctx.cashPaidPaise > 0) modeParts.push('CASH');
+      if (ctx.upiPaidPaise > 0) modeParts.push('UPI');
+      if (ctx.udhaarBalancePaise > 0) modeParts.push('UDHAAR');
+      nextCrystallized = {
+        voiceTurnId: out.voiceTurnId,
+        transcript: out.transcript,
+        partyLabel: ctx.partyName,
+        items:
+          ctx.items && ctx.items.length > 0
+            ? ctx.items.slice(0, 4).map((it) => ({
+                label: `${it.itemName} ${it.qtyMilli / 1000}${it.unitLabel}`,
+                amountPaise: it.lineTotalPaise,
+              }))
+            : ctx.itemsSummary
+              ? [{ label: ctx.itemsSummary, amountPaise: ctx.totalAmountPaise }]
+              : [],
+        totalAmountPaise: ctx.totalAmountPaise,
+        modeLabel: modeParts.join(' + ') || 'SAVED',
+        tone: ctx.udhaarBalancePaise > 0 && ctx.cashPaidPaise + ctx.upiPaidPaise === 0 ? 'AMBER' : 'EMERALD',
+        createdAtMs: nowMs,
+      };
+    }
+
     state = {
       ...state,
       optimisticVoiceTurns: state.optimisticVoiceTurns.filter(
-        (t) => t.idempotencyKey !== idempotencyKey && t.voiceTurnId !== out.voiceTurnId
+        (t) =>
+          t.idempotencyKey !== idempotencyKey &&
+          t.voiceTurnId !== out.voiceTurnId &&
+          (!out.replacesPendingTurnId || t.voiceTurnId !== out.replacesPendingTurnId)
       ),
       todayTransactions: nextTx,
       todayExpenses: nextExpenses,
@@ -449,7 +498,13 @@ export const appStore = {
       latestAnalyticsHighlightTranscript: out.analyticsHighlightCard
         ? (out.transcript ?? null)
         : state.latestAnalyticsHighlightTranscript,
+      lastCrystallizedTurn: nextCrystallized,
     };
+    emit();
+  },
+  dismissCrystallizedTurn(): void {
+    if (!state.lastCrystallizedTurn) return;
+    state = { ...state, lastCrystallizedTurn: null };
     emit();
   },
   openAnalyticsInsights(options?: { focus?: AnalyticsFocus | null; range?: AnalyticsRange }): void {

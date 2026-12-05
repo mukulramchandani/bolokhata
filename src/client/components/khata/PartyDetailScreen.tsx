@@ -1,8 +1,18 @@
 // src/client/components/khata/PartyDetailScreen.tsx
+// Screen 6 Expanded Party Polite Reminder Sheet + Statement
 import React, { useEffect, useState } from 'react';
-import { ArrowLeft, MessageCircle, QrCode, X, Phone, Pencil } from 'lucide-react';
-import type { PartySummaryDto, TransactionCardDto } from '@shared/contracts';
+import {
+  ArrowLeft,
+  MessageCircle,
+  Pencil,
+  Phone,
+  QrCode,
+  Send,
+  X,
+} from 'lucide-react';
+import type { PartySummaryDto, SupportedLocale, TransactionCardDto } from '@shared/contracts';
 import { formatInr } from '@shared/currency';
+import { buildWhatsAppUdhaarReminder } from '@shared/whatsappTemplates';
 import { usePlatform } from '../../adapters/PlatformProvider';
 import { apiFetchJson, appStore, useAppState } from '../../state/appStore';
 import { TransactionCard } from '../ledger/TransactionCard';
@@ -15,19 +25,23 @@ interface Props {
   embeddedDesktop?: boolean;
 }
 
-export const PartyDetailScreen: React.FC<Props> = ({
-  partyId,
-  onBack,
-  onEditTx,
-  embeddedDesktop = false,
-}) => {
+const REMINDER_LANG_OPTIONS: Array<{ locale: SupportedLocale; label: string }> = [
+  { locale: 'en-IN', label: 'Hinglish' },
+  { locale: 'hi-IN', label: 'हिंदी' },
+  { locale: 'kn-IN', label: 'ಕನ್ನಡ' },
+  { locale: 'ta-IN', label: 'தமிழ்' },
+  { locale: 'mr-IN', label: 'मराठी' },
+  { locale: 'gu-IN', label: 'ગુજરાતી' },
+];
+
+export const PartyDetailScreen: React.FC<Props> = ({ partyId, onBack, onEditTx }) => {
   const { shareBridge } = usePlatform();
   const { shop, todayTransactions, parties } = useAppState();
   const [party, setParty] = useState<PartySummaryDto | null>(null);
   const [txs, setTxs] = useState<TransactionCardDto[]>([]);
+  const [reminderLocale, setReminderLocale] = useState<SupportedLocale>('hi-IN');
   const [reminderText, setReminderText] = useState('');
   const [upiUri, setUpiUri] = useState<string | null>(null);
-  const [showReminderEditor, setShowReminderEditor] = useState(false);
   const [showMobileSheet, setShowMobileSheet] = useState(false);
   const [proofUrl, setProofUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -44,15 +58,17 @@ export const PartyDetailScreen: React.FC<Props> = ({
         setParty(res.data.party);
         setTxs(res.data.transactions);
         setUpiUri(res.data.upiUri);
+        setReminderLocale(
+          res.data.party.preferredLocale ?? shop?.preferredLocale ?? 'hi-IN'
+        );
         setReminderText(res.data.whatsappReminderText ?? '');
       })
       .catch((err) => {
         appStore.showToast('CRIMSON', err instanceof Error ? err.message : 'Ledger load error');
       })
       .finally(() => setLoading(false));
-  }, [partyId]);
+  }, [partyId, shop?.preferredLocale]);
 
-  // Keep PartyDetailScreen synchronized immediately with optimistic edits/deletes in appStore
   const liveParty = parties.find((p) => p.id === partyId) ?? party;
   const displayedTxs = txs
     .filter((t) => {
@@ -64,133 +80,187 @@ export const PartyDetailScreen: React.FC<Props> = ({
 
   if (!shop) return null;
 
+  const latestProofTx = displayedTxs.find((t) => Boolean(t.proofPhotoUrl)) ?? null;
+
+  const handleSwitchReminderLang = (loc: SupportedLocale) => {
+    setReminderLocale(loc);
+    if (!liveParty || liveParty.receivablePaise <= 0) return;
+    setReminderText(
+      buildWhatsAppUdhaarReminder({
+        locale: loc,
+        shopName: shop.shopName,
+        partyName: liveParty.fullLabel,
+        receivablePaise: liveParty.receivablePaise,
+        dueDateIst: liveParty.nextDueDateIst,
+        upiUri: upiUri ?? undefined,
+      })
+    );
+  };
+
   const handleSendWhatsAppReminder = async () => {
-    if (!party) return;
-    await shareBridge.openWhatsApp(party.phoneE164, reminderText);
-    await apiFetchJson(`/api/parties/${encodeURIComponent(party.id)}/mark-reminded`, {
+    if (!liveParty) return;
+    if (!liveParty.phoneE164) {
+      setShowMobileSheet(true);
+      return;
+    }
+    await shareBridge.openWhatsApp(liveParty.phoneE164, reminderText);
+    await apiFetchJson(`/api/parties/${encodeURIComponent(liveParty.id)}/mark-reminded`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({}),
     }).catch(() => undefined);
-    setShowReminderEditor(false);
   };
 
   return (
     <div className="space-y-3">
-      <div className={embeddedDesktop ? 'flex items-center justify-between lg:hidden' : 'flex items-center justify-between'}>
+      <div className="flex items-center justify-between gap-2">
         <button
           type="button"
           onClick={onBack}
-          className="min-h-[42px] px-2.5 rounded-xl bg-white border border-[#C9C4B8] text-sm font-bold flex items-center gap-1.5"
+          className="px-3.5 py-2 rounded-full bg-white border border-[#DCE4F0] text-xs font-bold text-[#0F172A] flex items-center gap-1.5 shadow-xs cursor-pointer"
         >
           <ArrowLeft className="w-4 h-4" />
           <span>Sab Khata</span>
         </button>
+
+        {upiUri && liveParty && liveParty.receivablePaise > 0 && (
+          <button
+            type="button"
+            onClick={() =>
+              appStore.setState({
+                activeQrModalUri: {
+                  upiUri,
+                  amountPaise: liveParty.receivablePaise,
+                  label: liveParty.fullLabel,
+                },
+              })
+            }
+            className="px-3.5 py-2 rounded-full bg-[#E8EEF7] border border-[#DCE4F0] text-xs font-bold text-[#047857] flex items-center gap-1 cursor-pointer"
+          >
+            <QrCode className="w-3.5 h-3.5" />
+            <span>QR Pass</span>
+          </button>
+        )}
       </div>
 
       {loading || !liveParty ? (
-        <div className="bg-white rounded-[14px] p-6 shadow-card text-center text-sm text-[#3D474D]">
+        <div className="frosted-alabaster rounded-[24px] p-6 border border-[#DCE4F0] text-center text-sm font-semibold text-[#475569]">
           Hisab load ho raha hai...
         </div>
       ) : (
         <>
-          <div className="bg-white rounded-[14px] p-4 shadow-card space-y-3">
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <div className="text-xl font-bold text-[#111618]">{liveParty.fullLabel}</div>
-                <button
-                  type="button"
-                  onClick={() => setShowMobileSheet(true)}
-                  className="mt-0.5 text-xs font-bold text-[#3D474D] flex items-center gap-1 hover:text-[#111618]"
-                >
-                  <Phone className="w-3 h-3" />
-                  <span>{liveParty.phoneE164 ?? '+ Mobile No. jodein'}</span>
-                  <Pencil className="w-3 h-3 text-[#C2410C]" />
-                </button>
-              </div>
-              <div className="text-right">
-                {liveParty.receivablePaise > 0 ? (
-                  <span className="px-2.5 py-1 rounded-lg bg-[#FFF2E0] text-[#7A3700] font-extrabold text-base tabular-inr">
-                    Lena {formatInr(liveParty.receivablePaise)}
-                  </span>
-                ) : liveParty.payablePaise > 0 ? (
-                  <span className="px-2.5 py-1 rounded-lg bg-[#FEECEC] text-[#7F1D1D] font-extrabold text-base tabular-inr">
-                    Dena {formatInr(liveParty.payablePaise)}
-                  </span>
-                ) : (
-                  <span className="px-2.5 py-1 rounded-lg bg-[#E3F7ED] text-[#044B2D] font-bold text-sm">
-                    Hisab Clear
-                  </span>
-                )}
-              </div>
+          {/* Party Header Summary */}
+          <section className="frosted-alabaster rounded-[24px] p-4 border border-[#DCE4F0] flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <h2 className="font-display text-[20px] font-bold text-[#0F172A] truncate">
+                {liveParty.fullLabel}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setShowMobileSheet(true)}
+                className="mt-1 text-xs font-bold text-[#475569] flex items-center gap-1 hover:text-[#0F172A] cursor-pointer"
+              >
+                <Phone className="w-3 h-3 text-[#047857]" />
+                <span>{liveParty.phoneE164 ?? '+ Mobile No. jodein'}</span>
+                <Pencil className="w-3 h-3 text-[#047857]" />
+              </button>
             </div>
 
-            {liveParty.receivablePaise > 0 && (
-              <div className="flex items-center gap-2">
-                {liveParty.phoneE164 ? (
-                  <button
-                    type="button"
-                    onClick={() => setShowReminderEditor((v) => !v)}
-                    className="flex-1 min-h-[46px] rounded-xl bg-[#0A5C36] text-white font-bold text-sm flex items-center justify-center gap-1.5"
-                  >
-                    <MessageCircle className="w-4 h-4" />
-                    <span>Polite WhatsApp Reminder</span>
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setShowMobileSheet(true)}
-                    className="flex-1 min-h-[46px] rounded-xl bg-[#FFF4ED] border border-[#EA580C]/40 text-[#C2410C] font-extrabold text-sm flex items-center justify-center gap-1.5"
-                  >
-                    <Phone className="w-4 h-4" />
-                    <span>WhatsApp ke liye Mobile Jodein</span>
-                  </button>
-                )}
-                {upiUri && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      appStore.setState({
-                        activeQrModalUri: {
-                          upiUri,
-                          amountPaise: liveParty.receivablePaise,
-                          label: liveParty.fullLabel,
-                        },
-                      })
-                    }
-                    className="min-h-[46px] px-3.5 rounded-xl bg-[#EFECE4] border border-[#C9C4B8] font-bold text-sm flex items-center gap-1"
-                  >
-                    <QrCode className="w-4 h-4" />
-                    <span>QR</span>
-                  </button>
-                )}
-              </div>
-            )}
+            <div className="text-right shrink-0">
+              {liveParty.receivablePaise > 0 ? (
+                <span className="inline-flex px-3 py-1 rounded-full bg-[#FEF3C7] text-[#78350F] font-display font-bold text-base tabular-inr">
+                  Lena {formatInr(liveParty.receivablePaise)}
+                </span>
+              ) : liveParty.payablePaise > 0 ? (
+                <span className="inline-flex px-3 py-1 rounded-full bg-[#FFE4E6] text-[#881337] font-display font-bold text-base tabular-inr">
+                  Dena {formatInr(liveParty.payablePaise)}
+                </span>
+              ) : (
+                <span className="inline-flex px-3 py-1 rounded-full bg-[#D1FAE5] text-[#064E3B] font-bold text-xs">
+                  Hisab Clear
+                </span>
+              )}
+            </div>
+          </section>
 
-            {showReminderEditor && (
-              <div className="p-3 rounded-xl bg-[#F6F4EE] border border-[#C9C4B8] space-y-2">
-                <div className="text-xs font-bold text-[#3D474D]">
-                  WhatsApp Message Preview (Editable):
+          {/* Expanded Obsidian Polite Reminder Sheet (Screen 6) */}
+          {liveParty.receivablePaise > 0 && (
+            <section className="obsidian-glass rounded-[24px] p-4 border border-[#059669] text-[#F8FAFC] space-y-3 shadow-xl">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  {latestProofTx?.proofPhotoUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setProofUrl(latestProofTx.proofPhotoUrl!)}
+                      className="shrink-0 cursor-pointer"
+                    >
+                      <img
+                        src={latestProofTx.proofPhotoUrl}
+                        alt="Paper proof"
+                        className="w-11 h-11 rounded-[12px] object-cover border border-[#00E5FF]"
+                      />
+                    </button>
+                  )}
+                  <div className="min-w-0">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-[#00E5FF]">
+                      {latestProofTx?.proofPhotoUrl
+                        ? 'Paper Proof Attached'
+                        : '1-Tap Polite Recovery'}
+                    </span>
+                    <h3 className="text-[15px] font-semibold text-[#F8FAFC] truncate">
+                      Polite Reminder • {liveParty.displayName}
+                    </h3>
+                  </div>
                 </div>
-                <textarea
-                  rows={4}
-                  value={reminderText}
-                  onChange={(e) => setReminderText(e.target.value)}
-                  className="w-full p-2.5 rounded-lg bg-white border border-[#C9C4B8] text-sm"
-                />
-                <button
-                  type="button"
-                  onClick={() => void handleSendWhatsAppReminder()}
-                  className="w-full min-h-[44px] rounded-xl bg-[#066E43] text-white font-bold text-sm"
-                >
-                  WhatsApp par Bhejein
-                </button>
               </div>
-            )}
-          </div>
 
-          <div className="text-xs font-extrabold uppercase tracking-wider text-[#3D474D]">
-            STATEMENT ({displayedTxs.length})
+              {/* Multi-Language Pill Switcher */}
+              <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+                {REMINDER_LANG_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.locale}
+                    type="button"
+                    onClick={() => handleSwitchReminderLang(opt.locale)}
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-bold shrink-0 cursor-pointer ${
+                      reminderLocale === opt.locale
+                        ? 'bg-[#047857] text-white'
+                        : 'bg-[#111827] text-[#94A3B8]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+
+              <textarea
+                rows={3}
+                value={reminderText}
+                onChange={(e) => setReminderText(e.target.value)}
+                className="w-full rounded-[16px] bg-[#111827] border border-[#CBD5E1]/25 p-3 text-xs font-medium text-[#E2E8F0] outline-none"
+              />
+
+              <button
+                type="button"
+                onClick={() => void handleSendWhatsAppReminder()}
+                className="w-full min-h-[48px] rounded-full bg-[#047857] text-white font-bold text-sm flex items-center justify-center gap-2 shadow-lg active:scale-[0.98] transition-transform cursor-pointer"
+              >
+                {liveParty.phoneE164 ? (
+                  <>
+                    <Send className="w-4 h-4 text-[#00F5A0]" />
+                    <span>Send Polite WhatsApp Reminder</span>
+                  </>
+                ) : (
+                  <>
+                    <MessageCircle className="w-4 h-4 text-[#00F5A0]" />
+                    <span>Mobile Number Jodkar Bhejein</span>
+                  </>
+                )}
+              </button>
+            </section>
+          )}
+
+          <div className="font-mono-telemetry text-[11px] font-bold uppercase tracking-wider text-[#5C6B80]">
+            Statement ({displayedTxs.length})
           </div>
           <div className="space-y-2.5">
             {displayedTxs.map((tx) => (
@@ -224,14 +294,14 @@ export const PartyDetailScreen: React.FC<Props> = ({
       )}
 
       {proofUrl && (
-        <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
-          <div className="relative max-w-md md:max-w-xl w-full bg-white rounded-2xl overflow-hidden shadow-2xl">
+        <div className="fixed inset-0 z-50 bg-[#080C14]/85 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="relative max-w-md w-full obsidian-glass rounded-[24px] overflow-hidden border border-[#00E5FF]/50 shadow-2xl">
             <button
               type="button"
               onClick={() => setProofUrl(null)}
-              className="absolute top-2 right-2 w-9 h-9 rounded-full bg-black/70 text-white flex items-center justify-center"
+              className="absolute top-3 right-3 w-9 h-9 rounded-full bg-[#080C14]/80 border border-white/20 text-white flex items-center justify-center cursor-pointer"
             >
-              <X className="w-5 h-5" />
+              <X className="w-4 h-4" />
             </button>
             <img src={proofUrl} alt="Parchi proof" className="w-full max-h-[75vh] object-contain" />
           </div>

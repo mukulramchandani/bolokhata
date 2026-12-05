@@ -1,13 +1,14 @@
 // src/client/components/analytics/SalesAndMarginCards.tsx
-import React, { useState } from 'react';
+import React from 'react';
 import {
-  TrendingUp,
-  TrendingDown,
-  Clock,
-  ShieldCheck,
   AlertTriangle,
-  Plus,
-  PackageOpen,
+  ArrowUpRight,
+  Clock,
+  Flame,
+  IndianRupee,
+  Package,
+  Sparkles,
+  TrendingUp,
 } from 'lucide-react';
 import type { StoreAnalyticsOverviewDto } from '@shared/contracts';
 import { formatInr } from '@shared/currency';
@@ -20,11 +21,7 @@ interface Props {
   onJumpSlowDead: () => void;
 }
 
-function rushWindowDisplay(label: StoreAnalyticsOverviewDto['rushBuckets']['peakWindowLabel']): string {
-  if (label === 'SUBAH') return 'Subah (6am–12pm)';
-  if (label === 'DOPAHAR') return 'Dopahar (12pm–5pm)';
-  return 'Shaam (5pm–11pm)';
-}
+const LED_TOTAL = 24;
 
 export const SalesAndMarginCards: React.FC<Props> = ({
   overview,
@@ -33,335 +30,271 @@ export const SalesAndMarginCards: React.FC<Props> = ({
   onJumpSlowDead,
 }) => {
   const { salesSummary, marginSummary, stockHealthSnapshot, rushBuckets, dailyTrend } = overview;
-  const [selectedDayIdx, setSelectedDayIdx] = useState<number | null>(
-    dailyTrend.length > 0 ? dailyTrend.length - 1 : null
+
+  const realizedPaise = salesSummary.cashInPaise + salesSummary.upiInPaise;
+  const flowDenom = Math.max(1, realizedPaise + salesSummary.newUdhaarPaise);
+  const realizedSegments = Math.min(
+    LED_TOTAL,
+    Math.round((realizedPaise / flowDenom) * LED_TOTAL),
   );
 
-  const totalCollectedFlow = Math.max(
+  const marginPctLabel =
+    marginSummary.verifiedMarginBps > 0
+      ? `${(marginSummary.verifiedMarginBps / 100).toFixed(1)}%`
+      : '—';
+
+  const maxTrendPaise = Math.max(
     1,
-    salesSummary.cashInPaise + salesSummary.upiInPaise + salesSummary.newUdhaarPaise
+    ...dailyTrend.map((d) => Math.max(d.grossSalesPaise, d.realizedCashUpiPaise + d.udhaarPaise)),
   );
-  const cashPct = Math.round((salesSummary.cashInPaise / totalCollectedFlow) * 100);
-  const upiPct = Math.round((salesSummary.upiInPaise / totalCollectedFlow) * 100);
-  const udhaarPct = Math.max(0, 100 - cashPct - upiPct);
 
-  const maxTrendPaise = Math.max(1, ...dailyTrend.map((d) => d.grossSalesPaise));
-  const activeDay =
-    selectedDayIdx !== null && dailyTrend[selectedDayIdx] ? dailyTrend[selectedDayIdx]! : null;
-
-  const totalRushBills =
-    rushBuckets.morningBills + rushBuckets.afternoonBills + rushBuckets.eveningBills;
-  const peakRushBills =
+  const rushTotal = Math.max(
+    1,
+    rushBuckets.morningBills + rushBuckets.afternoonBills + rushBuckets.eveningBills,
+  );
+  const peakHuman =
     rushBuckets.peakWindowLabel === 'SUBAH'
-      ? rushBuckets.morningBills
+      ? 'Subah (Morning)'
       : rushBuckets.peakWindowLabel === 'DOPAHAR'
-        ? rushBuckets.afternoonBills
-        : rushBuckets.eveningBills;
-
-  const marginPctText =
-    marginSummary.costedRevenuePaise > 0
-      ? `${(marginSummary.verifiedMarginBps / 100).toFixed(1).replace(/\.0$/, '')}%`
-      : null;
+        ? 'Dopahar (Noon)'
+        : 'Shaam (Evening Peak)';
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 lg:gap-5 lg:items-start">
-      {/* CARD A: Bikri Aur Paisa (Sales & Realization Hero) */}
-      <section className="lg:col-span-7 bg-white rounded-2xl p-4 lg:p-5 shadow-card border border-[#E6E1D5] space-y-3.5">
+    <div className="space-y-3.5">
+      {/* Bento Hero: Sales + 24-Segment LED Cashflow Gauge */}
+      <div className="frosted-alabaster rounded-[28px] p-4 space-y-3.5">
         <div className="flex items-start justify-between gap-2">
           <div>
-            <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#3D474D]">
-              KUL BIKRI ({overview.fromDateIst === overview.toDateIst ? 'AAJ' : `${overview.fromDateIst.slice(5)} → ${overview.toDateIst.slice(5)}`})
+            <div className="text-[10px] font-bold uppercase tracking-wider text-[#5C6B80]">
+              Kul Bikri (
+              {overview.fromDateIst === overview.toDateIst
+                ? 'AAJ'
+                : `${overview.fromDateIst.slice(5)} → ${overview.toDateIst.slice(5)}`}
+              )
             </div>
-            <div className="text-3xl font-extrabold tabular-inr text-[#111618] mt-0.5 leading-tight">
+            <div className="font-display text-[32px] font-bold leading-tight text-[#0F172A] tabular-nums mt-0.5">
               {formatInr(salesSummary.grossSalesPaise)}
             </div>
-            <div className="text-xs font-semibold text-[#3D474D] mt-0.5 leading-relaxed">
-              {salesSummary.billCount} bills bana
-            </div>
           </div>
 
-          {salesSummary.growthPctPoints !== null && (
-            <span
-              className={`px-2.5 py-1 rounded-full text-xs font-extrabold flex items-center gap-1 shrink-0 ${
-                salesSummary.growthPctPoints >= 0
-                  ? 'bg-[#E3F7ED] text-[#044B2D] border border-[#066E43]/25'
-                  : 'bg-[#FFF2E0] text-[#7A3700] border border-[#B85600]/25'
-              }`}
-            >
-              {salesSummary.growthPctPoints >= 0 ? (
-                <TrendingUp className="w-3.5 h-3.5" />
-              ) : (
-                <TrendingDown className="w-3.5 h-3.5" />
-              )}
-              <span className="tabular-inr">
-                {salesSummary.growthPctPoints >= 0
-                  ? `+${salesSummary.growthPctPoints}%`
-                  : `${salesSummary.growthPctPoints}%`}
+          <div className="flex flex-col items-end gap-1">
+            {salesSummary.growthPctPoints !== null && (
+              <span
+                className={`px-2.5 py-1 rounded-full text-[11px] font-bold flex items-center gap-0.5 ${
+                  salesSummary.growthPctPoints >= 0
+                    ? 'bg-[#D1FAE5] text-[#064E3B]'
+                    : 'bg-[#FFE4E6] text-[#881337]'
+                }`}
+              >
+                <ArrowUpRight className="w-3.5 h-3.5" />
+                {salesSummary.growthPctPoints >= 0 ? '+' : ''}
+                {salesSummary.growthPctPoints}%
               </span>
+            )}
+            <span className="font-mono text-[10px] text-[#5C6B80]">
+              {salesSummary.billCount} BILLS
             </span>
-          )}
-        </div>
-
-        {/* 3-Segment Realization Stacked Pill Bar */}
-        <div className="space-y-2">
-          <div className="h-3.5 w-full rounded-full bg-[#EFECE4] overflow-hidden flex">
-            {salesSummary.cashInPaise > 0 && (
-              <div
-                style={{ width: `${Math.max(4, cashPct)}%` }}
-                className="bg-[#066E43] h-full transition-all"
-                title={`Cash ${cashPct}%`}
-              />
-            )}
-            {salesSummary.upiInPaise > 0 && (
-              <div
-                style={{ width: `${Math.max(4, upiPct)}%` }}
-                className="bg-[#0284C7] h-full transition-all"
-                title={`UPI ${upiPct}%`}
-              />
-            )}
-            {salesSummary.newUdhaarPaise > 0 && (
-              <div
-                style={{ width: `${Math.max(4, udhaarPct)}%` }}
-                className="bg-[#D97706] h-full transition-all"
-                title={`Udhaar ${udhaarPct}%`}
-              />
-            )}
-          </div>
-
-          <div className="grid grid-cols-3 gap-2 text-xs">
-            <div className="p-2 rounded-xl bg-[#E3F7ED]/65 border border-[#066E43]/15">
-              <div className="flex items-center gap-1 text-[#044B2D] font-bold">
-                <span className="w-2 h-2 rounded-full bg-[#066E43] shrink-0" />
-                <span>Cash Mila</span>
-              </div>
-              <div className="text-sm font-extrabold tabular-inr text-[#044B2D] mt-0.5 truncate">
-                {formatInr(salesSummary.cashInPaise)}
-              </div>
-            </div>
-
-            <div className="p-2 rounded-xl bg-[#E0F2FE]/70 border border-[#0284C7]/15">
-              <div className="flex items-center gap-1 text-[#0369A1] font-bold">
-                <span className="w-2 h-2 rounded-full bg-[#0284C7] shrink-0" />
-                <span>UPI Mila</span>
-              </div>
-              <div className="text-sm font-extrabold tabular-inr text-[#0369A1] mt-0.5 truncate">
-                {formatInr(salesSummary.upiInPaise)}
-              </div>
-            </div>
-
-            <div className="p-2 rounded-xl bg-[#FFF2E0]/80 border border-[#D97706]/20">
-              <div className="flex items-center gap-1 text-[#7A3700] font-bold">
-                <span className="w-2 h-2 rounded-full bg-[#D97706] shrink-0" />
-                <span>Naya Udhaar</span>
-              </div>
-              <div className="text-sm font-extrabold tabular-inr text-[#7A3700] mt-0.5 truncate">
-                {formatInr(salesSummary.newUdhaarPaise)}
-              </div>
-            </div>
           </div>
         </div>
 
-        {/* Cash Recovery, Expenses & Net Cash Surplus */}
-        <div className="grid grid-cols-3 gap-2 pt-2 border-t border-[#EFECE4] text-xs">
-          <div>
-            <div className="text-[#3D474D] font-semibold">Vasooli Aaya</div>
-            <div className="font-extrabold tabular-inr text-[#044B2D]">
-              +{formatInr(salesSummary.udhaarRecoveredPaise)}
-            </div>
+        {/* 24-Segment LED Cashflow Gauge */}
+        <div className="rounded-2xl bg-[#080C14] p-3 text-white space-y-2">
+          <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider">
+            <span className="text-[#00F5A0]">
+              Cash + UPI {formatInr(realizedPaise)}
+            </span>
+            <span className="text-[#FF9900]">
+              Udhaar {formatInr(salesSummary.newUdhaarPaise)}
+            </span>
           </div>
-          <div>
-            <div className="text-[#3D474D] font-semibold">Kharcha Hua</div>
-            <div className="font-extrabold tabular-inr text-[#B91C1C]">
-              -{formatInr(salesSummary.expensesPaise)}
-            </div>
+          <div className="grid grid-cols-24 gap-1" style={{ gridTemplateColumns: 'repeat(24, minmax(0, 1fr))' }}>
+            {Array.from({ length: LED_TOTAL }).map((_, idx) => {
+              const isEmpty = salesSummary.grossSalesPaise <= 0;
+              const isRealized = idx < realizedSegments;
+              return (
+                <span
+                  key={idx}
+                  className={`h-3.5 rounded-sm transition-colors ${
+                    isEmpty
+                      ? 'bg-white/10'
+                      : isRealized
+                        ? 'bg-gradient-to-t from-[#059669] to-[#00F5A0] shadow-[0_0_6px_rgba(0,245,160,0.4)]'
+                        : 'bg-gradient-to-t from-[#F59E0B] to-[#FF9900]'
+                  }`}
+                />
+              );
+            })}
           </div>
-          <div className="text-right">
-            <div className="text-[#3D474D] font-semibold">Net Bachat</div>
-            <div
-              className={`font-extrabold tabular-inr ${
-                salesSummary.netCashSurplusPaise >= 0 ? 'text-[#044B2D]' : 'text-[#B91C1C]'
-              }`}
-            >
-              {formatInr(salesSummary.netCashSurplusPaise)}
-            </div>
+          <div className="flex items-center justify-between text-[11px] text-slate-300 tabular-nums">
+            <span>Vasooli +{formatInr(salesSummary.udhaarRecoveredPaise)}</span>
+            <span>Kharcha -{formatInr(salesSummary.expensesPaise)}</span>
+            <span className="font-bold text-[#00F5A0]">
+              Net {formatInr(salesSummary.netCashSurplusPaise)}
+            </span>
           </div>
         </div>
 
-        {/* Pure CSS Daily Bar Series */}
+        {/* 7-Day Glowing Spark-Capsules */}
         {dailyTrend.length > 0 && (
-          <div className="pt-2 border-t border-[#EFECE4] space-y-2">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-bold text-[#3D474D]">Rozana Bikri Trend</span>
-              {activeDay && (
-                <span className="font-extrabold text-[#111618] tabular-inr">
-                  {activeDay.shortLabel}: {formatInr(activeDay.grossSalesPaise)}
-                </span>
-              )}
+          <div className="space-y-1.5 pt-1">
+            <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-[#5C6B80]">
+              <span>Daily Velocity Capsules</span>
+              <span>Realized vs Total</span>
             </div>
-
-            <div className="flex items-end gap-1.5 h-24 overflow-x-auto pb-1">
-              {dailyTrend.map((day, idx) => {
-                const heightPct =
+            <div className="grid grid-cols-7 gap-1.5 items-end pt-1">
+              {dailyTrend.slice(-7).map((day) => {
+                const heightPct = Math.max(
+                  14,
+                  Math.round((day.grossSalesPaise / maxTrendPaise) * 100),
+                );
+                const realizedRatio =
                   day.grossSalesPaise > 0
-                    ? Math.max(12, Math.round((day.grossSalesPaise / maxTrendPaise) * 100))
-                    : 4;
-                const isSelected = selectedDayIdx === idx;
+                    ? Math.round((day.realizedCashUpiPaise / day.grossSalesPaise) * 100)
+                    : 0;
                 return (
-                  <button
-                    key={day.dateIst}
-                    type="button"
-                    onClick={() => setSelectedDayIdx(idx)}
-                    className={`flex-1 min-w-[32px] h-full flex flex-col items-center justify-end gap-1 group rounded-lg px-0.5 py-0.5 transition-colors ${
-                      isSelected ? 'bg-[#FFF4ED]' : ''
-                    }`}
-                  >
-                    <div className="w-full flex-1 flex items-end justify-center">
+                  <div key={day.dateIst} className="flex flex-col items-center gap-1">
+                    <div className="w-full h-16 rounded-full bg-[#E8EEF7] p-0.5 flex items-end justify-center overflow-hidden">
                       <div
                         style={{ height: `${heightPct}%` }}
-                        className={`w-full max-w-[22px] rounded-t-md transition-all ${
-                          day.grossSalesPaise === 0
-                            ? 'bg-[#E6E1D5]'
-                            : isSelected
-                              ? 'bg-gradient-to-t from-[#C2410C] to-[#F97316]'
-                              : 'bg-gradient-to-t from-[#066E43] to-[#10B981]'
-                        }`}
-                      />
+                        className="w-full rounded-full bg-[#F59E0B]/40 flex items-end overflow-hidden"
+                      >
+                        <div
+                          style={{ height: `${realizedRatio}%` }}
+                          className="w-full rounded-full bg-gradient-to-t from-[#047857] to-[#00F5A0]"
+                        />
+                      </div>
                     </div>
-                    <span
-                      className={`text-[10px] leading-none font-bold truncate max-w-full ${
-                        isSelected ? 'text-[#C2410C]' : 'text-[#3D474D]'
-                      }`}
-                    >
+                    <span className="font-mono text-[9px] font-bold text-[#5C6B80]">
                       {day.shortLabel}
                     </span>
-                  </button>
+                  </div>
                 );
               })}
             </div>
           </div>
         )}
+      </div>
 
-        {/* Rush Hour & Stock Health Micro Strip */}
-        <div className="flex flex-wrap items-center gap-2 pt-1">
-          {totalRushBills > 0 && (
-            <div className="px-2.5 py-1.5 rounded-xl bg-[#FFF4ED] border border-[#EA580C]/25 text-xs font-bold text-[#9A3412] flex items-center gap-1.5">
-              <Clock className="w-3.5 h-3.5 text-[#EA580C] shrink-0" />
-              <span>
-                Bheed Samay: {rushWindowDisplay(rushBuckets.peakWindowLabel)} ({peakRushBills} bills)
-              </span>
-            </div>
-          )}
-
-          {(stockHealthSnapshot.lowOrOutCount > 0 || stockHealthSnapshot.fastMoversAtRiskCount > 0) && (
-            <button
-              type="button"
-              onClick={onOpenReorderSheet}
-              className="px-2.5 py-1.5 rounded-xl bg-[#FFF2E0] border border-[#B85600]/30 text-xs font-extrabold text-[#7A3700] flex items-center gap-1"
-            >
-              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-              <span>{stockHealthSnapshot.lowOrOutCount} Low Stock • Mangwayein →</span>
-            </button>
-          )}
-
-          {stockHealthSnapshot.deadStockItemCount > 0 && (
-            <button
-              type="button"
-              onClick={onJumpSlowDead}
-              className="px-2.5 py-1.5 rounded-xl bg-[#EFECE4] border border-[#C9C4B8] text-xs font-bold text-[#3D474D] flex items-center gap-1"
-            >
-              <PackageOpen className="w-3.5 h-3.5 shrink-0" />
-              <span>
-                {stockHealthSnapshot.deadStockItemCount} Dead Stock ({formatInr(stockHealthSnapshot.deadStockCapitalPaise)})
-              </span>
-            </button>
-          )}
-        </div>
-      </section>
-
-      {/* CARD B: Verify Munafa & Cost Coverage */}
-      <section className="lg:col-span-5 bg-white rounded-2xl p-4 lg:p-5 shadow-card border border-[#E6E1D5] space-y-3">
+      {/* Bento 2: Asli Munafa + Missing Cost Bhav Action */}
+      <div className="frosted-alabaster rounded-3xl p-4 space-y-3">
         <div className="flex items-start justify-between gap-2">
-          <div>
-            <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#044B2D] flex items-center gap-1">
-              <ShieldCheck className="w-3.5 h-3.5" />
-              <span>VERIFY MUNAFA (GROSS MARGIN)</span>
+          <div className="flex items-center gap-2">
+            <div className="w-8 h-8 rounded-2xl bg-[#D1FAE5] text-[#064E3B] flex items-center justify-center">
+              <TrendingUp className="w-4 h-4" />
             </div>
-            <div className="text-2xl font-extrabold tabular-inr text-[#044B2D] mt-0.5">
-              {marginSummary.costedRevenuePaise > 0
-                ? formatInr(marginSummary.verifiedGrossProfitPaise)
-                : 'Bhav Daalein'}
+            <div>
+              <div className="text-[10px] font-bold uppercase tracking-wider text-[#5C6B80]">
+                Asli Munafa (Verified Margin)
+              </div>
+              <div className="font-display text-xl font-bold text-[#047857] tabular-nums">
+                {formatInr(marginSummary.verifiedGrossProfitPaise)}
+              </div>
             </div>
           </div>
 
-          {marginPctText && (
-            <span className="px-2.5 py-1 rounded-full bg-[#E3F7ED] border border-[#066E43]/25 text-xs font-extrabold text-[#044B2D] tabular-inr">
-              {marginPctText} Margin
-            </span>
-          )}
+          <span className="px-2.5 py-1 rounded-full bg-[#080C14] text-[#00F5A0] font-mono text-[11px] font-bold">
+            {marginPctLabel} Margin
+          </span>
         </div>
 
-        <div className="space-y-1.5">
-          <div className="flex justify-between text-xs font-semibold text-[#3D474D]">
-            <span>Khareed bhav coverage</span>
-            <span className="tabular-inr font-bold text-[#111618]">
-              {marginSummary.coveragePct}% ({formatInr(marginSummary.costedRevenuePaise)} /{' '}
-              {formatInr(marginSummary.costedRevenuePaise + marginSummary.uncostedRevenuePaise)})
-            </span>
-          </div>
-          <div className="h-2.5 w-full rounded-full bg-[#EFECE4] overflow-hidden">
-            <div
-              style={{ width: `${Math.min(100, Math.max(0, marginSummary.coveragePct))}%` }}
-              className="h-full bg-gradient-to-r from-[#0A5C36] to-[#10B981] rounded-full transition-all"
-            />
-          </div>
+        <div className="h-2 rounded-full bg-[#E8EEF7] overflow-hidden">
+          <div
+            style={{ width: `${Math.min(100, Math.max(4, marginSummary.coveragePct))}%` }}
+            className="h-full rounded-full bg-gradient-to-r from-[#047857] to-[#00E5FF]"
+          />
+        </div>
+        <div className="flex items-center justify-between text-[11px] text-[#5C6B80]">
+          <span>{marginSummary.coveragePct}% bikri ka khareed bhav darj hai</span>
           {marginSummary.uncostedRevenuePaise > 0 && (
-            <p className="text-[11px] text-[#7A3700] font-semibold leading-relaxed">
-              {formatInr(marginSummary.uncostedRevenuePaise)} ki bikri bina purchase rate ke hai — jhootha profit nahi dikhaya gaya.
-            </p>
+            <span className="font-semibold text-[#78350F] tabular-nums">
+              {formatInr(marginSummary.uncostedRevenuePaise)} uncosted
+            </span>
           )}
         </div>
 
-        {/* Actionable Top Uncosted Items List */}
         {marginSummary.topUncostedItems.length > 0 && (
-          <div className="pt-2 border-t border-[#EFECE4] space-y-2">
-            <div className="text-xs font-extrabold text-[#7A3700]">
-              In items ka khareed bhav daalte hi munafa khulega:
+          <div className="rounded-2xl bg-[#FEF3C7]/80 border border-[#F59E0B]/35 p-3 space-y-2">
+            <div className="text-[11px] font-bold text-[#78350F] flex items-center gap-1.5">
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+              <span>In items ka khareed bhav daal kar Asli Munafa unlock karein:</span>
             </div>
-            <div className="space-y-1.5">
-              {marginSummary.topUncostedItems.map((it) => (
-                <div
+            <div className="flex flex-wrap gap-1.5">
+              {marginSummary.topUncostedItems.slice(0, 4).map((it) => (
+                <button
                   key={it.inventoryItemId}
-                  className="p-2.5 rounded-xl bg-[#FFF9F0] border border-[#D97706]/25 flex items-center justify-between gap-2"
+                  type="button"
+                  onClick={() =>
+                    onOpenQuickCost({
+                      inventoryItemId: it.inventoryItemId,
+                      canonicalName: it.canonicalName,
+                      unitLabel: it.unitLabel,
+                      sellingPricePaise: it.sellingPricePaise,
+                    })
+                  }
+                  className="px-3 py-1.5 rounded-full bg-white border border-[#F59E0B]/40 text-[#0F172A] text-[11px] font-bold flex items-center gap-1 active:scale-95 transition-transform"
                 >
-                  <div className="min-w-0">
-                    <div className="text-sm font-bold text-[#111618] truncate">
-                      {it.canonicalName}
-                    </div>
-                    <div className="text-[11px] font-semibold text-[#3D474D] tabular-inr">
-                      Bikri {formatInr(it.periodRevenuePaise)} • Rate {formatInr(it.sellingPricePaise)}/{it.unitLabel}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onOpenQuickCost({
-                        inventoryItemId: it.inventoryItemId,
-                        canonicalName: it.canonicalName,
-                        unitLabel: it.unitLabel,
-                        sellingPricePaise: it.sellingPricePaise,
-                      })
-                    }
-                    className="min-h-[40px] px-3 rounded-xl bg-[#FFF2E0] border border-[#B85600] text-[#7A3700] font-extrabold text-xs flex items-center gap-1 shrink-0"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>₹ Bhav</span>
-                  </button>
-                </div>
+                  <IndianRupee className="w-3 h-3 text-[#047857]" />
+                  <span>{it.canonicalName}</span>
+                </button>
               ))}
             </div>
           </div>
         )}
-      </section>
+      </div>
+
+      {/* Bento 3: Stock Risk & Peak Rush Window */}
+      <div className="grid grid-cols-2 gap-2.5">
+        <button
+          type="button"
+          onClick={onOpenReorderSheet}
+          className="frosted-alabaster rounded-3xl p-3.5 text-left space-y-1 hover:border-[#047857]"
+        >
+          <div className="flex items-center justify-between">
+            <Flame className="w-4 h-4 text-[#FF512F]" />
+            <span className="text-[10px] font-bold uppercase text-[#881337]">Risk</span>
+          </div>
+          <div className="font-display text-lg font-bold text-[#0F172A] tabular-nums">
+            {stockHealthSnapshot.lowOrOutCount} Low SKUs
+          </div>
+          <div className="text-[11px] text-[#047857] font-semibold flex items-center gap-1">
+            <Sparkles className="w-3 h-3" /> Reorder Order Banao →
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={onJumpSlowDead}
+          className="frosted-alabaster rounded-3xl p-3.5 text-left space-y-1 hover:border-[#6366F1]"
+        >
+          <div className="flex items-center justify-between">
+            <Package className="w-4 h-4 text-[#6366F1]" />
+            <span className="text-[10px] font-bold uppercase text-[#5C6B80]">Stuck Cash</span>
+          </div>
+          <div className="font-display text-lg font-bold text-[#0F172A] tabular-nums">
+            {formatInr(stockHealthSnapshot.deadStockCapitalPaise)}
+          </div>
+          <div className="text-[11px] text-[#5C6B80]">
+            {stockHealthSnapshot.deadStockItemCount} dheeme items →
+          </div>
+        </button>
+      </div>
+
+      {/* Rush Hour Peak Capsule */}
+      <div className="frosted-alabaster rounded-3xl px-4 py-3 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <Clock className="w-4 h-4 text-[#006875] shrink-0" />
+          <div className="min-w-0">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-[#5C6B80]">
+              Dukaan Rush Window
+            </div>
+            <div className="text-xs font-bold text-[#0F172A] truncate">{peakHuman}</div>
+          </div>
+        </div>
+        <div className="text-[11px] font-mono text-[#475569] shrink-0">
+          AM {Math.round((rushBuckets.morningBills / rushTotal) * 100)}% • PM{' '}
+          {Math.round((rushBuckets.eveningBills / rushTotal) * 100)}%
+        </div>
+      </div>
     </div>
   );
 };

@@ -337,6 +337,7 @@ export interface TtsResponsePayload {
 
 export interface VoiceTurnResponseDto {
   voiceTurnId: string;
+  replacesPendingTurnId?: string;
   intent: string;
   gateOutcome: 'COMMITTED' | 'STAGED_FOR_VERIFY' | 'CLARIFICATION_ASKED' | 'NOISE_RETRY' | 'QUERY_ANSWERED';
   transcript: string;

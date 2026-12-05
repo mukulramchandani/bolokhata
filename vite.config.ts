@@ -34,6 +34,7 @@ export default defineConfig({
             manualChunks(id) {
               if (!id.includes('node_modules')) return;
               if (id.includes('/react/') || id.includes('/react-dom/')) return 'vendor-react';
+              if (id.includes('/framer-motion/') || id.includes('/motion-')) return 'vendor-motion';
               if (id.includes('/lucide-react/')) return 'vendor-icons';
               if (id.includes('/dexie/') || id.includes('/zod/')) return 'vendor-data';
               if (id.includes('/jsqr/') || id.includes('/qrcode/')) return 'vendor-qr';

@@ -9,14 +9,24 @@ import { Earcons } from '../adapters/media/earconsAndHaptics';
 import { transitionVoiceOrb, type VoiceOrbState } from '../state/voiceOrbMachine';
 import { apiFetchJson, appStore, fetchAndHydrateBootstrap, useAppState } from '../state/appStore';
 
+interface MicTriggerOptions {
+  pendingClarificationTurnId?: string | null;
+}
+
 interface VoiceCaptureContextValue {
   orbState: VoiceOrbState;
   ringScale: number;
   speakingBanner: string | null;
   processingCount: number;
   needsClarifyCount: number;
-  handleMicPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => Promise<void>;
+  handleMicPointerDown: (
+    e: React.PointerEvent<HTMLButtonElement>,
+    opts?: MicTriggerOptions
+  ) => Promise<void>;
   handleMicPointerUp: () => Promise<void>;
+  triggerTapVoice: (opts?: MicTriggerOptions) => Promise<void>;
+  cancelRecording: () => Promise<void>;
+  finishRecording: () => Promise<void>;
 }
 
 const VoiceCaptureContext = createContext<VoiceCaptureContextValue | null>(null);
@@ -31,6 +41,7 @@ export const VoiceCaptureProvider: React.FC<{ children: React.ReactNode }> = ({ 
   const stopAfterStartRef = useRef(false);
   const isStoppingRef = useRef(false);
   const pointerDownAtRef = useRef(0);
+  const pendingClarifyIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     return () => {
@@ -64,6 +75,7 @@ export const VoiceCaptureProvider: React.FC<{ children: React.ReactNode }> = ({ 
     screenContext: 'ONBOARDING' | 'HOME' | 'JOB_CARDS' | 'PARTY_DETAIL' | 'INVENTORY' | 'GALLA';
     focusedPartyId: string | null;
     focusedJobCardId: string | null;
+    pendingClarificationTurnId?: string | null;
   }): Promise<void> => {
     const {
       idempotencyKey,
@@ -74,6 +86,7 @@ export const VoiceCaptureProvider: React.FC<{ children: React.ReactNode }> = ({ 
       screenContext,
       focusedPartyId,
       focusedJobCardId,
+      pendingClarificationTurnId = null,
     } = params;
 
     try {
@@ -90,16 +103,20 @@ export const VoiceCaptureProvider: React.FC<{ children: React.ReactNode }> = ({ 
           activeScreenContext: screenContext,
           focusedPartyId,
           focusedJobCardId,
+          pendingClarificationTurnId,
           offlineReplayed: false,
           deferTts: true,
         })
       );
 
+      const reqStartedAt = performance.now();
       const res = await apiFetchJson<VoiceTurnResponseDto>('/api/voice/turn', {
         method: 'POST',
         headers: { 'Idempotency-Key': idempotencyKey },
         body: fd,
       });
+      const latencyMs = Math.max(100, Math.round(performance.now() - reqStartedAt));
+      appStore.setState({ lastVoiceLatencyMs: latencyMs });
 
       const out = res.data;
       if (out.gateOutcome === 'CLARIFICATION_ASKED') Earcons.clarification();
@@ -206,6 +223,8 @@ export const VoiceCaptureProvider: React.FC<{ children: React.ReactNode }> = ({ 
     const businessDateIst = getCurrentIstDate();
     const recordedAtMs = Date.now();
     const screenCtx = activeScreenContext();
+    const pendingClarifyId = pendingClarifyIdRef.current;
+    pendingClarifyIdRef.current = null;
 
     if (!current.isOnline) {
       Earcons.offlineQueued();
@@ -223,6 +242,7 @@ export const VoiceCaptureProvider: React.FC<{ children: React.ReactNode }> = ({ 
           activeScreenContext: screenCtx,
           focusedPartyId: current.focusedPartyId,
           focusedJobCardId: current.focusedJobCardId,
+          pendingClarificationTurnId: pendingClarifyId,
         },
         optimisticLabel: `Voice (${(clip.durationMs / 1000).toFixed(1)}s) — ${formatIstTimeLabel(recordedAtMs)}`,
         status: 'PENDING',
@@ -251,11 +271,11 @@ export const VoiceCaptureProvider: React.FC<{ children: React.ReactNode }> = ({ 
       screenContext: screenCtx,
       focusedPartyId: current.focusedPartyId,
       focusedJobCardId: current.focusedJobCardId,
+      pendingClarificationTurnId: pendingClarifyId,
     });
   };
 
-  const handleMicPointerDown = async (e: React.PointerEvent<HTMLButtonElement>) => {
-    e.preventDefault();
+  const beginListening = async (opts?: MicTriggerOptions) => {
     audioRecorder.unlockAudioSync();
     audioRecorder.stopTtsPlayback();
     setSpeakingBanner(null);
@@ -274,6 +294,7 @@ export const VoiceCaptureProvider: React.FC<{ children: React.ReactNode }> = ({ 
 
     const nowMs = Date.now();
     pointerDownAtRef.current = nowMs;
+    pendingClarifyIdRef.current = opts?.pendingClarificationTurnId ?? null;
     isListeningRef.current = true;
     isStartingRef.current = true;
     stopAfterStartRef.current = false;
@@ -298,8 +319,45 @@ export const VoiceCaptureProvider: React.FC<{ children: React.ReactNode }> = ({ 
       isStartingRef.current = false;
       stopAfterStartRef.current = false;
       isListeningRef.current = false;
+      pendingClarifyIdRef.current = null;
       dispatch({ type: 'DISMISS' });
       appStore.showToast('CRIMSON', 'Microphone permission chalu karein.');
+    }
+  };
+
+  const handleMicPointerDown = async (
+    e: React.PointerEvent<HTMLButtonElement>,
+    opts?: MicTriggerOptions
+  ) => {
+    e.preventDefault();
+    await beginListening(opts);
+  };
+
+  const triggerTapVoice = async (opts?: MicTriggerOptions) => {
+    await beginListening(opts);
+    dispatch({ type: 'POINTER_UP', nowMs: Date.now() });
+  };
+
+  const cancelRecording = async () => {
+    isStartingRef.current = false;
+    stopAfterStartRef.current = false;
+    isListeningRef.current = false;
+    pendingClarifyIdRef.current = null;
+    try {
+      await audioRecorder.cancelRecording();
+    } catch {
+      // ignore
+    }
+    dispatch({ type: 'DISMISS' });
+  };
+
+  const finishRecording = async () => {
+    if (isStartingRef.current) {
+      stopAfterStartRef.current = true;
+      return;
+    }
+    if (isListeningRef.current) {
+      await submitAudioClip();
     }
   };
 
@@ -339,6 +397,9 @@ export const VoiceCaptureProvider: React.FC<{ children: React.ReactNode }> = ({ 
         needsClarifyCount,
         handleMicPointerDown,
         handleMicPointerUp,
+        triggerTapVoice,
+        cancelRecording,
+        finishRecording,
       }}
     >
       {children}

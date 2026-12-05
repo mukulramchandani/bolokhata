@@ -1,0 +1,500 @@
+// tests/sonicLuminaFeatures.test.ts
+import { beforeAll, describe, expect, it } from 'vitest';
+import { applyD1Migrations, env, SELF, type D1Migration } from 'cloudflare:test';
+import {
+  DPDP_NOTICE_VERSION,
+  getCanonicalDpdpNoticeString,
+  type GallaSummaryDto,
+  type InventoryItemDto,
+  type JobCardDto,
+  type VoiceTurnResponseDto,
+} from '../src/shared/contracts';
+import { getCurrentIstDate } from '../src/shared/istDate';
+import { buildMunimAiBriefingText } from '../src/shared/munimBriefing';
+import { generateUlid } from '../src/shared/ulid';
+import { appStore } from '../src/client/state/appStore';
+import { findPotentialDuplicateSkus } from '../src/client/utils/skuDuplicates';
+import type { IAsrProvider, IMultimodalExtractor, ITtsProvider } from '../src/worker/ai/interfaces';
+import { VoiceTurnOrchestrator } from '../src/worker/domain/voiceOrchestrator';
+
+interface TestEnv {
+  DB: D1Database;
+  MEDIA_BUCKET: R2Bucket;
+  TEST_MIGRATIONS: D1Migration[];
+}
+
+const typedEnv = env as unknown as TestEnv;
+
+async function sha256Hex(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+function extractSessionCookie(res: Response): string {
+  const setCookie = res.headers.get('set-cookie') || '';
+  const match = /((?:__Host-bk_sess|bk_sess_dev)=[^;]+)/.exec(setCookie);
+  if (!match?.[1]) throw new Error(`Missing session cookie: ${setCookie}`);
+  return match[1];
+}
+
+async function apiJson<T>(
+  path: string,
+  opts: { method?: string; cookie?: string; body?: unknown } = {},
+) {
+  const headers: Record<string, string> = {
+    Origin: 'https://bolokhata.in',
+  };
+  if (opts.cookie) headers['Cookie'] = opts.cookie;
+  if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
+
+  const res = await SELF.fetch(`https://bolokhata.in${path}`, {
+    method: opts.method ?? 'GET',
+    headers,
+    body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+  });
+  const json = (await res.json()) as { ok: boolean; data: T };
+  return { status: res.status, res, json };
+}
+
+beforeAll(async () => {
+  await applyD1Migrations(typedEnv.DB, typedEnv.TEST_MIGRATIONS);
+});
+
+describe('Sonic Lumina Features & Enhancements', () => {
+  it('builds grounded Munim-AI daily briefing summaries across Indic & English locales', () => {
+    const sampleGalla: GallaSummaryDto = {
+      businessDateIst: '2026-12-05',
+      openingCashPaise: 200_000,
+      cashSalesInPaise: 450_000,
+      cashUdhaarCollectedPaise: 50_000,
+      cashJobAdvancesInPaise: 0,
+      cashExpensesOutPaise: 25_000,
+      cashSupplierPaidOutPaise: 0,
+      expectedClosingCashPaise: 675_000,
+      actualCountedCashPaise: 675_000,
+      variancePaise: 0,
+      reconciliationStatus: 'MATCHED',
+      upiTotalInPaise: 320_000,
+      newUdhaarGivenPaise: 80_000,
+    };
+
+    const sampleJobs: JobCardDto[] = [
+      {
+        id: 'jc-1',
+        jobCode: 'JC-101',
+        partyId: 'p-1',
+        customerName: 'Ramesh',
+        customerPhoneE164: '+919876543210',
+        subjectDescription: 'Activa',
+        workInstructions: 'Service',
+        status: 'READY',
+        promisedDateIst: null,
+        promisedLabel: null,
+        initialEstimatePaise: 50_000,
+        effectiveTotalPaise: 50_000,
+        advancePaidPaise: 10_000,
+        balanceDuePaise: 40_000,
+        intakePhotoUrl: null,
+        items: [],
+        updatedAtMs: 1,
+        createdAtMs: 1,
+      },
+    ];
+
+    const hiBrief = buildMunimAiBriefingText({
+      locale: 'hi-IN',
+      shopName: 'Shree Ganesh Kirana',
+      galla: sampleGalla,
+      billCount: 14,
+      expenseCount: 1,
+      totalReceivablePaise: 120_000,
+      openJobCards: sampleJobs,
+      lowStockCount: 0,
+    });
+    expect(hiBrief).toContain('Shree Ganesh Kirana');
+    expect(hiBrief).toContain('14 bills');
+    expect(hiBrief).toContain('Galla bilkul match hai');
+    expect(hiBrief).toContain('1 kaam pickup ke liye ready hain');
+
+    const hiLowStockBrief = buildMunimAiBriefingText({
+      locale: 'hi-IN',
+      shopName: 'Shree Ganesh Kirana',
+      galla: sampleGalla,
+      billCount: 14,
+      expenseCount: 1,
+      totalReceivablePaise: 120_000,
+      openJobCards: [],
+      lowStockCount: 3,
+    });
+    expect(hiLowStockBrief).toContain('3 maal kam bacha hai');
+
+    const enBrief = buildMunimAiBriefingText({
+      locale: 'en-IN',
+      shopName: 'City Auto Care',
+      galla: { ...sampleGalla, variancePaise: -20_000, reconciliationStatus: 'MISMATCH_SHORT' },
+      billCount: 6,
+      expenseCount: 0,
+      totalReceivablePaise: 40_000,
+      openJobCards: sampleJobs,
+      lowStockCount: 0,
+    });
+    expect(enBrief).toContain('City Auto Care');
+    expect(enBrief).toContain('Cash is short by');
+    expect(enBrief).toContain('1 jobs are ready');
+  });
+
+  it('detects potential duplicate SKUs for cleanup merge suggestions without false positives', () => {
+    const makeSku = (id: string, canonicalName: string): InventoryItemDto => ({
+      id,
+      canonicalName,
+      normalizedKey: canonicalName.toLowerCase().replace(/[^a-z0-9]/g, ''),
+      aliases: [],
+      unitLabel: 'pcs',
+      sellingPricePaise: 2_800,
+      lastPurchasePricePaise: 2_200,
+      gstRateBps: 0,
+      trackQuantity: true,
+      currentQtyMilli: 12_000,
+      lowStockThresholdMilli: 3_000,
+      shelfPhotoUrl: null,
+      usageFrequency: 4,
+    });
+
+    const pairs = findPotentialDuplicateSkus([
+      makeSku('sku-1', 'Tata Salt 1kg Pack'),
+      makeSku('sku-2', 'Tata Salt Pack'),
+      makeSku('sku-3', 'Parle G Biscuit'),
+    ]);
+
+    expect(pairs).toHaveLength(1);
+    expect([pairs[0]!.source.id, pairs[0]!.target.id].sort()).toEqual(['sku-1', 'sku-2']);
+  });
+
+  it('replaces superseded pending clarification turn in appStore when replacesPendingTurnId arrives', () => {
+    appStore.setState({
+      optimisticVoiceTurns: [],
+      pendingClarificationTurnId: null,
+    });
+
+    const baseMs = Date.now();
+    appStore.addOptimisticVoiceTurn({
+      idempotencyKey: 'pending-1',
+      createdAtMs: baseMs,
+      durationMs: 1800,
+      status: 'PROCESSING',
+      label: 'Bill process...',
+    });
+
+    const initialClarify: VoiceTurnResponseDto = {
+      voiceTurnId: 'vt-pending-1',
+      intent: 'CLARIFY_NEEDED',
+      gateOutcome: 'CLARIFICATION_ASKED',
+      transcript: 'Raju ko 450 diya',
+      confidence: 0.72,
+      tts: {
+        mode: 'CLIENT_SPEECH_SYNTHESIS',
+        provider: 'client-webspeech',
+        locale: 'hi-IN',
+        spokenText: 'Cash ya Udhaar?',
+      },
+      clarificationQuestion: 'Cash ya Udhaar?',
+      clarificationChips: [
+        { label: 'Cash', patchPayload: { field: 'payment_mode', value: 'CASH' } },
+      ],
+      clarificationDraftPreview: {
+        txType: 'SALE_BILL',
+        partyName: 'Raju',
+        totalAmountPaise: 45_000,
+      },
+    };
+    appStore.applyVoiceTurnResolved('pending-1', initialClarify, baseMs + 500);
+    expect(appStore.getState().optimisticVoiceTurns.map((t) => t.voiceTurnId)).toEqual([
+      'vt-pending-1',
+    ]);
+
+    appStore.addOptimisticVoiceTurn({
+      idempotencyKey: 'patch-1',
+      createdAtMs: baseMs + 1000,
+      durationMs: 1200,
+      status: 'PROCESSING',
+      label: 'Patching draft...',
+    });
+
+    const patchedClarify: VoiceTurnResponseDto = {
+      voiceTurnId: 'vt-pending-2',
+      replacesPendingTurnId: 'vt-pending-1',
+      intent: 'CORRECT_LAST',
+      gateOutcome: 'CLARIFICATION_ASKED',
+      transcript: '450 nahi 550 tha',
+      confidence: 0.9,
+      tts: {
+        mode: 'CLIENT_SPEECH_SYNTHESIS',
+        provider: 'client-webspeech',
+        locale: 'hi-IN',
+        spokenText: '550 update kar diya. Cash ya Udhaar?',
+      },
+      clarificationQuestion: 'Cash ya Udhaar?',
+      clarificationChips: [
+        { label: 'Cash', patchPayload: { field: 'payment_mode', value: 'CASH' } },
+      ],
+      clarificationDraftPreview: {
+        txType: 'SALE_BILL',
+        partyName: 'Raju',
+        totalAmountPaise: 55_000,
+      },
+    };
+    appStore.applyVoiceTurnResolved('patch-1', patchedClarify, baseMs + 1600);
+
+    const remaining = appStore.getState().optimisticVoiceTurns;
+    expect(remaining).toHaveLength(1);
+    expect(remaining[0]!.voiceTurnId).toBe('vt-pending-2');
+    expect(remaining[0]!.draftPreview?.totalAmountPaise).toBe(55_000);
+  });
+
+  it('serves GET /api/galla/briefing with live D1 totals and TTS payload', async () => {
+    const guestRes = await apiJson<{ shopId: string }>('/api/auth/guest', {
+      method: 'POST',
+      body: { turnstileToken: 'dev-pass-test', preferredLocale: 'hi-IN' },
+    });
+    expect(guestRes.status).toBe(200);
+    const cookie = extractSessionCookie(guestRes.res);
+
+    const consentHash = await sha256Hex(getCanonicalDpdpNoticeString('hi-IN'));
+    await apiJson('/api/onboarding/consent', {
+      method: 'POST',
+      cookie,
+      body: {
+        noticeVersion: DPDP_NOTICE_VERSION,
+        noticeLocale: 'hi-IN',
+        noticeTextSha256: consentHash,
+        micEphemeralConsented: true,
+        cameraOcrConsented: true,
+        dataRightsAcknowledged: true,
+      },
+    });
+    await apiJson('/api/onboarding/shop-profile', {
+      method: 'PATCH',
+      cookie,
+      body: {
+        shopName: 'Lumina Super Mart',
+        tradeCategory: 'KIRANA_GROCERY',
+      },
+    });
+
+    const todayIst = getCurrentIstDate();
+    const txRes = await apiJson('/api/transactions', {
+      method: 'POST',
+      cookie,
+      body: {
+        idempotencyKey: generateUlid(),
+        txType: 'SALE_BILL',
+        businessDateIst: todayIst,
+        items: [
+          {
+            itemName: 'Aashirvaad Atta',
+            qtyMilli: 1000,
+            unitLabel: 'bag',
+            unitPricePaise: 42_000,
+          },
+        ],
+        totalAmountPaise: 42_000,
+        paymentLegs: [{ paymentMode: 'CASH', amountPaise: 42_000 }],
+      },
+    });
+    expect(txRes.status).toBe(200);
+
+    const briefingRes = await apiJson<{
+      spokenText: string;
+      locale: string;
+      tts: { spokenText: string; mode: string };
+    }>('/api/galla/briefing', { cookie });
+
+    expect(briefingRes.status).toBe(200);
+    expect(briefingRes.json.ok).toBe(true);
+    expect(briefingRes.json.data.locale).toBe('hi-IN');
+    expect(briefingRes.json.data.spokenText).toContain('Lumina Super Mart');
+    expect(briefingRes.json.data.spokenText).toContain('1 bills');
+    expect(briefingRes.json.data.tts.spokenText).toBe(briefingRes.json.data.spokenText);
+  });
+
+  it('patches uncommitted clarification draft via CORRECT_LAST and emits replacesPendingTurnId', async () => {
+    const shopId = generateUlid();
+    const todayIst = getCurrentIstDate();
+    let callNum = 0;
+
+    await typedEnv.DB.prepare(
+      `INSERT INTO shops (id, shop_name, trade_category, primary_vertical_mode, preferred_locale, next_invoice_seq, next_job_seq, created_at_ms, updated_at_ms)
+       VALUES (?1, 'Patch Test Shop', 'GENERAL_RETAIL', 'RETAIL_STOCK', 'hi-IN', 1, 1, ?2, ?2)`,
+    )
+      .bind(shopId, Date.now())
+      .run();
+
+    const mockExtractor: IMultimodalExtractor = {
+      async extractVoiceTurn() {
+        callNum += 1;
+        if (callNum === 1) {
+          return {
+            model: 'gemini-3-flash-preview',
+            latencyMs: 50,
+            result: {
+              detected_locale: 'hi-IN',
+              acoustic_quality: 'CLEAN',
+              raw_transcript: 'Raju ko 450 kaatta diya',
+              intent: 'CLARIFY_NEEDED',
+              intent_confidence: 0.9,
+              amount_confidence: 0.92,
+              party_confidence: 0.9,
+              payment_mode_confidence: 0.3,
+              items: [],
+              explicit_total_inr: 450,
+              payment_splits: [],
+              party_ref: { spoken_name: 'Raju', role: 'CUSTOMER' },
+              expenses: [],
+              clarification_question: 'Cash mila ya Udhaar?',
+              clarification_options: [
+                { label: 'Cash Mila', field: 'payment_mode', value: 'CASH' },
+                { label: 'Udhaar Likho', field: 'payment_mode', value: 'UDHAAR' },
+              ],
+            },
+          };
+        }
+        return {
+          model: 'gemini-3-flash-preview',
+          latencyMs: 45,
+          result: {
+            detected_locale: 'hi-IN',
+            acoustic_quality: 'CLEAN',
+            raw_transcript: '450 nahi 550 tha',
+            intent: 'CORRECT_LAST',
+            intent_confidence: 0.95,
+            amount_confidence: 0.96,
+            party_confidence: 0.9,
+            payment_mode_confidence: 0.4,
+            items: [],
+            explicit_total_inr: 550,
+            payment_splits: [],
+            expenses: [],
+            correction_patch: {
+              field: 'TOTAL_AMOUNT',
+              new_amount_inr: 550,
+            },
+          },
+        };
+      },
+      async reconcileTranscript() {
+        throw new Error('not used');
+      },
+      async extractSnapBill() {
+        throw new Error('not used');
+      },
+    };
+
+    const mockAsr: IAsrProvider = {
+      name: 'gcp-chirp-2',
+      async transcribe() {
+        return null;
+      },
+    };
+    const mockTts: ITtsProvider = {
+      async synthesize({ text, locale }) {
+        return {
+          latencyMs: 3,
+          payload: {
+            mode: 'CLIENT_SPEECH_SYNTHESIS',
+            provider: 'client-webspeech',
+            locale,
+            spokenText: text,
+          },
+        };
+      },
+    };
+
+    const orch = new VoiceTurnOrchestrator({
+      db: typedEnv.DB,
+      mediaBucket: typedEnv.MEDIA_BUCKET,
+      extractor: mockExtractor,
+      primaryAsr: mockAsr,
+      fallbackAsr: mockAsr,
+      tts: mockTts,
+    });
+
+    const auth = {
+      sessionId: generateUlid(),
+      sessionState: 'GUEST_ACTIVE' as const,
+      clientIpHash: 'hash',
+      userAgentShort: 'vitest',
+      shop: {
+        id: shopId,
+        shopName: 'Patch Test Shop',
+        ownerName: null,
+        tradeCategory: 'GENERAL_RETAIL' as const,
+        primaryVerticalMode: 'RETAIL_STOCK' as const,
+        enableJobCards: false,
+        enableInventory: true,
+        preferredLocale: 'hi-IN' as const,
+        cityLocality: null,
+        stateCode: null,
+        isGuest: true,
+        phoneE164: null,
+        upiVpa: null,
+        upiPayeeName: null,
+        gstEnabled: false,
+        gstin: null,
+        defaultGstRateBps: 0 as const,
+        onboardingStep: 'COMPLETED' as const,
+        nextInvoiceSeq: 1,
+        nextJobSeq: 1,
+        voicePipelineFlag: 'SINGLE_HOP_GEMINI' as const,
+      },
+    };
+
+    const first = await orch.processVoiceTurn({
+      auth,
+      meta: {
+        idempotencyKey: generateUlid(),
+        businessDateIst: todayIst,
+        clientRecordedAtMs: Date.now(),
+        audioDurationMs: 1900,
+        audioSnrDb: 18,
+        activeScreenContext: 'HOME',
+        offlineReplayed: false,
+        deferTts: true,
+      },
+      audioBytes: new Uint8Array([1, 2, 3, 4]).buffer,
+      audioMimeType: 'audio/webm',
+    });
+
+    expect(first.response.gateOutcome).toBe('CLARIFICATION_ASKED');
+    expect(first.response.clarificationDraftPreview?.totalAmountPaise).toBe(45_000);
+
+    const second = await orch.processVoiceTurn({
+      auth,
+      meta: {
+        idempotencyKey: generateUlid(),
+        businessDateIst: todayIst,
+        clientRecordedAtMs: Date.now(),
+        audioDurationMs: 1400,
+        audioSnrDb: 18,
+        activeScreenContext: 'HOME',
+        offlineReplayed: false,
+        pendingClarificationTurnId: first.response.voiceTurnId,
+        deferTts: true,
+      },
+      audioBytes: new Uint8Array([5, 6, 7, 8]).buffer,
+      audioMimeType: 'audio/webm',
+    });
+
+    expect(second.response.replacesPendingTurnId).toBe(first.response.voiceTurnId);
+    expect(second.response.gateOutcome).toBe('CLARIFICATION_ASKED');
+    expect(second.response.clarificationDraftPreview?.totalAmountPaise).toBe(55_000);
+
+    const oldRow = await typedEnv.DB.prepare(
+      `SELECT pending_draft_json FROM voice_turns WHERE shop_id = ?1 AND id = ?2`,
+    )
+      .bind(shopId, first.response.voiceTurnId)
+      .first<{ pending_draft_json: string | null }>();
+    expect(oldRow?.pending_draft_json).toBeNull();
+  });
+});

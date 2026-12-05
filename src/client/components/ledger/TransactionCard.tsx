@@ -1,6 +1,6 @@
 // src/client/components/ledger/TransactionCard.tsx
 import React from 'react';
-import { MessageCircle, QrCode, Printer, Pencil, Image as ImageIcon, Phone } from 'lucide-react';
+import { Image as ImageIcon, MessageCircle, Pencil, Phone, Printer, QrCode } from 'lucide-react';
 import type { ShopProfileDto, TransactionCardDto } from '@shared/contracts';
 import { formatInr } from '@shared/currency';
 import { formatIstTimeLabel } from '@shared/istDate';
@@ -19,6 +19,12 @@ interface Props {
   undoRemainingMs?: number;
   undoTotalMs?: number;
   onUndoTx?: () => void;
+}
+
+function getInitials(label: string): string {
+  const parts = label.trim().split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) return `${parts[0]![0]}${parts[1]![0]}`.toUpperCase();
+  return (parts[0] || 'BK').slice(0, 2).toUpperCase();
 }
 
 export const TransactionCard: React.FC<Props> = ({
@@ -114,119 +120,161 @@ export const TransactionCard: React.FC<Props> = ({
   };
 
   const showUndo = typeof undoRemainingMs === 'number' && undoRemainingMs > 0 && Boolean(onUndoTx);
+  const displayName =
+    tx.partyName || (tx.txType === 'SUPPLIER_PURCHASE' ? 'Supplier Bill' : 'Walk-in Cash');
+  const isPureUdhaar = tx.udhaarBalancePaise > 0 && tx.cashPaidPaise + tx.upiPaidPaise === 0;
+  const sourceLabel =
+    tx.sourceChannel === 'VOICE'
+      ? 'Voice'
+      : tx.sourceChannel === 'PHOTO_PLUS_BOLO' || tx.sourceChannel === 'SNAP_TO_KHATA'
+        ? 'AR Parchi'
+        : tx.sourceChannel === 'JOB_CARD'
+          ? 'Job Card'
+          : 'Manual';
 
   return (
     <article
-      className={`bg-white rounded-[14px] p-3.5 shadow-card space-y-2.5 ${
-        showUndo ? 'border-l-4 border-l-[#066E43]' : ''
+      className={`frosted-alabaster rounded-[24px] p-3.5 space-y-2.5 transition-colors ${
+        showUndo ? 'border-2 border-[#059669]' : 'border border-[#DCE4F0]'
       }`}
     >
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <div className="flex items-center gap-1.5 flex-wrap">
-            <span className="font-bold text-[17px] text-[#111618] truncate">
-              {tx.partyName || (tx.txType === 'SUPPLIER_PURCHASE' ? 'Supplier Bill' : 'Walk-in Cash')}
+      <header className="flex items-start justify-between gap-2">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div
+            className={`w-9 h-9 rounded-full flex items-center justify-center font-display text-xs font-bold shrink-0 ${
+              isPureUdhaar
+                ? 'bg-[#FEF3C7] text-[#78350F]'
+                : 'bg-[#D1FAE5] text-[#064E3B]'
+            }`}
+          >
+            {getInitials(displayName)}
+          </div>
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <h3 className="font-display text-[17px] font-bold text-[#0F172A] truncate leading-tight">
+                {displayName}
+              </h3>
+              {tx.invoiceNumber && (
+                <span className="font-mono-telemetry text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-[#E8EEF7] text-[#475569]">
+                  {tx.invoiceNumber}
+                </span>
+              )}
+            </div>
+            <span className="font-mono-telemetry text-[11px] font-bold text-[#047857]">
+              {sourceLabel} • {formatIstTimeLabel(tx.createdAtMs)}
             </span>
-            {tx.invoiceNumber && (
-              <span className="text-[11px] font-bold px-1.5 py-0.5 rounded bg-[#EFECE4] text-[#3D474D]">
-                {tx.invoiceNumber}
-              </span>
-            )}
           </div>
-          <div className="text-sm text-[#3D474D] truncate">{tx.itemsSummary}</div>
         </div>
 
-        <div className="text-right shrink-0">
-          <div className="text-[22px] font-extrabold tabular-inr text-[#111618]">
-            {formatInr(tx.totalAmountPaise)}
-          </div>
-          <div className="text-[11px] text-[#3D474D]">{formatIstTimeLabel(tx.createdAtMs)}</div>
-        </div>
-      </div>
+        <p className="font-display text-[22px] font-bold text-[#0F172A] tabular-inr leading-none shrink-0">
+          {formatInr(tx.totalAmountPaise)}
+        </p>
+      </header>
 
-      {/* Split Payment Semantic Badges */}
-      <div className="flex items-center flex-wrap gap-1.5">
+      <p className="text-[13px] font-medium text-[#475569] truncate">{tx.itemsSummary}</p>
+
+      {/* Tri-State WCAG-AAA Semantic Payment Badges */}
+      <div className="flex flex-wrap items-center gap-1.5">
         {tx.cashPaidPaise > 0 && (
-          <span className="px-2 py-0.5 rounded-md bg-[#E3F7ED] text-[#044B2D] text-xs font-bold tabular-inr">
-            {formatInr(tx.cashPaidPaise)} Cash
+          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#D1FAE5] text-[#064E3B] text-[11px] font-bold tabular-inr">
+            <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />
+            <span>{formatInr(tx.cashPaidPaise)} Cash Paid</span>
           </span>
         )}
         {tx.upiPaidPaise > 0 && (
-          <span className="px-2 py-0.5 rounded-md bg-[#E3F7ED] text-[#044B2D] text-xs font-bold tabular-inr">
-            {formatInr(tx.upiPaidPaise)} UPI
+          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#D1FAE5] text-[#064E3B] text-[11px] font-bold tabular-inr">
+            <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />
+            <span>{formatInr(tx.upiPaidPaise)} UPI Paid</span>
           </span>
         )}
         {tx.advanceAdjustedPaise > 0 && (
-          <span className="px-2 py-0.5 rounded-md bg-[#E3F7ED] text-[#044B2D] text-xs font-bold tabular-inr">
-            {formatInr(tx.advanceAdjustedPaise)} Adv
+          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#D1FAE5] text-[#064E3B] text-[11px] font-bold tabular-inr">
+            <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />
+            <span>{formatInr(tx.advanceAdjustedPaise)} Adv</span>
           </span>
         )}
         {tx.udhaarBalancePaise > 0 && (
-          <span className="px-2 py-0.5 rounded-md bg-[#FFF2E0] text-[#7A3700] text-xs font-bold tabular-inr">
-            {formatInr(tx.udhaarBalancePaise)} Udhaar
+          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#FEF3C7] text-[#78350F] text-[11px] font-bold tabular-inr">
+            <span className="w-1.5 h-1.5 rounded-full bg-[#F59E0B]" />
+            <span>{formatInr(tx.udhaarBalancePaise)} Udhaar</span>
           </span>
         )}
       </div>
 
-      {/* Action Strip */}
-      <div className="pt-1 border-t border-[#EFECE4] flex items-center justify-between gap-1.5 flex-wrap">
-        <div className="flex items-center gap-1.5 flex-wrap">
-          {tx.proofPhotoUrl && (
-            <button
-              type="button"
-              onClick={() => onViewProof?.(tx.proofPhotoUrl!)}
-              className="min-h-[38px] px-2.5 rounded-lg bg-[#EFECE4] text-[#111618] text-xs font-bold flex items-center gap-1"
-            >
-              <ImageIcon className="w-3.5 h-3.5" />
-              <span>Parchi</span>
-            </button>
-          )}
+      {/* Primary Action Pills + Micro Tools */}
+      <footer className="pt-1 space-y-2">
+        <div className="grid grid-cols-2 gap-2">
           {hasPhone ? (
             <button
               type="button"
               onClick={handleWhatsApp}
-              className="min-h-[38px] px-2.5 rounded-lg bg-[#E3F7ED] text-[#044B2D] text-xs font-bold flex items-center gap-1"
+              className="min-h-[40px] px-3 rounded-full bg-[#047857] text-white text-xs font-bold flex items-center justify-center gap-1.5 active:scale-[0.98] transition-transform cursor-pointer"
             >
-              <MessageCircle className="w-3.5 h-3.5" />
-              <span>WhatsApp</span>
+              <MessageCircle className="w-3.5 h-3.5 text-[#00F5A0]" />
+              <span>WhatsApp Bill</span>
             </button>
           ) : onAddMobile ? (
             <button
               type="button"
               onClick={() => onAddMobile(tx)}
-              className="min-h-[38px] px-2.5 rounded-lg bg-[#FFF4ED] border border-[#EA580C]/35 text-[#C2410C] text-xs font-bold flex items-center gap-1"
+              className="min-h-[40px] px-3 rounded-full bg-[#FEF3C7] border border-[#F59E0B]/50 text-[#78350F] text-xs font-bold flex items-center justify-center gap-1.5 active:scale-[0.98] transition-transform cursor-pointer"
             >
               <Phone className="w-3.5 h-3.5" />
               <span>+ Mobile No.</span>
             </button>
-          ) : null}
+          ) : (
+            <button
+              type="button"
+              onClick={handleWhatsApp}
+              className="min-h-[40px] px-3 rounded-full bg-[#047857] text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <MessageCircle className="w-3.5 h-3.5 text-[#00F5A0]" />
+              <span>WhatsApp Bill</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={handleOpenQr}
-            className="min-h-[38px] px-2.5 rounded-lg bg-[#EFECE4] text-[#111618] text-xs font-bold flex items-center gap-1"
+            className="min-h-[40px] px-3 rounded-full bg-[#E8EEF7] border border-[#DCE4F0] text-[#0F172A] text-xs font-bold flex items-center justify-center gap-1.5 active:scale-[0.98] transition-transform cursor-pointer"
           >
-            <QrCode className="w-3.5 h-3.5" />
-            <span>QR</span>
-          </button>
-          <button
-            type="button"
-            onClick={handlePrint}
-            className="min-h-[38px] px-2.5 rounded-lg bg-[#EFECE4] text-[#111618] text-xs font-bold flex items-center gap-1"
-          >
-            <Printer className="w-3.5 h-3.5" />
-            <span>Print</span>
+            <QrCode className="w-3.5 h-3.5 text-[#047857]" />
+            <span className="tabular-inr">{formatInr(unpaidAmount)} QR Pass</span>
           </button>
         </div>
 
-        <button
-          type="button"
-          onClick={() => onEditTx(tx)}
-          className="min-h-[38px] px-2.5 rounded-lg text-[#3D474D] text-xs font-bold flex items-center gap-1"
-        >
-          <Pencil className="w-3.5 h-3.5" />
-          <span>Edit</span>
-        </button>
-      </div>
+        <div className="flex items-center justify-between pt-1 border-t border-[#DCE4F0]/80 text-[11px] font-bold text-[#475569]">
+          <div className="flex items-center gap-2">
+            {tx.proofPhotoUrl && (
+              <button
+                type="button"
+                onClick={() => onViewProof?.(tx.proofPhotoUrl!)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#E8EEF7] text-[#0F172A] cursor-pointer"
+              >
+                <ImageIcon className="w-3 h-3 text-[#047857]" />
+                <span>Parchi</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handlePrint}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#E8EEF7] text-[#0F172A] cursor-pointer"
+            >
+              <Printer className="w-3 h-3 text-[#047857]" />
+              <span>Print</span>
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => onEditTx(tx)}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[#475569] hover:text-[#0F172A] cursor-pointer"
+          >
+            <Pencil className="w-3 h-3" />
+            <span>Edit</span>
+          </button>
+        </div>
+      </footer>
 
       {showUndo && onUndoTx && (
         <UndoCountdownBar

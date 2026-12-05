@@ -58,10 +58,10 @@ export function wrapPcm24kMonoInWavBase64(pcmBase64: string): string {
   return Buffer.concat([header, pcmBuf]).toString('base64');
 }
 
-function clampSpokenWords(text: string): string {
+function clampSpokenWords(text: string, maxWords: number = 15): string {
   const words = text.trim().split(/\s+/).filter(Boolean);
-  if (words.length <= 15) return words.join(' ');
-  return words.slice(0, 15).join(' ');
+  if (words.length <= maxWords) return words.join(' ');
+  return words.slice(0, maxWords).join(' ');
 }
 
 export class ResilientTtsChain implements ITtsProvider {
@@ -210,9 +210,10 @@ export class ResilientTtsChain implements ITtsProvider {
     text: string;
     locale: SupportedLocale;
     suppressAudio: boolean;
+    maxWords?: number;
   }): Promise<{ payload: TtsResponsePayload; latencyMs: number }> {
     const startMs = Date.now();
-    const spokenText = clampSpokenWords(params.text || 'Done!');
+    const spokenText = clampSpokenWords(params.text || 'Done!', params.maxWords ?? 15);
 
     if (params.suppressAudio) {
       return {

@@ -11,13 +11,13 @@ interface MicEmblemProps extends LogoProps {
 }
 
 /**
- * Iconic white Microphone + Rupee (₹) cutout mark from the original BoloKhata logo.
- * Used directly inside the circular voice mic button and voice action triggers.
+ * Iconic white Microphone + Rupee (₹) cutout mark from the Sonic Lumina logo.
+ * Used directly inside circular voice mic orbs and action triggers.
  */
 export const BoloKhataMicEmblem: React.FC<MicEmblemProps> = ({
   size = 44,
   className = '',
-  rupeeColor = '#EA580C',
+  rupeeColor = '#047857',
 }) => (
   <svg
     width={size}
@@ -50,8 +50,8 @@ export const BoloKhataMicEmblem: React.FC<MicEmblemProps> = ({
 );
 
 /**
- * Original BoloKhata pre-rebuild brand mark: saffron-orange rounded square badge
- * with white microphone + orange ₹ Rupee symbol.
+ * Sonic Lumina brand mark: luminous emerald-cyan radial orb badge
+ * with crisp white microphone + emerald ₹ Rupee symbol.
  */
 export const BoloKhataLogo: React.FC<LogoProps> = ({ size = 32, className = '' }) => {
   const gradId = useId();
@@ -66,21 +66,20 @@ export const BoloKhataLogo: React.FC<LogoProps> = ({ size = 32, className = '' }
       className={`shrink-0 ${className}`}
     >
       <defs>
-        <linearGradient id={gradId} x1="12" y1="8" x2="116" y2="120" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#F97316" />
-          <stop offset="100%" stopColor="#C2410C" />
-        </linearGradient>
+        <radialGradient id={gradId} cx="35%" cy="30%" r="75%">
+          <stop offset="0%" stopColor="#00F5A0" />
+          <stop offset="52%" stopColor="#059669" />
+          <stop offset="100%" stopColor="#047857" />
+        </radialGradient>
       </defs>
-      <rect width="128" height="128" rx="30" fill={`url(#${gradId})`} />
-      <rect
-        x="6"
-        y="6"
-        width="116"
-        height="116"
-        rx="25"
-        stroke="#FED7AA"
-        strokeOpacity="0.45"
-        strokeWidth="2"
+      <circle cx="64" cy="64" r="62" fill={`url(#${gradId})`} />
+      <circle
+        cx="64"
+        cy="64"
+        r="59"
+        stroke="#FFFFFF"
+        strokeOpacity="0.28"
+        strokeWidth="2.5"
       />
       <rect x="46" y="22" width="36" height="54" rx="18" fill="#FFFFFF" />
       <path
@@ -93,7 +92,7 @@ export const BoloKhataLogo: React.FC<LogoProps> = ({ size = 32, className = '' }
       <line x1="46" y1="106" x2="82" y2="106" stroke="#FFFFFF" strokeWidth="8" strokeLinecap="round" />
       <path
         d="M54 37H74M54 46H74M54 37C63 37 68 41 68 46C68 52 62 56 54 56L70 70"
-        stroke="#EA580C"
+        stroke="#047857"
         strokeWidth="5.2"
         strokeLinecap="round"
         strokeLinejoin="round"

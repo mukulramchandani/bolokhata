@@ -2,7 +2,6 @@
 import React, { useEffect, useState } from 'react';
 import { Download, Share, PlusSquare, X } from 'lucide-react';
 import { appStore, useAppState } from '../../state/appStore';
-import { BoloKhataLogo } from '../layout/BoloKhataLogo';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -50,46 +49,43 @@ export const DeferredPwaInstallBanner: React.FC<{ allowWithoutFirstBill?: boolea
   };
 
   return (
-    <div className="p-3 rounded-[14px] bg-[#E3F7ED] border border-[#066E43]/40 text-[#044B2D] shadow-sm flex items-start justify-between gap-2">
-      <div className="flex items-start gap-2.5">
-        <BoloKhataLogo size={32} className="mt-0.5" />
-        <div className="space-y-1 text-sm">
-          <div className="font-bold">Phone Home Screen par BoloKhata lagayein</div>
+    <div className="frosted-alabaster rounded-full px-3.5 py-2 border border-[#059669] flex items-center justify-between gap-2 shadow-card">
+      <div className="min-w-0 flex items-center gap-2">
+        <span className="w-2 h-2 rounded-full bg-[#10B981] shrink-0" />
         {deferredPrompt ? (
+          <span className="text-xs font-bold text-[#0F172A] truncate">
+            First Bill Ready! Home pe lagayein
+          </span>
+        ) : (
+          <span className="text-[11px] font-semibold text-[#0F172A] flex items-center gap-1 truncate">
+            <Share className="w-3.5 h-3.5 text-[#047857] shrink-0" />
+            <span>Share →</span>
+            <PlusSquare className="w-3.5 h-3.5 text-[#047857] shrink-0" />
+            <span className="truncate">Add to Home</span>
+          </span>
+        )}
+      </div>
+
+      <div className="flex items-center gap-1.5 shrink-0">
+        {deferredPrompt && (
           <button
             type="button"
-            onClick={handleInstallAndroid}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0A5C36] text-white font-bold text-xs mt-1"
+            onClick={() => void handleInstallAndroid()}
+            className="px-3 py-1 rounded-full bg-[#047857] text-white font-bold text-[11px] flex items-center gap-1 cursor-pointer"
           >
-            <Download className="w-4 h-4" />
-            <span>Install App (1-Tap)</span>
+            <Download className="w-3 h-3 text-[#00F5A0]" />
+            <span>Add App to Home</span>
           </button>
-        ) : (
-          <div className="text-xs space-y-1">
-            <div className="flex items-center gap-1">
-              <span>1. Safari ke</span>
-              <Share className="w-3.5 h-3.5 inline" />
-              <strong>Share</strong>
-              <span>button par tap karein</span>
-            </div>
-            <div className="flex items-center gap-1">
-              <span>2.</span>
-              <PlusSquare className="w-3.5 h-3.5 inline" />
-              <strong>Add to Home Screen</strong>
-              <span>chunein</span>
-            </div>
-          </div>
         )}
-        </div>
+        <button
+          type="button"
+          onClick={() => setDismissed(true)}
+          aria-label="Close install banner"
+          className="p-1 text-[#475569] cursor-pointer"
+        >
+          <X className="w-3.5 h-3.5" />
+        </button>
       </div>
-      <button
-        type="button"
-        onClick={() => setDismissed(true)}
-        aria-label="Close install banner"
-        className="p-1 text-[#044B2D]"
-      >
-        <X className="w-4 h-4" />
-      </button>
     </div>
   );
 };

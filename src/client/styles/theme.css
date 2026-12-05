@@ -1,4 +1,4 @@
-/* src/client/styles/theme.css — Tailwind CSS v4 @theme Configuration */
+/* src/client/styles/theme.css — Sonic Lumina Spatial Design System (Tailwind CSS v4 @theme) */
 @import "tailwindcss";
 
 @font-face {
@@ -9,47 +9,85 @@
 }
 
 @theme {
-  /* Surface & Ink Palette ("Tactile Daylight Counter") */
-  --color-canvas: #F6F4EE;
-  --color-surface: #FFFFFF;
-  --color-surface-subtle: #EFECE4;
-  --color-ink-primary: #111618;
-  --color-ink-secondary: #3D474D;
-  --color-border-strong: #C9C4B8;
+  /* Luminous Quartz Daylight Surface & Ink Palette */
+  --color-canvas: #F2F5FA;
+  --color-surface: #F2F5FA;
+  --color-surface-container: #FFFFFF;
+  --color-surface-container-low: #E8EEF7;
+  --color-surface-subtle: #E8EEF7;
+  --color-ink-primary: #0F172A;
+  --color-ink-secondary: #475569;
+  --color-ink-muted: #5C6B80;
+  --color-outline: #DCE4F0;
+  --color-outline-variant: #CBD5E1;
+  --color-border-strong: #CBD5E1;
 
-  /* Unmistakable Semantic Financial Colors (WCAG AAA Badges) */
-  --color-emerald-solid: #066E43;
-  --color-emerald-tint: #E3F7ED;
-  --color-emerald-ink: #044B2D;
+  /* Brand & Obsidian AI Core */
+  --color-primary: #047857;
+  --color-on-primary: #FFFFFF;
+  --color-secondary: #006875;
+  --color-on-secondary: #FFFFFF;
+  --color-obsidian: #080C14;
+  --color-on-obsidian: #F8FAFC;
+  --color-obsidian-surface: #111827;
+  --color-on-obsidian-surface: #E2E8F0;
+  --color-obsidian-muted: #94A3B8;
 
-  --color-amber-solid: #B85600;
-  --color-amber-tint: #FFF2E0;
-  --color-amber-ink: #7A3700;
+  /* Kinetic Voice & AR Vision Accents */
+  --color-sonic-emerald: #059669;
+  --color-emerald-neon: #00F5A0;
+  --color-cyan-neon: #00D9F5;
+  --color-electric-cyan: #00E5FF;
+  --color-electric-blue: #3B82F6;
+  --color-electric-indigo: #6366F1;
+  --color-solar-vermilion: #FF512F;
+  --color-solar-magenta: #DD2476;
+  --color-solar-amber-glow: #FF9900;
 
-  --color-crimson-solid: #B91C1C;
-  --color-crimson-tint: #FEECEC;
-  --color-crimson-ink: #7F1D1D;
+  /* Tri-State WCAG-AAA Semantic Badges */
+  --color-badge-emerald-bg: #D1FAE5;
+  --color-badge-emerald-ink: #064E3B;
+  --color-beacon-emerald: #10B981;
+  --color-badge-amber-bg: #FEF3C7;
+  --color-badge-amber-ink: #78350F;
+  --color-beacon-amber: #F59E0B;
+  --color-badge-crimson-bg: #FFE4E6;
+  --color-badge-crimson-ink: #881337;
+  --color-beacon-crimson: #F43F5E;
 
-  --color-orb-primary: #EA580C;
-  --color-orb-listening: #DC2626;
+  /* Compatibility Aliases */
+  --color-emerald-solid: #047857;
+  --color-emerald-tint: #D1FAE5;
+  --color-emerald-ink: #064E3B;
+  --color-amber-solid: #F59E0B;
+  --color-amber-tint: #FEF3C7;
+  --color-amber-ink: #78350F;
+  --color-crimson-solid: #F43F5E;
+  --color-crimson-tint: #FFE4E6;
+  --color-crimson-ink: #881337;
+  --color-orb-primary: #059669;
+  --color-orb-listening: #FF512F;
 
-  /* Multi-Script Font Stack */
+  /* Multi-Script Font Stack (Indic Matra-Safe) */
+  --font-display: "Space Grotesk", "Inter Variable", "Noto Sans Devanagari", "Noto Sans Kannada",
+                  "Noto Sans Tamil", "Noto Sans Gujarati", system-ui, sans-serif;
   --font-sans: "Inter Variable", "Noto Sans Devanagari", "Noto Sans Kannada",
                "Noto Sans Tamil", "Noto Sans Gujarati", system-ui, sans-serif;
+  --font-mono: "Space Mono", ui-monospace, SFMono-Regular, monospace;
 
-  /* Daylight Financial Typography Scale */
-  --text-amount-hero: 1.875rem;
+  /* Sonic Lumina Typography Scale */
+  --text-amount-hero: 2rem;
   --text-amount-card: 1.375rem;
-  --text-body-shop: 1.0625rem;
-  --text-chip-action: 1.125rem;
+  --text-body-shop: 1rem;
+  --text-chip-action: 1.0625rem;
 
-  /* Ergonomic Touch & Elevation Tokens */
+  /* Spatial Touch & Elevation Tokens */
   --spacing-tap-min: 3rem;
-  --spacing-orb: 4.25rem;
-  --spacing-cam-btn: 3.375rem;
-  --radius-card: 0.875rem;
-  --shadow-card: 0 1px 3px rgba(17, 22, 24, 0.08), 0 0 0 1px #D5D0C5;
-  --shadow-dock: 0 -4px 20px rgba(17, 22, 24, 0.12);
+  --spacing-orb: 4.5rem;
+  --spacing-cam-btn: 3.25rem;
+  --radius-card: 1.5rem;
+  --shadow-card: 0 10px 30px -8px rgba(9, 13, 22, 0.08), inset 0 1px 0 #FFFFFF;
+  --shadow-dock: 0 18px 40px -12px rgba(8, 12, 20, 0.36);
 }
 
 @layer base {
@@ -57,9 +95,10 @@
     background-color: var(--color-canvas);
     color: var(--color-ink-primary);
     font-family: var(--font-sans);
-    line-height: 1.5;
+    line-height: 1.45;
     -webkit-tap-highlight-color: transparent;
     overscroll-behavior-y: contain;
+    -webkit-font-smoothing: antialiased;
   }
 
   button, a, input, select, textarea {
@@ -67,9 +106,58 @@
   }
 }
 
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono-telemetry {
+  font-family: var(--font-mono);
+}
+
 .tabular-inr {
   font-variant-numeric: tabular-nums lining-nums;
-  letter-spacing: -0.015em;
+  letter-spacing: -0.02em;
+}
+
+/* Spatial Materiality Surfaces */
+.frosted-alabaster {
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  box-shadow: inset 0 1px 0 #FFFFFF, 0 10px 30px -8px rgba(9, 13, 22, 0.08);
+}
+
+.obsidian-glass {
+  background: rgba(8, 12, 20, 0.93);
+  backdrop-filter: blur(28px);
+  -webkit-backdrop-filter: blur(28px);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 18px 40px -12px rgba(8, 12, 20, 0.36);
+}
+
+.liquid-orb-emerald {
+  background: radial-gradient(circle at 32% 28%, #00F5A0 0%, #00D9F5 45%, #059669 100%);
+  box-shadow: 0 10px 30px rgba(0, 245, 160, 0.42), inset 0 2px 6px rgba(255, 255, 255, 0.65);
+}
+
+.liquid-orb-solar {
+  background: radial-gradient(circle at 32% 28%, #FF9900 0%, #FF512F 50%, #DD2476 100%);
+  box-shadow: 0 0 42px rgba(255, 81, 47, 0.62), inset 0 2px 6px rgba(255, 255, 255, 0.6);
+}
+
+/* Ambient Canvas Meshes (14% Aura) */
+.ambient-mesh-emerald {
+  background-color: #F2F5FA;
+  background-image: radial-gradient(circle at 50% 88%, rgba(0, 245, 160, 0.15) 0%, rgba(0, 217, 245, 0.07) 40%, rgba(242, 245, 250, 0) 74%);
+}
+
+.ambient-mesh-cyan {
+  background-color: #F2F5FA;
+  background-image: radial-gradient(circle at 50% 85%, rgba(0, 229, 255, 0.14) 0%, rgba(99, 102, 241, 0.07) 42%, rgba(242, 245, 250, 0) 74%);
+}
+
+.ambient-mesh-solar {
+  background-color: #F2F5FA;
+  background-image: radial-gradient(circle at 50% 82%, rgba(255, 81, 47, 0.18) 0%, rgba(221, 36, 118, 0.10) 40%, rgba(242, 245, 250, 0) 74%);
 }
 
 .shadow-card {
@@ -80,6 +168,14 @@
   box-shadow: var(--shadow-dock);
 }
 
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
 @keyframes orb-breathe {
   0%, 100% { transform: scale(1); }
   50% { transform: scale(1.04); }
@@ -87,6 +183,22 @@
 
 .animate-orb-idle {
   animation: orb-breathe 3.2s ease-in-out infinite;
+}
+
+@keyframes pulseWave {
+  0%, 100% { transform: scaleY(0.45); }
+  50% { transform: scaleY(1); }
+}
+
+.wave-bar {
+  animation: pulseWave 1.2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-orb-idle,
+  .wave-bar {
+    animation: none !important;
+  }
 }
 
 @media print {

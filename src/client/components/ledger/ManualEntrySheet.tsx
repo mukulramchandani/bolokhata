@@ -86,7 +86,9 @@ export const ManualEntrySheet: React.FC<Props> = ({ editingTx, onClose }) => {
     }> = [];
     if (cashP > 0) paymentLegs.push({ paymentMode: 'CASH', amountPaise: cashP });
     if (upiP > 0) paymentLegs.push({ paymentMode: 'UPI', amountPaise: upiP });
-    if (udhaarP > 0) paymentLegs.push({ paymentMode: 'UDHAAR', amountPaise: udhaarP, dueDateIst: dueDateIst || null });
+    if (udhaarP > 0) {
+      paymentLegs.push({ paymentMode: 'UDHAAR', amountPaise: udhaarP, dueDateIst: dueDateIst || null });
+    }
 
     const nowMs = Date.now();
     const businessDateIst = editingTx?.businessDateIst ?? getCurrentIstDate(nowMs);
@@ -107,7 +109,6 @@ export const ManualEntrySheet: React.FC<Props> = ({ editingTx, onClose }) => {
         dueDateIst: dueDateIst || null,
       };
 
-      // Close modal immediately & reflect change on Home stream
       Earcons.committed();
       appStore.beginLiveActivity(activityId, 'Bill update ho raha hai...');
       appStore.optimisticUpsertTransaction(optimisticTx);
@@ -140,7 +141,6 @@ export const ManualEntrySheet: React.FC<Props> = ({ editingTx, onClose }) => {
       return;
     }
 
-    // New manual transaction -> apply optimistically and close sheet with 0ms wait
     const idempotencyKey = generateUlid(nowMs);
     const tempTxId = generateUlid(nowMs + 1);
     const createdPartyName = newPartyName.trim() || (phoneE164 ? `Customer ${cleanPhone.slice(-4)}` : '');
@@ -232,7 +232,6 @@ export const ManualEntrySheet: React.FC<Props> = ({ editingTx, onClose }) => {
 
     void (async () => {
       try {
-        // If phone was provided for a brand-new party, create/reuse party cleanly with phone first
         let finalBody = body;
         if (!resolvedMatchedParty && phoneE164) {
           const pRes = await apiFetchJson<PartySummaryDto>('/api/parties', {
@@ -301,7 +300,6 @@ export const ManualEntrySheet: React.FC<Props> = ({ editingTx, onClose }) => {
     const snapshot = appStore.captureOptimisticSnapshot();
     const activityId = `delete:${editingTx.id}`;
 
-    // Optimistically remove card and close modal with 0ms delay
     appStore.beginLiveActivity(
       activityId,
       `${editingTx.partyName || 'Bill'} hataya ja raha hai...`
@@ -329,14 +327,20 @@ export const ManualEntrySheet: React.FC<Props> = ({ editingTx, onClose }) => {
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/50 flex items-end md:items-center justify-center md:p-6">
-      <div className="w-full max-w-md md:max-w-lg bg-white rounded-t-2xl md:rounded-2xl md:shadow-2xl p-4 md:p-6 max-h-[90vh] overflow-y-auto space-y-3">
+    <div className="fixed inset-0 z-50 bg-[#080C14]/70 backdrop-blur-xs flex items-end justify-center">
+      <div className="w-full max-w-md frosted-alabaster rounded-t-[28px] border-t border-[#DCE4F0] p-4 pb-[max(env(safe-area-inset-bottom),20px)] max-h-[90vh] overflow-y-auto space-y-3 shadow-2xl">
+        <div className="w-10 h-1 rounded-full bg-[#CBD5E1] mx-auto" />
         <div className="flex items-center justify-between">
-          <h2 className="text-lg font-bold">
+          <h2 className="font-display text-lg font-bold text-[#0F172A]">
             {editingTx ? 'Bill Sudharein (Edit)' : 'Naya Manual Bill / Udhaar'}
           </h2>
-          <button type="button" onClick={onClose} className="p-1.5 text-[#3D474D]">
-            <X className="w-5 h-5" />
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close manual entry"
+            className="w-9 h-9 rounded-full bg-[#E8EEF7] border border-[#DCE4F0] flex items-center justify-center text-[#0F172A] cursor-pointer"
+          >
+            <X className="w-4 h-4" />
           </button>
         </div>
 
@@ -354,10 +358,10 @@ export const ManualEntrySheet: React.FC<Props> = ({ editingTx, onClose }) => {
                   key={code}
                   type="button"
                   onClick={() => setTxType(code)}
-                  className={`min-h-[42px] rounded-xl text-xs font-bold border ${
+                  className={`min-h-[40px] rounded-full text-xs font-bold border transition-colors cursor-pointer ${
                     txType === code
-                      ? 'bg-[#E3F7ED] border-[#066E43] text-[#044B2D]'
-                      : 'bg-white border-[#C9C4B8] text-[#3D474D]'
+                      ? 'bg-[#080C14] text-[#00F5A0] border-[#059669]'
+                      : 'bg-white border-[#DCE4F0] text-[#475569]'
                   }`}
                 >
                   {label}
@@ -366,56 +370,51 @@ export const ManualEntrySheet: React.FC<Props> = ({ editingTx, onClose }) => {
             </div>
           )}
 
-          <div>
-            <label className="block text-xs font-bold text-[#3D474D] mb-1">
-              Customer / Party
-            </label>
-            <select
-              value={partyId}
-              onChange={(e) => setPartyId(e.target.value)}
-              className="w-full px-3 py-2.5 rounded-xl border border-[#C9C4B8] bg-white text-sm font-semibold"
-            >
-              <option value="">-- Naya / Walk-in Customer --</option>
-              {parties.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.fullLabel} {p.phoneE164 ? `(${p.phoneE164})` : ''}
-                </option>
-              ))}
-            </select>
-          </div>
+          <select
+            value={partyId}
+            onChange={(e) => setPartyId(e.target.value)}
+            className="w-full px-3.5 py-2.5 rounded-full border border-[#DCE4F0] bg-white text-sm font-semibold text-[#0F172A] outline-none"
+          >
+            <option value="">-- Naya / Walk-in Customer --</option>
+            {parties.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.fullLabel} {p.phoneE164 ? `(${p.phoneE164})` : ''}
+              </option>
+            ))}
+          </select>
 
           {!partyId && !editingTx && (
-            <div className="space-y-2 p-2.5 rounded-xl bg-[#FAF8F4] border border-[#E6E1D5]">
+            <div className="space-y-2 p-3 rounded-[20px] bg-[#E8EEF7] border border-[#DCE4F0]">
               <div className="grid grid-cols-2 gap-2">
                 <input
                   type="text"
                   value={newPartyName}
                   onChange={(e) => setNewPartyName(e.target.value)}
                   placeholder="Customer Naam"
-                  className="px-3 py-2 rounded-xl border border-[#C9C4B8] bg-white text-sm"
+                  className="px-3 py-2 rounded-full border border-[#DCE4F0] bg-white text-xs font-semibold"
                 />
                 <input
                   type="text"
                   value={newPartyTag}
                   onChange={(e) => setNewPartyTag(e.target.value)}
-                  placeholder="Tag (e.g. Plumber)"
-                  className="px-3 py-2 rounded-xl border border-[#C9C4B8] bg-white text-sm"
+                  placeholder="Tag (Plumber)"
+                  className="px-3 py-2 rounded-full border border-[#DCE4F0] bg-white text-xs font-semibold"
                 />
               </div>
               <div className="relative">
-                <Phone className="w-4 h-4 text-[#3D474D] absolute left-3 top-1/2 -translate-y-1/2" />
+                <Phone className="w-3.5 h-3.5 text-[#5C6B80] absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <input
                   type="tel"
                   inputMode="numeric"
                   maxLength={10}
                   value={newPartyPhoneDigits}
                   onChange={(e) => handleNewPhoneChange(e.target.value)}
-                  placeholder="10-digit Mobile No. (Optional — WhatsApp ke liye)"
-                  className="w-full pl-9 pr-3 py-2 rounded-xl border border-[#C9C4B8] bg-white text-sm tabular-inr"
+                  placeholder="10-digit Mobile (Optional)"
+                  className="w-full pl-9 pr-3 py-2 rounded-full border border-[#DCE4F0] bg-white text-xs font-semibold tabular-inr"
                 />
               </div>
               {phoneMatchedParty && (
-                <div className="text-xs font-bold text-[#044B2D] flex items-center gap-1">
+                <div className="text-xs font-bold text-[#064E3B] flex items-center gap-1">
                   <UserCheck className="w-3.5 h-3.5" />
                   <span>Pehle se saved: {phoneMatchedParty.fullLabel}</span>
                 </div>
@@ -424,22 +423,20 @@ export const ManualEntrySheet: React.FC<Props> = ({ editingTx, onClose }) => {
           )}
 
           {!editingTx && txType === 'SALE_BILL' && (
-            <div>
-              <label className="block text-xs font-bold text-[#3D474D] mb-1">
-                Samaan / Item Details
-              </label>
-              <input
-                type="text"
-                value={itemName}
-                onChange={(e) => setItemName(e.target.value)}
-                className="w-full px-3 py-2.5 rounded-xl border border-[#C9C4B8] text-sm"
-              />
-            </div>
+            <input
+              type="text"
+              value={itemName}
+              onChange={(e) => setItemName(e.target.value)}
+              placeholder="Samaan / Item Details"
+              className="w-full px-3.5 py-2.5 rounded-full border border-[#DCE4F0] bg-white text-sm font-medium"
+            />
           )}
 
           <div className="grid grid-cols-3 gap-2">
-            <div>
-              <label className="block text-xs font-bold text-[#044B2D] mb-1">Cash (₹)</label>
+            <div className="rounded-[18px] bg-[#D1FAE5]/55 border border-[#059669]/30 p-2.5">
+              <label className="block text-[10px] font-bold uppercase text-[#064E3B] mb-1">
+                Cash (₹)
+              </label>
               <input
                 type="number"
                 min="0"
@@ -447,11 +444,13 @@ export const ManualEntrySheet: React.FC<Props> = ({ editingTx, onClose }) => {
                 value={cashInr}
                 onChange={(e) => setCashInr(e.target.value)}
                 placeholder="0"
-                className="w-full px-2.5 py-2.5 rounded-xl border border-[#C9C4B8] text-base font-bold tabular-inr"
+                className="w-full bg-transparent text-lg font-display font-bold tabular-inr text-[#0F172A] outline-none"
               />
             </div>
-            <div>
-              <label className="block text-xs font-bold text-[#044B2D] mb-1">UPI (₹)</label>
+            <div className="rounded-[18px] bg-[#E8EEF7] border border-[#006875]/30 p-2.5">
+              <label className="block text-[10px] font-bold uppercase text-[#006875] mb-1">
+                UPI (₹)
+              </label>
               <input
                 type="number"
                 min="0"
@@ -459,12 +458,14 @@ export const ManualEntrySheet: React.FC<Props> = ({ editingTx, onClose }) => {
                 value={upiInr}
                 onChange={(e) => setUpiInr(e.target.value)}
                 placeholder="0"
-                className="w-full px-2.5 py-2.5 rounded-xl border border-[#C9C4B8] text-base font-bold tabular-inr"
+                className="w-full bg-transparent text-lg font-display font-bold tabular-inr text-[#0F172A] outline-none"
               />
             </div>
             {txType !== 'UDHAAR_RECEIVED' && (
-              <div>
-                <label className="block text-xs font-bold text-[#7A3700] mb-1">Udhaar (₹)</label>
+              <div className="rounded-[18px] bg-[#FEF3C7]/70 border border-[#F59E0B]/40 p-2.5">
+                <label className="block text-[10px] font-bold uppercase text-[#78350F] mb-1">
+                  Udhaar (₹)
+                </label>
                 <input
                   type="number"
                   min="0"
@@ -472,28 +473,23 @@ export const ManualEntrySheet: React.FC<Props> = ({ editingTx, onClose }) => {
                   value={udhaarInr}
                   onChange={(e) => setUdhaarInr(e.target.value)}
                   placeholder="0"
-                  className="w-full px-2.5 py-2.5 rounded-xl border border-[#C9C4B8] text-base font-bold tabular-inr"
+                  className="w-full bg-transparent text-lg font-display font-bold tabular-inr text-[#0F172A] outline-none"
                 />
               </div>
             )}
           </div>
 
           {udhaarP > 0 && (
-            <div>
-              <label className="block text-xs font-bold text-[#3D474D] mb-1">
-                Due Date Reminder (Optional)
-              </label>
-              <input
-                type="date"
-                value={dueDateIst}
-                onChange={(e) => setDueDateIst(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-[#C9C4B8] text-sm"
-              />
-            </div>
+            <input
+              type="date"
+              value={dueDateIst}
+              onChange={(e) => setDueDateIst(e.target.value)}
+              className="w-full px-3.5 py-2 rounded-full border border-[#DCE4F0] bg-white text-xs font-semibold"
+            />
           )}
 
           {errMsg && (
-            <div className="p-2.5 rounded-xl bg-[#FEECEC] text-[#7F1D1D] text-xs font-bold">
+            <div className="p-2.5 rounded-[14px] bg-[#FFE4E6] text-[#881337] text-xs font-bold">
               {errMsg}
             </div>
           )}
@@ -503,7 +499,7 @@ export const ManualEntrySheet: React.FC<Props> = ({ editingTx, onClose }) => {
               <button
                 type="button"
                 onClick={handleVoidUndo}
-                className="min-h-[48px] px-3.5 rounded-xl bg-[#FEECEC] text-[#7F1D1D] font-bold text-sm flex items-center gap-1"
+                className="min-h-[48px] px-4 rounded-full bg-[#FFE4E6] text-[#881337] border border-[#F43F5E]/40 font-bold text-xs flex items-center gap-1 cursor-pointer"
               >
                 <Trash2 className="w-4 h-4" />
                 <span>Hatao</span>
@@ -511,7 +507,7 @@ export const ManualEntrySheet: React.FC<Props> = ({ editingTx, onClose }) => {
             )}
             <button
               type="submit"
-              className="flex-1 min-h-[50px] rounded-xl bg-[#0A5C36] text-white font-bold text-base"
+              className="flex-1 min-h-[52px] rounded-full bg-[#047857] text-white font-bold text-sm shadow-lg active:scale-[0.98] transition-transform cursor-pointer"
             >
               Save Karein (₹{(totalP / 100).toFixed(0)})
             </button>

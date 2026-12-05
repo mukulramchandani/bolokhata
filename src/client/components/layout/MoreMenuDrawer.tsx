@@ -1,19 +1,23 @@
 // src/client/components/layout/MoreMenuDrawer.tsx
+// Screen 14: Obsidian More Navigation Drawer with 2x3 Spatial Bento Launch Grid
 import React from 'react';
 import { Drawer } from 'vaul';
 import {
-  Camera,
-  PlusCircle,
-  Wrench,
-  Package,
-  TrendingUp,
   Calculator,
-  Settings,
-  AlertTriangle,
-  ChevronRight,
+  Mic,
+  Package,
+  Plus,
+  QrCode,
+  ScanLine,
+  ShieldCheck,
+  TrendingUp,
+  Wrench,
   X,
 } from 'lucide-react';
+import { formatInr } from '@shared/currency';
+import { buildUpiUri } from '@shared/whatsappTemplates';
 import { appStore, useAppState } from '../../state/appStore';
+import { useVoiceCapture } from '../../hooks/useVoiceCapture';
 
 interface Props {
   open: boolean;
@@ -28,192 +32,178 @@ export const MoreMenuDrawer: React.FC<Props> = ({
   onOpenCameraSnap,
   onOpenManualEntry,
 }) => {
-  const { shop, activeTab, openJobCards, lowStockCount, inventoryItems, pendingStaging } =
-    useAppState();
+  const {
+    shop,
+    openJobCards,
+    lowStockCount,
+    inventoryItems,
+    todayGalla,
+    outboundQueue,
+  } = useAppState();
+  const { triggerTapVoice } = useVoiceCapture();
+
+  const isServiceTrade = shop?.primaryVerticalMode === 'SERVICE_JOB_CARDS';
   const readyJobsCount = openJobCards.filter((j) => j.status === 'READY').length;
+  const expectedCashPaise = todayGalla?.expectedClosingCashPaise ?? 0;
 
   const navigateTo = (fn: () => void) => {
     fn();
     onOpenChange(false);
   };
 
+  const handleOpenCounterQr = () => {
+    if (!shop?.upiVpa) {
+      navigateTo(() => {
+        appStore.setState({ activeTab: 'SETTINGS', focusedPartyId: null });
+        appStore.showToast('AMBER', 'Settings mein apna UPI ID set karein.');
+      });
+      return;
+    }
+    const uri = buildUpiUri({
+      upiVpa: shop.upiVpa,
+      payeeName: shop.upiPayeeName || shop.shopName,
+      amountPaise: 0,
+      note: shop.shopName,
+    });
+    navigateTo(() =>
+      appStore.setState({
+        activeQrModalUri: {
+          upiUri: uri,
+          amountPaise: 0,
+          label: shop.shopName,
+        },
+      })
+    );
+  };
+
   return (
     <Drawer.Root open={open} onOpenChange={onOpenChange}>
       <Drawer.Portal>
-        <Drawer.Overlay className="fixed inset-0 z-40 bg-black/45 backdrop-blur-[1px]" />
-        <Drawer.Content className="no-print fixed bottom-0 left-0 right-0 z-50 max-w-md mx-auto bg-[#F6F4EE] rounded-t-3xl border-t border-[#C9C4B8] shadow-2xl outline-none">
-          <div className="p-4 pb-6 space-y-4 max-h-[85vh] overflow-y-auto">
-            <div className="w-12 h-1.5 rounded-full bg-[#C9C4B8] mx-auto" />
+        <Drawer.Overlay className="fixed inset-0 z-40 bg-[#080C14]/55 backdrop-blur-[2px]" />
+        <Drawer.Content className="no-print fixed bottom-0 left-0 right-0 z-50 max-w-md mx-auto obsidian-glass rounded-t-[28px] border-t border-[#00E5FF] text-[#F8FAFC] shadow-2xl outline-none">
+          <div className="px-4 pt-3 pb-[max(env(safe-area-inset-bottom),20px)] space-y-3.5 max-h-[88vh] overflow-y-auto">
+            {/* Drag Handle */}
+            <div className="w-10 h-1 rounded-full bg-[#94A3B8]/50 mx-auto" />
 
+            {/* Drawer Header */}
             <div className="flex items-center justify-between gap-2">
               <div>
-                <Drawer.Title className="text-base font-extrabold text-[#111618]">
-                  Dukaan Menu &amp; Tools
+                <Drawer.Title className="font-display text-[20px] font-bold text-[#F8FAFC]">
+                  More Tools &amp; Modules
                 </Drawer.Title>
-                <Drawer.Description className="text-xs text-[#3D474D]">
-                  {shop?.shopName ?? 'BoloKhata'} • Sabhi features ek jagah
+                <Drawer.Description className="text-[11px] font-bold text-[#94A3B8]">
+                  Tap or speak any module name
                 </Drawer.Description>
               </div>
               <button
                 type="button"
                 onClick={() => onOpenChange(false)}
-                aria-label="Close menu"
-                className="w-9 h-9 rounded-full bg-white border border-[#C9C4B8] flex items-center justify-center text-[#3D474D]"
+                aria-label="Close More Drawer"
+                className="w-10 h-10 rounded-full bg-[#111827] border border-[#CBD5E1]/25 flex items-center justify-center text-[#F8FAFC] cursor-pointer"
               >
-                <X className="w-4 h-4" />
+                <X className="w-5 h-5" />
               </button>
             </div>
 
-            {/* 1-Tap Quick Actions */}
-            <div className="grid grid-cols-2 gap-2.5">
+            {/* Quick Voice Shortcut Strip */}
+            <button
+              type="button"
+              onClick={() => {
+                onOpenChange(false);
+                void triggerTapVoice();
+              }}
+              className="w-full rounded-full bg-[#111827] border border-[#00E5FF] px-3.5 py-2.5 flex items-center justify-between gap-2 text-left cursor-pointer active:scale-[0.99] transition-transform"
+            >
+              <span className="text-[13px] font-medium text-[#E2E8F0] truncate">
+                Speak: &ldquo;Galla dikhao&rdquo; or &ldquo;Parchi scan karo&rdquo;
+              </span>
+              <Mic className="w-4 h-4 text-[#00E5FF] shrink-0" />
+            </button>
+
+            {/* 2x3 Spatial Bento Launch Grid */}
+            <section className="grid grid-cols-2 gap-2.5">
+              {/* 1. AR Parchi Scan */}
               <button
                 type="button"
                 onClick={() => navigateTo(onOpenCameraSnap)}
-                className="min-h-[68px] p-3 rounded-2xl bg-[#E3F7ED] border border-[#066E43]/30 text-left flex items-center gap-2.5 active:scale-[0.98] transition-transform"
+                className="rounded-[20px] bg-[#111827] border border-[#00E5FF] p-3.5 flex flex-col justify-between gap-3 text-left hover:border-[#00F5A0] transition-colors active:scale-[0.98] cursor-pointer"
               >
-                <div className="w-10 h-10 rounded-xl bg-[#066E43] text-white flex items-center justify-center shrink-0">
-                  <Camera className="w-5 h-5" />
+                <div className="flex items-center justify-between gap-1">
+                  <ScanLine className="w-6 h-6 text-[#00E5FF]" />
+                  <span className="px-2 py-0.5 rounded-full bg-[#080C14] border border-[#00E5FF] text-[#00E5FF] text-[10px] font-bold">
+                    Photo+Bolo
+                  </span>
                 </div>
-                <div className="min-w-0">
-                  <div className="text-sm font-extrabold text-[#044B2D]">Parchi Scan</div>
-                  <div className="text-[11px] font-semibold text-[#044B2D]/80 truncate">
-                    Photo + Bolo Bill
+                <div>
+                  <div className="text-[15px] font-semibold text-[#F8FAFC]">AR Parchi Scan</div>
+                  <div className="text-[11px] font-bold text-[#94A3B8]">
+                    Handwritten OCR + Audit
                   </div>
                 </div>
               </button>
 
-              <button
-                type="button"
-                onClick={() => navigateTo(onOpenManualEntry)}
-                className="min-h-[68px] p-3 rounded-2xl bg-[#FFF4ED] border border-[#EA580C]/35 text-left flex items-center gap-2.5 active:scale-[0.98] transition-transform"
-              >
-                <div className="w-10 h-10 rounded-xl bg-[#EA580C] text-white flex items-center justify-center shrink-0">
-                  <PlusCircle className="w-5 h-5" />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-sm font-extrabold text-[#9A3412]">Manual Bill</div>
-                  <div className="text-[11px] font-semibold text-[#9A3412]/80 truncate">
-                    Likhkar Entry Karein
+              {/* 2. Trade Alternate: Maal & Stock OR Kaam / Job Cards */}
+              {isServiceTrade ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    navigateTo(() =>
+                      appStore.setState({ activeTab: 'STOCK', focusedPartyId: null })
+                    )
+                  }
+                  className="rounded-[20px] bg-[#111827] border border-white/15 p-3.5 flex flex-col justify-between gap-3 text-left hover:border-[#00F5A0] transition-colors active:scale-[0.98] cursor-pointer"
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <Package className="w-6 h-6 text-[#00F5A0]" />
+                    {lowStockCount > 0 ? (
+                      <span className="px-2 py-0.5 rounded-full bg-[#FFE4E6] text-[#881337] text-[10px] font-bold">
+                        {lowStockCount} Low
+                      </span>
+                    ) : (
+                      <span className="text-[11px] font-bold text-[#00F5A0]">
+                        {inventoryItems.length} SKUs
+                      </span>
+                    )}
                   </div>
-                </div>
-              </button>
-            </div>
+                  <div>
+                    <div className="text-[15px] font-semibold text-[#F8FAFC]">Maal &amp; Stock</div>
+                    <div className="text-[11px] font-bold text-[#94A3B8]">
+                      {inventoryItems.length} SKUs • Walk &amp; Talk
+                    </div>
+                  </div>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() =>
+                    navigateTo(() =>
+                      appStore.setState({ activeTab: 'JOBS', focusedPartyId: null })
+                    )
+                  }
+                  className="rounded-[20px] bg-[#111827] border border-white/15 p-3.5 flex flex-col justify-between gap-3 text-left hover:border-[#00F5A0] transition-colors active:scale-[0.98] cursor-pointer"
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <Wrench className="w-6 h-6 text-[#00F5A0]" />
+                    {readyJobsCount > 0 ? (
+                      <span className="px-2 py-0.5 rounded-full bg-[#D1FAE5] text-[#064E3B] text-[10px] font-bold">
+                        {readyJobsCount} Ready
+                      </span>
+                    ) : (
+                      <span className="text-[11px] font-bold text-[#94A3B8]">
+                        {openJobCards.length} Open
+                      </span>
+                    )}
+                  </div>
+                  <div>
+                    <div className="text-[15px] font-semibold text-[#F8FAFC]">Kaam Job Cards</div>
+                    <div className="text-[11px] font-bold text-[#94A3B8]">
+                      4-Stage Repair Pipeline
+                    </div>
+                  </div>
+                </button>
+              )}
 
-            {/* Pending Supplier Stock-In Alert */}
-            {pendingStaging.length > 0 && (
-              <button
-                type="button"
-                onClick={() =>
-                  navigateTo(() =>
-                    appStore.setState({ verifyStagingSheetId: pendingStaging[0]!.id })
-                  )
-                }
-                className="w-full p-3.5 rounded-2xl bg-[#FFF2E0] border-2 border-[#B85600] text-[#7A3700] flex items-center justify-between gap-2 active:scale-[0.99] transition-transform"
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <AlertTriangle className="w-5 h-5 shrink-0" />
-                  <div className="text-left min-w-0">
-                    <div className="text-sm font-extrabold">
-                      {pendingStaging.length} Supplier Bill Verify Karein
-                    </div>
-                    <div className="text-xs font-semibold opacity-85 truncate">
-                      Maal aur cost stock mein jodne ke liye check karein
-                    </div>
-                  </div>
-                </div>
-                <ChevronRight className="w-5 h-5 shrink-0" />
-              </button>
-            )}
-
-            {/* Navigation Modules */}
-            <div className="bg-white rounded-2xl border border-[#D5D0C5] divide-y divide-[#EFECE4] overflow-hidden shadow-card">
-              <button
-                type="button"
-                onClick={() => navigateTo(() => appStore.openAnalyticsInsights())}
-                className="w-full px-3.5 py-3.5 flex items-center justify-between gap-3 text-left active:bg-[#F6F4EE]"
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-9 h-9 rounded-xl bg-[#FFF4ED] text-[#C2410C] flex items-center justify-center shrink-0">
-                    <TrendingUp className="w-5 h-5" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="text-sm font-extrabold text-[#111618]">
-                      Bikri &amp; Maal Insights
-                    </div>
-                    <div className="text-xs text-[#3D474D]">
-                      Munafa, fast/slow items, reorder &amp; udhaar aging
-                    </div>
-                  </div>
-                </div>
-                <ChevronRight className="w-4 h-4 text-[#3D474D] shrink-0" />
-              </button>
-
-              <button
-                type="button"
-                onClick={() =>
-                  navigateTo(() => appStore.setState({ activeTab: 'STOCK', focusedPartyId: null }))
-                }
-                className={`w-full px-3.5 py-3.5 flex items-center justify-between gap-3 text-left active:bg-[#F6F4EE] ${
-                  activeTab === 'STOCK' ? 'bg-[#E3F7ED]/40' : ''
-                }`}
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-9 h-9 rounded-xl bg-[#E3F7ED] text-[#044B2D] flex items-center justify-center shrink-0">
-                    <Package className="w-5 h-5" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="text-sm font-extrabold text-[#111618]">
-                      Maal / Inventory &amp; Stock
-                    </div>
-                    <div className="text-xs text-[#3D474D]">
-                      {inventoryItems.length} items
-                      {lowStockCount > 0 ? ` • ${lowStockCount} low stock` : ''}
-                    </div>
-                  </div>
-                </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  {lowStockCount > 0 && (
-                    <span className="px-2 py-0.5 rounded-full bg-[#FEECEC] text-[#7F1D1D] text-[11px] font-extrabold">
-                      {lowStockCount} Low
-                    </span>
-                  )}
-                  <ChevronRight className="w-4 h-4 text-[#3D474D]" />
-                </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() =>
-                  navigateTo(() => appStore.setState({ activeTab: 'JOBS', focusedPartyId: null }))
-                }
-                className={`w-full px-3.5 py-3.5 flex items-center justify-between gap-3 text-left active:bg-[#F6F4EE] ${
-                  activeTab === 'JOBS' ? 'bg-[#E3F7ED]/40' : ''
-                }`}
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-9 h-9 rounded-xl bg-[#EFECE4] text-[#111618] flex items-center justify-center shrink-0">
-                    <Wrench className="w-5 h-5" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="text-sm font-extrabold text-[#111618]">
-                      Kaam / Repair Job Cards
-                    </div>
-                    <div className="text-xs text-[#3D474D]">
-                      {openJobCards.length} active kaam
-                      {readyJobsCount > 0 ? ` • ${readyJobsCount} pickup ready` : ''}
-                    </div>
-                  </div>
-                </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  {readyJobsCount > 0 && (
-                    <span className="px-2 py-0.5 rounded-full bg-[#E3F7ED] text-[#044B2D] text-[11px] font-extrabold">
-                      {readyJobsCount} Ready
-                    </span>
-                  )}
-                  <ChevronRight className="w-4 h-4 text-[#3D474D]" />
-                </div>
-              </button>
-
+              {/* 3. Evening Galla */}
               <button
                 type="button"
                 onClick={() =>
@@ -225,49 +215,104 @@ export const MoreMenuDrawer: React.FC<Props> = ({
                     })
                   )
                 }
-                className="w-full px-3.5 py-3.5 flex items-center justify-between gap-3 text-left active:bg-[#F6F4EE]"
+                className="rounded-[20px] bg-[#111827] border border-white/15 p-3.5 flex flex-col justify-between gap-3 text-left hover:border-[#00F5A0] transition-colors active:scale-[0.98] cursor-pointer"
               >
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-9 h-9 rounded-xl bg-[#EFECE4] text-[#044B2D] flex items-center justify-center shrink-0">
-                    <Calculator className="w-5 h-5" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="text-sm font-extrabold text-[#111618]">
-                      Evening Galla &amp; CA Export
-                    </div>
-                    <div className="text-xs text-[#3D474D]">
-                      Cash count match, kharche &amp; Excel/PDF export
-                    </div>
+                <div className="flex items-center justify-between gap-1">
+                  <Calculator className="w-6 h-6 text-[#FF9900]" />
+                  <span className="font-mono-telemetry text-[11px] font-bold text-[#00F5A0] tabular-inr">
+                    {formatInr(expectedCashPaise)}
+                  </span>
+                </div>
+                <div>
+                  <div className="text-[15px] font-semibold text-[#F8FAFC]">Evening Galla</div>
+                  <div className="text-[11px] font-bold text-[#94A3B8]">
+                    Cash Drawer &amp; Munim-AI
                   </div>
                 </div>
-                <ChevronRight className="w-4 h-4 text-[#3D474D] shrink-0" />
               </button>
 
+              {/* 4. AI Bikri & Insights */}
               <button
                 type="button"
                 onClick={() =>
-                  navigateTo(() => appStore.setState({ activeTab: 'SETTINGS', focusedPartyId: null }))
+                  navigateTo(() => appStore.openAnalyticsInsights({ focus: 'SALES_TREND' }))
                 }
-                className={`w-full px-3.5 py-3.5 flex items-center justify-between gap-3 text-left active:bg-[#F6F4EE] ${
-                  activeTab === 'SETTINGS' ? 'bg-[#E3F7ED]/40' : ''
-                }`}
+                className="rounded-[20px] bg-[#111827] border border-white/15 p-3.5 flex flex-col justify-between gap-3 text-left hover:border-[#00F5A0] transition-colors active:scale-[0.98] cursor-pointer"
               >
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-9 h-9 rounded-xl bg-[#EFECE4] text-[#3D474D] flex items-center justify-center shrink-0">
-                    <Settings className="w-5 h-5" />
+                <div className="flex items-center justify-between gap-1">
+                  <TrendingUp className="w-6 h-6 text-[#00E5FF]" />
+                  <span className="px-2 py-0.5 rounded-full bg-[#D1FAE5] text-[#064E3B] text-[10px] font-bold">
+                    Live Insights
+                  </span>
+                </div>
+                <div>
+                  <div className="text-[15px] font-semibold text-[#F8FAFC]">
+                    AI Bikri &amp; Insights
                   </div>
-                  <div className="min-w-0">
-                    <div className="text-sm font-extrabold text-[#111618]">
-                      Settings, UPI QR &amp; Privacy
-                    </div>
-                    <div className="text-xs text-[#3D474D]">
-                      Dukaan profile, GST, phone login, install &amp; DPDP data
-                    </div>
+                  <div className="text-[11px] font-bold text-[#94A3B8]">
+                    Munafa &amp; Reorder
                   </div>
                 </div>
-                <ChevronRight className="w-4 h-4 text-[#3D474D] shrink-0" />
               </button>
-            </div>
+
+              {/* 5. Counter QR */}
+              <button
+                type="button"
+                onClick={handleOpenCounterQr}
+                className="rounded-[20px] bg-[#111827] border border-white/15 p-3.5 flex flex-col justify-between gap-3 text-left hover:border-[#00F5A0] transition-colors active:scale-[0.98] cursor-pointer"
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <QrCode className="w-6 h-6 text-[#00F5A0]" />
+                  <span className="text-[11px] font-bold text-[#94A3B8]">UPI Pass</span>
+                </div>
+                <div className="min-w-0">
+                  <div className="text-[15px] font-semibold text-[#F8FAFC]">Counter QR</div>
+                  <div className="text-[11px] font-bold text-[#94A3B8] truncate">
+                    {shop?.upiVpa ?? 'Set UPI ID →'}
+                  </div>
+                </div>
+              </button>
+
+              {/* 6. Control Center (Settings) */}
+              <button
+                type="button"
+                onClick={() =>
+                  navigateTo(() =>
+                    appStore.setState({ activeTab: 'SETTINGS', focusedPartyId: null })
+                  )
+                }
+                className="rounded-[20px] bg-[#111827] border border-white/15 p-3.5 flex flex-col justify-between gap-3 text-left hover:border-[#00F5A0] transition-colors active:scale-[0.98] cursor-pointer"
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <ShieldCheck className="w-6 h-6 text-[#F8FAFC]" />
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                      outboundQueue.length > 0
+                        ? 'bg-[#FEF3C7] text-[#78350F]'
+                        : 'bg-[#D1FAE5] text-[#064E3B]'
+                    }`}
+                  >
+                    {outboundQueue.length > 0 ? `${outboundQueue.length} Queued` : 'Synced!'}
+                  </span>
+                </div>
+                <div>
+                  <div className="text-[15px] font-semibold text-[#F8FAFC]">Control Center</div>
+                  <div className="text-[11px] font-bold text-[#94A3B8]">
+                    Tax Mode &amp; DPDP Vault
+                  </div>
+                </div>
+              </button>
+            </section>
+
+            {/* Quick Manual Bill Fallback Pill */}
+            <button
+              type="button"
+              onClick={() => navigateTo(onOpenManualEntry)}
+              className="w-full min-h-[44px] rounded-full bg-[#111827] border border-white/15 text-[#E2E8F0] text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer hover:border-[#00F5A0]"
+            >
+              <Plus className="w-4 h-4 text-[#00F5A0]" />
+              <span>Manual Bill / Udhaar Likhein</span>
+            </button>
           </div>
         </Drawer.Content>
       </Drawer.Portal>
