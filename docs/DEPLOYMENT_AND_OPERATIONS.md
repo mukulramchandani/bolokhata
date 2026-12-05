@@ -1,130 +1,78 @@
-# BoloKhata Deployment & Operations Guide
+# BoloKhata V1.0 — Deployment & Operations Runbook
 
-This guide covers environment configuration, Google Cloud (`gcloud`) setup, Cloudflare Workers + D1 deployment, verification commands, and troubleshooting.
+## 1. Environment Configuration: `.env` vs `.dev.vars`
 
----
+BoloKhata separates **Cloudflare deployment CLI credentials** from **Worker runtime secrets**:
 
-## 1. Environment Configuration Files
+### A. `.env` (Cloudflare CLI & Provisioning Metadata — Gitignored)
+Copy `.env.example` to `.env` for Wrangler CLI authentication when deploying from your local shell or CI:
+- `CLOUDFLARE_API_TOKEN` — Cloudflare API Token created with the **"Edit Cloudflare Workers"** template (plus D1 & R2 edit permissions).
+- `CLOUDFLARE_ACCOUNT_ID` — Found on the Cloudflare Dashboard right sidebar (Workers & Pages Overview).
+- `CLOUDFLARE_D1_PROD_ID` / `CLOUDFLARE_D1_STAGING_ID` — D1 database UUIDs returned when creating D1 databases (to place into `wrangler.jsonc`).
 
-| File | Tracked in Git | Purpose |
-|---|---|---|
-| `.dev.vars.example` | Yes | Template showing `GEMINI_API_KEY` and `GCP_TTS_API_KEY` |
-| `.dev.vars` | **No** (`.gitignore`) | Local Worker secrets loaded automatically by `wrangler dev --local` |
-| `.env.example` | Yes | Template showing Cloudflare deployment credentials & GCP project metadata |
-| `.env` | **No** (`.gitignore`) | Local placeholders for `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_D1_DATABASE_ID` |
-| `wrangler.jsonc` | Yes | Worker entrypoint, Static Assets config, D1 binding, non-secret `vars` (`GEMINI_MODEL`, `GEMINI_TTS_MODEL`, `TTS_PRIMARY_PROVIDER`) |
-
-> **Security Rule:** Never prefix `GEMINI_API_KEY` or `GCP_TTS_API_KEY` with `VITE_`. Vite only injects `VITE_*` variables into browser JS bundles.
-
----
-
-## 2. Google Cloud & Gemini Provisioning (`gcloud`)
-
-BoloKhata uses two Google APIs via standard REST + API keys:
-1. **Gemini API (`generativelanguage.googleapis.com`):** Powers `gemini-3-flash-preview` (audio-to-JSON) and Tier 2 TTS (`gemini-3.1-flash-tts-preview`).
-2. **Cloud Text-to-Speech API (`texttospeech.googleapis.com`):** Powers Tier 1 `Chirp 3 HD` MP3 voices (`hi-IN`, `kn-IN`, `ta-IN`, `mr-IN`, `en-IN`).
-
-To provision or rotate keys using `gcloud`:
-
-```bash
-# Set target billing-enabled GCP project
-export GCP_PROJECT="YOUR_GCP_PROJECT_ID"
-
-# Enable APIs
-gcloud services enable \
-  generativelanguage.googleapis.com \
-  texttospeech.googleapis.com \
-  apikeys.googleapis.com \
-  --project="$GCP_PROJECT"
-
-# Create restricted API keys
-gcloud services api-keys create \
-  --project="$GCP_PROJECT" \
-  --display-name="BoloKhata Gemini API Key" \
-  --api-target=service=generativelanguage.googleapis.com
-
-gcloud services api-keys create \
-  --project="$GCP_PROJECT" \
-  --display-name="BoloKhata Cloud TTS Key" \
-  --api-target=service=texttospeech.googleapis.com
-```
-
-Copy the returned `keyString` values into `.dev.vars`:
-```env
-GEMINI_API_KEY=...
-GCP_TTS_API_KEY=...
-```
-
-> **Note on Quotas:** Free-tier Gemini API projects are subject to daily request caps (e.g., 20 requests/day on `gemini-3-flash` free tier). Link an active billing account / AI Studio credits to your Gemini project for uninterrupted demos and production traffic.
-
----
-
-## 3. Cloudflare Workers & D1 Deployment
-
-### 3.1 Authenticate Wrangler
-Either run interactive OAuth login:
-```bash
-npx wrangler login
-```
-Or populate `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` inside `.env` and export them in your shell before running Wrangler commands:
+Load `.env` into your shell session before running remote Wrangler commands:
 ```bash
 set -a && source .env && set +a
+npx wrangler whoami
 ```
+*(Alternatively, run `npx wrangler login` interactively in a browser-enabled terminal.)*
 
-### 3.2 Provision & Migrate Remote D1 Database
+### B. `.dev.vars` (Local Miniflare Worker Secrets — Gitignored)
+Used automatically by `npm run dev` (`vite` + Miniflare) and `npm test`:
+- `SESSION_HMAC_SECRET` — 64-char hex secret for session & IP hashing.
+- `TURNSTILE_SECRET_KEY` — Cloudflare Turnstile secret (use `1x0000000000000000000000000000000AA` for always-pass testing).
+- `GEMINI_API_KEY` — Google AI Studio key for Gemini 3 Flash (primary voice & Snap-to-Khata) and Tier-2 TTS fallback (or set `GCP_VERTEX_SERVICE_ACCOUNT_JSON` to draw via GCP Vertex AI using either a standard SA JSON or keyless Workload Identity Federation `type: "workload_identity"` config).
+- `GCP_SPEECH_SERVICE_ACCOUNT_JSON` (or `GCP_TTS_API_KEY`) — Google Cloud TTS (`Chirp 3: HD`) & STT v2 (`Chirp 2`) credentials (supports both standard SA JSON and `type: "workload_identity"` OIDC WIF JSON when `constraints/iam.disableServiceAccountKeyCreation` is enforced).
+- `SARVAM_API_KEY` — Sarvam AI Saaras v3 Indic ASR escalation & Bulbul v2 TTS failover.
+- `MSG91_AUTH_KEY`, `MSG91_DLT_TEMPLATE_ID`, `MSG91_WHATSAPP_TEMPLATE_NAME`, `MSG91_WHATSAPP_INTEGRATED_NUMBER` — Production WhatsApp Utility OTP & TRAI DLT SMS delivery (`FIREBASE_WEB_API_KEY` optional standby).
+
+---
+
+## 2. One-Time Cloudflare Production Provisioning
+
 ```bash
-# 1. Create production D1 database
-npx wrangler d1 create bolokhata-db
+# 1. Authenticate Wrangler (either via .env CLOUDFLARE_API_TOKEN + CLOUDFLARE_ACCOUNT_ID or `wrangler login`)
+npx wrangler whoami
 
-# 2. Paste the returned database_id into wrangler.jsonc (replace REPLACE_WITH_D1_DATABASE_ID)
-#    and optionally record it in .env under CLOUDFLARE_D1_DATABASE_ID
+# 2. Provision APAC D1 Database & Private R2 Bucket
+npx wrangler d1 create bolokhata-d1-prod --location=apac
+npx wrangler r2 bucket create bolokhata-media-prod --location=apac
 
-# 3. Apply D1 schema and demo seed remotely
-npm run db:migrate:remote
-```
+# 3. Put the returned D1 database_id into wrangler.jsonc (`d1_databases[0].database_id`),
+#    and verify `vars.APP_ORIGIN` matches your production domain or `*.workers.dev` URL!
 
-### 3.3 Upload Secrets & Deploy Unified Worker
-```bash
-# Upload Worker secrets (reads interactively or via stdin)
+# 4. Apply remote D1 schema migrations
+npx wrangler d1 migrations apply bolokhata-d1-prod --remote
+
+# 5. Push production Worker secrets (targets Worker "bolokhata" defined in wrangler.jsonc)
+npx wrangler secret put SESSION_HMAC_SECRET
+npx wrangler secret put TURNSTILE_SECRET_KEY
 npx wrangler secret put GEMINI_API_KEY
-npx wrangler secret put GCP_TTS_API_KEY   # Optional if relying on Gemini TTS Tier 2
-
-# Build React PWA (./dist) and deploy single Worker + Static Assets
-npm run deploy
+npx wrangler secret put GCP_VERTEX_SERVICE_ACCOUNT_JSON
+npx wrangler secret put GCP_SPEECH_SERVICE_ACCOUNT_JSON
+npx wrangler secret put GCP_TTS_API_KEY
+npx wrangler secret put GCP_PROJECT_ID
+npx wrangler secret put SARVAM_API_KEY
+npx wrangler secret put MSG91_AUTH_KEY
 ```
+
+*(For staging, create `bolokhata-d1-staging` and `bolokhata-media-staging`, update `env.staging` in `wrangler.jsonc`, and pass `--env staging`.)*
 
 ---
 
-## 4. Verification & Smoke Tests
+## 3. Build, CI Gates & Deploy
+
+Every release passes all gates defined in `.github/workflows/ci-deploy.yml`:
 
 ```bash
-# 1. Typecheck client + worker and build production SPA
-npm run typecheck && npm run build
-
-# 2. Confirm no secrets leaked into frontend bundle
-grep -rnE "AIza|GEMINI_API_KEY|GCP_TTS_API_KEY" dist/ || echo "Clean"
-
-# 3. Start local stack (Worker :8787 + Vite :5173)
-npm run dev
-
-# 4. Smoke-test bootstrap & demo presets
-curl -s "http://127.0.0.1:8787/api/bootstrap?shopId=demo_shop_1"
-curl -s -X POST http://127.0.0.1:8787/api/voice/preset \
-  -H "Content-Type: application/json" \
-  -d '{"shopId":"demo_shop_1","presetId":"hinglish_udhaar"}'
-curl -s -X POST http://127.0.0.1:8787/api/voice/preset \
-  -H "Content-Type: application/json" \
-  -d '{"shopId":"demo_shop_1","presetId":"spoken_correction"}'
+npm run lint         # ESLint zero-error check
+npm run typecheck    # Client & Worker strict TypeScript check
+npm test             # Vitest unit + Miniflare D1/R2 integration tests
+npm run eval:golden  # Golden voice (250) + parchi (100) accuracy & math recall gates
+npm run build        # Builds dist/bolokhata + dist/client + dist/client/sw.js
+npm run deploy       # vite build && wrangler deploy (updates bolokhata Worker)
 ```
 
----
-
-## 5. Troubleshooting
-
-| Symptom | Cause & Resolution |
-|---|---|
-| `HTTP 429` (`GenerateRequestsPerDayPerProjectPerModel-FreeTier`) | Free-tier daily quota exhausted on `GEMINI_API_KEY`. Wait for daily reset or replace `GEMINI_API_KEY` in `.dev.vars` / Cloudflare Secrets with a billed AI Studio key. |
-| `HTTP 402` (`Your prepayment credits are depleted`) | AI Studio project prepay credits are empty; top up billing in Google AI Studio or use a different funded key. |
-| Microphone unavailable in browser | `navigator.mediaDevices.getUserMedia` requires a secure context (`https://` or `http://localhost`). Deploy to Cloudflare Workers (`*.workers.dev` HTTPS) for mobile phone testing. |
-| Audio doesn't play automatically on iOS Safari | Verify `unlockAudio()` runs synchronously inside `VoiceDock`'s click handler; `useAudioPlayer.ts` automatically falls back to `window.speechSynthesis` if playback is blocked. |
-| `npm run dev` says port `8787` in use | Stop any prior `wrangler dev` process (`pkill -f wrangler`) and re-run `npm run dev`. |
+## 4. Free-Tier Protection & Upgrade Thresholds
+- Cloudflare Workers Free tier caps CPU time at `10ms` per invocation (`100K` reqs/day, `100K` D1 writes/day).
+- Upgrade to **Workers Paid ($5/month)** before daily requests cross `70,000/day`, daily D1 writes cross `70,000/day`, or P99 Worker CPU approaches `7.5ms`. Zero code or schema changes are required when upgrading.

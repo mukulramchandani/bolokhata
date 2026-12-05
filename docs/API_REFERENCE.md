@@ -1,139 +1,73 @@
-# BoloKhata REST API & Schema Reference
+# BoloKhata V1.0 — Backend API Reference
 
-All backend endpoints are served by the Hono router in `src/worker/index.ts` under `/api/*`. Every error returns clean JSON `{ "error": string }` with an appropriate HTTP status code (`400`, `404`, `413`, `429`, `500`).
+All endpoints are served under same-origin `/api/*` by Hono (`src/worker/app.ts`) and return standardized envelopes defined in [src/shared/contracts.ts](../src/shared/contracts.ts):
 
----
+- **Success:** `{ ok: true, requestId: string, serverTimeMs: number, deduplicated?: boolean, data: T }`
+- **Error:** `{ ok: false, requestId: string, error: { code: ErrorCode, message: string, localizedPrompt?: string, retryAfterSeconds?: number } }`
 
-## 1. Endpoints Overview
-
-| Method & Path | Purpose |
-|---|---|
-| `GET /api/health` | Lightweight Worker health probe |
-| `GET /api/bootstrap?shopId=demo_shop_1` | Load shop profile, IST stats, ledger, due reminders, and customers (auto-seeds `demo_shop_1` if empty) |
-| `POST /api/demo/reset` | Reset `demo_shop_1` back to fresh IST demo state |
-| `PATCH /api/shop` | Update Shop UPI ID and regenerate transaction/reminder UPI links |
-| `POST /api/voice/turn` | Process uploaded browser audio clip (`multipart/form-data`) through Gemini 3 Flash + Orchestrator + TTS |
-| `POST /api/voice/clarify-chip` | Resolve an `AWAITING_CLARIFICATION` turn using a tapped quick chip |
-| `POST /api/voice/preset` | Run one of the 4 Judge Demo Presets (`hinglish_udhaar`, `kanglish_udhaar`, `noisy_workshop`, `spoken_correction`) |
-| `POST /api/transactions/:id/undo` | Mark transaction `UNDONE`, restore any settled *udhaar* rows, recompute stats, and return spoken undo confirmation |
-| `PATCH /api/transactions/:id` | Manual fallback edit (`customerName`, `totalAmount`, `type`, `dueDate`, `items`); regenerates `whatsappText` |
+## Middleware Chain
+1. `requestContextMiddleware` — Generates ULID `requestId`, measures latency, hashes client IP (`SHA-256`), emits structured JSON logs.
+2. `securityHeadersMiddleware` — Sets HSTS, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, CSP, and `Origin` / `Sec-Fetch-Site` CSRF validation on state-mutating verbs.
+3. `sessionAuthMiddleware` — Resolves `__Host-bk_sess` (or `bk_sess_dev` on non-HTTPS local dev) against `users_sessions JOIN shops`.
 
 ---
 
-## 2. Detailed Endpoint Contracts
+## Endpoint Catalog
 
-### `GET /api/bootstrap`
-- **Query Params:** `shopId` (optional, defaults to `demo_shop_1`)
-- **Response (`200 OK` — `BootstrapResponse`):**
-```json
-{
-  "shop": {
-    "id": "demo_shop_1",
-    "name": "Sharma Auto & Hardware",
-    "ownerName": "Rakesh Sharma",
-    "upiId": "sharmaauto@okicici",
-    "defaultLanguage": "hi-IN"
-  },
-  "stats": {
-    "todayCash": 350,
-    "todayUpi": 1200,
-    "todayNewUdhaar": 0,
-    "totalPendingUdhaar": 1450,
-    "dueTodayCount": 2,
-    "todayIst": "2026-11-30"
-  },
-  "transactions": [],
-  "dueReminders": [],
-  "customers": []
-}
-```
+### Health
+- `GET /api/health` *(Public)* — Returns `{ service: 'bolokhata-edge', status: 'healthy' }`.
 
-### `POST /api/voice/turn`
-- **Content-Type:** `multipart/form-data`
-- **Fields:**
-  - `audio` (`File`, required): Browser recording (`audio/webm`, `audio/mp4`, `audio/ogg`, `audio/mp3`)
-  - `shopId` (`string`, optional, default `demo_shop_1`)
-  - `pendingTurnId` (`string`, optional): Set when answering an active clarification prompt
-  - `clientNoiseDb` (`string`, optional): Peak dBFS measured client-side
-- **Validation Guards:**
-  - `audio.size > 5 MB` → `413 Payload Too Large`
-  - `audio.size < 100 bytes` → `200 OK` with `state: "NOISE_RETRY"` (zero DB transaction write)
+### Auth (`/api/auth/*`)
+- `POST /api/auth/guest` *(Public + Turnstile)* — Body: `GuestStartReqSchema`. Creates `shops(is_guest=1)` + `users_sessions(GUEST_ACTIVE)` + `GUEST_TRIAL` quota; sets session cookie.
+- `POST /api/auth/send-otp` *(Public/Guest + Turnstile)* — Body: `SendOtpReqSchema` (`+91XXXXXXXXXX`, `WHATSAPP` | `SMS_DLT`). Enforces D1 sliding-window rate limits (max 3/phone/15m, max 8/IP/hr). Dispatches 4-digit OTP via `Msg91OtpProvider` (or `FirebaseStandbyOtpProvider`), including `\n@bolokhata.in #XXXX` WebOTP suffix on SMS.
+- `POST /api/auth/verify-otp` *(Session)* — Body: `VerifyOtpReqSchema`. Verifies OTP; promotes guest shop in-place (`is_guest=0`) or merges `< 24h` guest trial records atomically into an existing verified shop matching `phone_e164`.
+- `POST /api/auth/logout` *(Optional Session)* — Revokes session in D1 and clears session cookie.
 
-### `POST /api/voice/clarify-chip`
-- **Body:**
-```json
-{
-  "shopId": "demo_shop_1",
-  "pendingTurnId": "turn_abc123",
-  "chipValue": "Udhaar likho"
-}
-```
-- **Response (`200 OK`):** `VoiceTurnResponse` (`state: "COMMITTED"`, parent turn marked `RESOLVED`).
+### Onboarding & Bootstrap
+- `POST /api/onboarding/consent` *(Auth)* — Body: `DpdpConsentReqSchema`. Verifies canonical `noticeTextSha256`, records `dpdp_consents`, advances `onboarding_step` to `SPOKEN_SETUP`.
+- `PATCH /api/onboarding/shop-profile` *(Auth)* — Body: `UpdateShopSetupReqSchema`. Updates shop name, trade category (`SERVICE_JOB_CARDS` vs `RETAIL_STOCK`), UPI VPA, GST settings, and module toggles.
+- `GET /api/bootstrap?dateIst=YYYY-MM-DD` *(Auth)* — Batched D1 read returning `BootstrapDto` (`shop`, `quota`, `parties`, `todayTransactions`, `todayExpenses`, `openJobCards`, `inventoryItems`, `pendingStaging`, `todayGalla`, `totalReceivablePaise`, `lowStockCount`).
 
-### `POST /api/voice/preset`
-- **Body:**
-```json
-{
-  "shopId": "demo_shop_1",
-  "presetId": "hinglish_udhaar",
-  "pendingTurnId": null
-}
-```
-- **Supported `presetId` values:**
-  1. `hinglish_udhaar`: Logs ₹450 *udhaar* for Raju Bhai (2x PVC pipe, 1x Valve, Monday due) via live Gemini + D1 + TTS.
-  2. `kanglish_udhaar`: Logs ₹250 *udhaar* for Suresh Gowda (Spark plug, tomorrow due) in Kannada/Kanglish.
-  3. `noisy_workshop`: Deterministic `NOISE_RETRY` with real TTS audio proving zero ledger corruption.
-  4. `spoken_correction`: Runs live Gemini extraction on *"Nahi, amount galat hai, 550 rupaye kar de"* (`CORRECT_LAST`).
+### Voice AI (`/api/voice/*`)
+- `POST /api/voice/turn` *(Auth + Quota)* — `multipart/form-data` (`audio`, `meta: VoiceTurnMetaSchema`, optional `intakeImage`). Executes adaptive hybrid extraction, deterministic guardrails, transactional commit, and 3-tier TTS. Deduplicates on `(shop_id, idempotency_key)`.
+- `POST /api/voice/clarify` *(Auth)* — Body: `ClarifyReplyReqSchema`. Resolves a pending `CLARIFICATION_ASKED` turn from a 2-chip tap without re-recording audio.
 
-### `VoiceTurnResponse` Shape
-```json
-{
-  "turnId": "turn_7d3c...",
-  "state": "COMMITTED",
-  "intent": "LOG_TRANSACTION",
-  "transcript": "Raju bhai ka 450 udhaar likh de...",
-  "detectedLanguage": "hi-IN",
-  "confidence": 0.96,
-  "spokenReply": "Theek hai, Raju Bhai ke 450 rupaye udhaar likh diye hain.",
-  "ttsAudioBase64": "...",
-  "ttsMimeType": "audio/mp3",
-  "ttsProvider": "gcp_chirp3",
-  "undoExpiresAt": 1796000010000,
-  "affectedTransaction": { "...": "TransactionDTO" },
-  "clarification": null,
-  "reminders": [],
-  "updatedStats": { "...": "ShopStatsDTO" },
-  "openReminderSheet": false,
-  "debug": {
-    "geminiMs": 1420,
-    "ttsMs": 890,
-    "totalMs": 2340
-  }
-}
-```
+### Snap-to-Khata (`/api/snap/*`)
+- `POST /api/snap/analyze` *(Auth + Quota)* — `multipart/form-data` (`image <= 358,400 bytes` WebP/JPEG verified by magic bytes, optional `audio`, `meta`). Stores proof in R2, extracts items via multimodal Gemini, runs `auditBillArithmetic`, and either returns customer parchi review (`SnapAnalyzeResponseDto`) or stages supplier bill into `stock_in_staging(PENDING_VERIFY)`.
+- `POST /api/snap/commit-bill` *(Auth)* — Body: `CommitSnapBillReqSchema`. Commits reviewed customer bill with explicit math resolution choice (`EXACT_MATCH` | `USED_COMPUTED` | `USED_HANDWRITTEN` | `MANUAL_OVERRIDE`).
 
-### `POST /api/transactions/:id/undo`
-- **Body:** `{ "shopId": "demo_shop_1" }`
-- **Behavior:** Marks transaction `status = 'UNDONE'`. If the transaction is `UDHAAR_SETTLED`, restores linked `UDHAAR_GIVEN` rows (`settled_by_tx_id = :id`) back to `status = 'ACTIVE'`.
-- **Response (`200 OK`):** `{ ok, stats, transactions, dueReminders, spokenReply, ttsAudioBase64, ttsMimeType, ttsProvider }`.
+### Ledger & Parties
+- `GET /api/transactions?dateIst=&partyId=&limit=40` *(Auth)* — Lists committed transactions with items and split legs.
+- `POST /api/transactions` *(Auth)* — Body: `ManualTransactionReqSchema`. Manual creation of `SALE_BILL`, `UDHAAR_GIVEN`, `UDHAAR_RECEIVED`, `SUPPLIER_PURCHASE`, `SUPPLIER_PAID`.
+- `PATCH /api/transactions/:id` *(Auth)* — Body: `PatchTransactionReqSchema`. Patches amount, payment split, party, or due date with atomic party balance adjustments and `TX_PATCHED` audit entry.
+- `POST /api/transactions/:id/undo` *(Auth)* — Body: `UndoReqSchema`. Reverses transaction, party receivable/payable delta, and inventory movements (`UNDO_RESTORE`).
+- `GET /api/parties?type=&filter=DUE_TODAY|OVERDUE` *(Auth)* — Lists customer/supplier balances and due filters.
+- `POST /api/parties` *(Auth)* — Body: `UpsertPartyReqSchema`. Creates/matches party with optional `disambiguatorTag`.
+- `GET /api/parties/:id/ledger?limit=50` *(Auth)* — Chronological statement + R2 proof URLs + localized WhatsApp reminder text & UPI URI.
+- `POST /api/parties/:id/mark-reminded` *(Auth)* — Stamps `last_reminder_sent_at_ms`.
 
-### `PATCH /api/transactions/:id`
-- **Body:** `{ shopId, customerName?, totalAmount?, type?, dueDate?, items? }`
-- **Behavior:** Updates fields and deterministically regenerates `whatsappText` via `buildFallbackBillMessage`.
-- **Response (`200 OK`):** `{ transaction, stats, transactions, dueReminders }`.
+### Job Cards (`/api/job-cards/*`)
+- `GET /api/job-cards?status=OPEN,IN_PROGRESS,READY&dueIst=` *(Auth)* — Lists job cards ordered by status & promised pickup.
+- `POST /api/job-cards` *(Auth)* — JSON (`CreateJobCardReqSchema`) or `multipart/form-data` (`meta` + optional `intakeImage`). Stage-1 intake + advance payment tracking.
+- `POST /api/job-cards/:id/items` *(Auth)* — Body: `AddJobItemReqSchema`. Stage-2 mid-job spare part / labor addition + automatic spare part stock deduction.
+- `POST /api/job-cards/:id/ready` *(Auth)* — Stage-3 flips status to `READY` and generates regional pickup WhatsApp copy & UPI link for `balanceDuePaise`.
+- `POST /api/job-cards/:id/settle` *(Auth)* — Body: `SettleJobCardReqSchema`. Stage-4 records `JOB_CARD_INVOICE` (adjusting advance) and marks `DELIVERED`.
 
-### `PATCH /api/shop`
-- **Body:** `{ shopId, upiId }` (requires `@` in `upiId`, else `400`).
-- **Response (`200 OK`):** `{ shop, transactions, dueReminders }`.
+### Inventory (`/api/inventory/*`)
+- `GET /api/inventory?lowStockOnly=0|1` *(Auth)* — Returns progressive SKU catalog and pending `stock_in_staging` queue.
+- `POST /api/inventory/walk-talk-photo` *(Auth)* — `multipart/form-data` (`image`, optional `audio`, `businessDateIst`). Uploads shelf photo to R2 and sets tracked stock counts (`WALK_TALK_SET_COUNT`).
+- `POST /api/inventory/staging/:id/approve` *(Auth)* — Body: `ApproveStockInReqSchema`. Mandatory Owner Verify Stock-In gate: updates stock, writes `VERIFIED_STOCK_IN` movements, and logs `SUPPLIER_PURCHASE`.
+- `POST /api/inventory/staging/:id/discard` *(Auth)* — Marks staged supplier invoice `DISCARDED`.
+- `POST /api/inventory/merge` *(Auth)* — Body: `MergeSkuReqSchema`. Merges duplicate SKUs, combining aliases & stock counts.
 
----
+### Expenses, Galla & Exports
+- `POST /api/expenses` *(Auth)* — Body: `CreateExpenseReqSchema`.
+- `POST /api/expenses/:id/undo` *(Auth)* — Body: `UndoReqSchema`.
+- `GET /api/galla/today?dateIst=` *(Auth)* — Live cash drawer breakdown with 00:00–03:59 AM IST carryover check.
+- `POST /api/galla/reconcile` *(Auth)* — Body: `ReconcileGallaReqSchema` (`OPENING_CASH` | `CLOSING_COUNT`).
+- `GET /api/exports/ca-pack?fromIst=&toIst=` *(Auth)* — Returns structured `CaExportPackDto` for client-side `XLSX`/`CSV`/`PDF` generation.
 
-## 3. Gemini Structured Extraction Contract (`VOICE_TURN_SCHEMA`)
-
-Defined in `src/worker/services/prompts.ts` and passed via `generationConfig.responseSchema`:
-
-- **Intents (`8`):** `LOG_TRANSACTION`, `SETTLE_UDHAAR`, `CORRECT_LAST`, `UNDO_LAST`, `QUERY_SUMMARY`, `LIST_DUE_REMINDERS`, `CLARIFY_NEEDED`, `NOISE_RETRY`
-- **Detected Locales (`5`):** `hi-IN`, `kn-IN`, `ta-IN`, `mr-IN`, `en-IN`
-- **Transaction Types (`4`):** `SALE_CASH`, `SALE_UPI`, `UDHAAR_GIVEN`, `UDHAAR_SETTLED`
-- **Patch Fields (`5`):** `total_amount`, `customer_name`, `transaction_type`, `due_date`, `items`
-- **Server-Side Confidence Gate:** Even if Gemini emits `LOG_TRANSACTION`, `orchestrator.ts` forces `CLARIFY_NEEDED` whenever `total_amount_inr <= 0`, `transaction_type` is null, or `confidence < 0.78`.
+### Media & India DPDP Privacy
+- `GET /api/media/*` *(Auth)* — Tenant-isolated R2 media streaming proxy.
+- `GET /api/privacy/export` *(Auth)* — Full DPDP JSON data archive + media URL manifest + `DPDP_DATA_EXPORTED` audit entry.
+- `POST /api/privacy/erase` *(Auth)* — Body: `{ confirmText: "DELETE" }`. Paginated R2 purge (`shops/{shopId}/`), cascading D1 shop deletion, anonymized `DPDP_ACCOUNT_ERASED` audit tombstone, and session cookie clearance.

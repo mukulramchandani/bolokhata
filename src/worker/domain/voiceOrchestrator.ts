@@ -1,0 +1,1577 @@
+// src/worker/domain/voiceOrchestrator.ts
+// Unified Adaptive Confidence-Escalation Voice Orchestrator across all 19 Phase 1 Intents
+
+import { generateUlid } from '@shared/ulid';
+import { formatInr, formatQtyMilli, rupeesToPaise } from '@shared/currency';
+import { resolveRelativeIstDate } from '@shared/istDate';
+import {
+  buildUpiUri,
+  buildWhatsAppBillMessage,
+  buildWhatsAppUdhaarReminder,
+} from '@shared/whatsappTemplates';
+import {
+  TRADE_VERTICAL_CONFIG,
+  TradeCategorySchema,
+  type ClarificationChip,
+  type ShopProfileDto,
+  type SupportedLocale,
+  type TradeCategory,
+  type VoiceTurnMetaSchema,
+  type VoiceTurnResponseDto,
+} from '@shared/contracts';
+import type { z } from 'zod';
+import type { AuthenticatedSession } from '../env';
+import type { IAsrProvider, IMultimodalExtractor, ITtsProvider, ShopPromptContext } from '../ai/interfaces';
+import { buildCompactShopContext } from '../ai/contextBuilder';
+import type { VoiceExtractionResult } from '../ai/schemas';
+import {
+  auditBillArithmetic,
+  computeEffectiveConfidence,
+  computeIndicPhoneticCode,
+  detectCrossModelDisagreement,
+  normalizeSpokenUnitAndQty,
+  resolveShopParty,
+  shouldEscalateToIndicAsr,
+  type PartyCandidate,
+} from './guardrails';
+import {
+  commitTransaction,
+  findOrCreateParty,
+  getTransactionCardById,
+  listShopParties,
+  patchTransaction,
+  undoTransaction,
+} from './ledgerService';
+import {
+  addJobCardItems,
+  createJobCard,
+  listJobCards,
+  markJobCardReady,
+  settleJobCard,
+} from './jobCardService';
+import {
+  approveStockInStaging,
+  listInventoryAndStaging,
+  upsertWalkTalkStock,
+} from './inventoryService';
+import { computeLiveGallaSummary, createExpense, reconcileGalla, undoExpense } from './gallaService';
+
+export type VoiceTurnMeta = z.infer<typeof VoiceTurnMetaSchema>;
+
+interface VoiceTurnRow {
+  id: string;
+  detected_intent: string;
+  detected_locale: SupportedLocale;
+  transcript_redacted: string;
+  overall_confidence: number;
+  gate_outcome: VoiceTurnResponseDto['gateOutcome'];
+  pending_draft_json: string | null;
+  spoken_reply_text: string;
+  result_entity_type: string | null;
+  result_entity_id: string | null;
+}
+
+function buildPaymentSplits(
+  totalPaise: number,
+  splits: VoiceExtractionResult['payment_splits'],
+  baseDateIst: string
+): Array<{ paymentMode: 'CASH' | 'UPI' | 'UDHAAR'; amountPaise: number; dueDateIst?: string | null }> {
+  if (splits.length === 0) return [];
+  const resolved: Array<{
+    paymentMode: 'CASH' | 'UPI' | 'UDHAAR';
+    amountPaise: number;
+    dueDateIst?: string | null;
+  }> = [];
+
+  let fixedSum = 0;
+  let remainderIndex = -1;
+
+  for (let i = 0; i < splits.length; i++) {
+    const s = splits[i]!;
+    const due = s.due_date_ist ? (resolveRelativeIstDate(s.due_date_ist, baseDateIst) ?? s.due_date_ist) : null;
+    if (s.is_remainder || s.amount_inr == null) {
+      remainderIndex = i;
+      resolved.push({ paymentMode: s.mode, amountPaise: 0, dueDateIst: due });
+    } else {
+      const p = rupeesToPaise(s.amount_inr);
+      fixedSum += p;
+      resolved.push({ paymentMode: s.mode, amountPaise: p, dueDateIst: due });
+    }
+  }
+
+  if (remainderIndex >= 0 && totalPaise > fixedSum) {
+    resolved[remainderIndex]!.amountPaise = totalPaise - fixedSum;
+  } else if (resolved.length === 1 && resolved[0]!.amountPaise === 0 && totalPaise > 0) {
+    resolved[0]!.amountPaise = totalPaise;
+  } else if (fixedSum !== totalPaise && resolved.length === 1) {
+    resolved[0]!.amountPaise = totalPaise;
+  }
+
+  return resolved.filter((r) => r.amountPaise > 0);
+}
+
+function normalizeItemsAndAudit(
+  extraction: VoiceExtractionResult
+): {
+  items: Array<{
+    inventoryItemId?: string | null;
+    itemName: string;
+    qtyMilli: number;
+    unitLabel: string;
+    unitPricePaise: number;
+  }>;
+  totalPaise: number;
+  hasAuditMismatch: boolean;
+} {
+  const normalized = extraction.items.map((it) => {
+    const { qtyMilli, unitLabel } = normalizeSpokenUnitAndQty(it.qty, it.unit, extraction.raw_transcript);
+    const unitPricePaise = it.unit_price_inr != null ? rupeesToPaise(it.unit_price_inr) : null;
+    const writtenLineTotalPaise = it.line_total_inr != null ? rupeesToPaise(it.line_total_inr) : null;
+    return {
+      inventoryItemId: it.matched_sku_id ?? null,
+      name: it.name,
+      qtyMilli,
+      unitLabel,
+      unitPricePaise,
+      writtenLineTotalPaise,
+    };
+  });
+
+  const explicitTotalPaise =
+    extraction.explicit_total_inr != null && extraction.explicit_total_inr > 0
+      ? rupeesToPaise(extraction.explicit_total_inr)
+      : null;
+
+  const audit = auditBillArithmetic(
+    normalized.map((n) => ({
+      name: n.name,
+      qtyMilli: n.qtyMilli,
+      unitPricePaise: n.unitPricePaise,
+      writtenLineTotalPaise: n.writtenLineTotalPaise,
+    })),
+    0,
+    0,
+    explicitTotalPaise
+  );
+
+  const items = audit.normalizedLines.map((al, idx) => ({
+    inventoryItemId: normalized[idx]?.inventoryItemId ?? null,
+    itemName: al.name,
+    qtyMilli: al.qtyMilli,
+    unitLabel: normalized[idx]?.unitLabel ?? 'pcs',
+    unitPricePaise: al.unitPricePaise,
+  }));
+
+  return {
+    items,
+    totalPaise: audit.computedGrandTotalPaise || explicitTotalPaise || 0,
+    hasAuditMismatch: audit.hasGrandTotalMismatch,
+  };
+}
+
+function buildNoiseRetryReply(locale: SupportedLocale): string {
+  switch (locale) {
+    case 'kn-IN':
+      return 'ಶಬ್ದ ಜಾಸ್ತಿ ಇದೆ, ಫೋನ್ ಹತ್ತಿರ ಹಿಡಿದು ಮತ್ತೆ ಹೇಳಿ.';
+    case 'ta-IN':
+      return 'சத்தம் அதிகமாக உள்ளது, போனை அருகில் வைத்து மீண்டும் சொல்லுங்கள்.';
+    case 'mr-IN':
+      return 'आवाज जास्त आहे, फोन जवळ धरून पुन्हा बोला.';
+    case 'gu-IN':
+      return 'અવાજ વધારે છે, ફોન નજીક રાખીને ફરી બોલો.';
+    case 'en-IN':
+      return 'Too much noise — please hold the phone closer and speak again.';
+    case 'hi-IN':
+    default:
+      return 'Shoor zyada hai, phone paas laakar phir se boliye.';
+  }
+}
+
+export class VoiceTurnOrchestrator {
+  constructor(
+    private readonly deps: {
+      db: D1Database;
+      mediaBucket: R2Bucket;
+      extractor: IMultimodalExtractor;
+      primaryAsr: IAsrProvider;
+      fallbackAsr: IAsrProvider;
+      tts: ITtsProvider;
+    }
+  ) {}
+
+  async processVoiceTurn(params: {
+    auth: AuthenticatedSession;
+    meta: VoiceTurnMeta;
+    audioBytes: ArrayBuffer;
+    audioMimeType: string;
+    intakeImageBytes?: ArrayBuffer | null;
+    intakeImageMimeType?: string | null;
+  }): Promise<{ response: VoiceTurnResponseDto; deduplicated: boolean; ttsChars: number }> {
+    let audioRef: ArrayBuffer | null = params.audioBytes;
+    const startedAtMs = Date.now();
+    const { shop } = params.auth;
+
+    try {
+      // 1. Idempotency check
+      const existing = await this.deps.db
+        .prepare(
+          `SELECT id, detected_intent, detected_locale, transcript_redacted, overall_confidence,
+                  gate_outcome, pending_draft_json, spoken_reply_text, result_entity_type, result_entity_id
+           FROM voice_turns WHERE shop_id = ?1 AND idempotency_key = ?2 LIMIT 1`
+        )
+        .bind(shop.id, params.meta.idempotencyKey)
+        .first<VoiceTurnRow>();
+
+      if (existing) {
+        const committedTx =
+          existing.result_entity_type === 'TRANSACTION' && existing.result_entity_id
+            ? await getTransactionCardById(this.deps.db, shop.id, existing.result_entity_id)
+            : undefined;
+        const ttsOut = await this.deps.tts.synthesize({
+          text: existing.spoken_reply_text,
+          locale: existing.detected_locale,
+          suppressAudio: true,
+        });
+        return {
+          deduplicated: true,
+          ttsChars: 0,
+          response: {
+            voiceTurnId: existing.id,
+            intent: existing.detected_intent,
+            gateOutcome: existing.gate_outcome,
+            transcript: existing.transcript_redacted,
+            confidence: existing.overall_confidence,
+            tts: ttsOut.payload,
+            committedTransaction: committedTx ?? undefined,
+          },
+        };
+      }
+
+      // 2. Build <=1,050 token compact shop context
+      const shopContext = await buildCompactShopContext({
+        db: this.deps.db,
+        shop,
+        focusedPartyId: params.meta.focusedPartyId ?? null,
+        focusedJobCardId: params.meta.focusedJobCardId ?? null,
+        pendingClarificationTurnId: params.meta.pendingClarificationTurnId ?? null,
+      });
+
+      const aiStartMs = Date.now();
+      let extraction: VoiceExtractionResult;
+      let primaryModel = 'gemini-3-flash-preview';
+      let escalatedAsrProvider: string | null = null;
+      let disagreementChips: [ClarificationChip, ClarificationChip] | undefined;
+      let disagreementQuestion: string | undefined;
+      let forceClarifyConfidence: number | null = null;
+
+      if (shop.voicePipelineFlag === 'TWO_HOP_SARVAM') {
+        const asr =
+          (await this.deps.primaryAsr.transcribe({
+            audioBytes: audioRef,
+            mimeType: params.audioMimeType,
+            keyterms: shopContext.keyterms,
+            localeHint: shop.preferredLocale,
+            timeoutMs: 1200,
+          })) ??
+          (await this.deps.fallbackAsr.transcribe({
+            audioBytes: audioRef,
+            mimeType: params.audioMimeType,
+            keyterms: shopContext.keyterms,
+            localeHint: shop.preferredLocale,
+            timeoutMs: 1200,
+          }));
+        if (asr) {
+          escalatedAsrProvider = asr.provider;
+          const rec = await this.deps.extractor.reconcileTranscript({
+            asrTranscript: asr.transcript,
+            primaryDraft: null,
+            shopContext,
+            shopLocale: shop.preferredLocale,
+            activeScreenContext: params.meta.activeScreenContext,
+          });
+          extraction = rec.result;
+          primaryModel = rec.model;
+        } else {
+          const prim = await this.deps.extractor.extractVoiceTurn({
+            audioBytes: audioRef,
+            mimeType: params.audioMimeType,
+            shopContext,
+            shopLocale: shop.preferredLocale,
+            activeScreenContext: params.meta.activeScreenContext,
+          });
+          extraction = prim.result;
+          primaryModel = prim.model;
+        }
+      } else {
+        // Primary single-hop Gemini 3 Flash
+        const prim = await this.deps.extractor.extractVoiceTurn({
+          audioBytes: audioRef,
+          mimeType: params.audioMimeType,
+          shopContext,
+          shopLocale: shop.preferredLocale,
+          activeScreenContext: params.meta.activeScreenContext,
+        });
+        extraction = prim.result;
+        primaryModel = prim.model;
+
+        // Deterministic Adaptive Escalation Triggers
+        if (
+          shouldEscalateToIndicAsr({
+            strategy: shop.voicePipelineFlag,
+            snrDb: params.meta.audioSnrDb,
+            extraction,
+          })
+        ) {
+          const asr =
+            (await this.deps.primaryAsr.transcribe({
+              audioBytes: audioRef,
+              mimeType: params.audioMimeType,
+              keyterms: shopContext.keyterms,
+              localeHint: extraction.detected_locale,
+              timeoutMs: 900,
+            })) ??
+            (await this.deps.fallbackAsr.transcribe({
+              audioBytes: audioRef,
+              mimeType: params.audioMimeType,
+              keyterms: shopContext.keyterms,
+              localeHint: extraction.detected_locale,
+              timeoutMs: 900,
+            }));
+
+          if (asr) {
+            escalatedAsrProvider = asr.provider;
+            const reconciled = await this.deps.extractor.reconcileTranscript({
+              asrTranscript: asr.transcript,
+              primaryDraft: extraction,
+              shopContext,
+              shopLocale: extraction.detected_locale,
+              activeScreenContext: params.meta.activeScreenContext,
+            });
+            const disagreement = detectCrossModelDisagreement(extraction, reconciled.result);
+            extraction = reconciled.result;
+            primaryModel = `${primaryModel}+${asr.provider}`;
+            if (disagreement.hasDisagreement) {
+              forceClarifyConfidence = disagreement.clampedConfidence; // 0.65 (< 0.80)
+              disagreementChips = disagreement.disagreementChips;
+              disagreementQuestion = disagreement.clarificationQuestion;
+            }
+          }
+        }
+      }
+
+      const aiLatencyMs = Date.now() - aiStartMs;
+      const voiceTurnId = generateUlid(startedAtMs);
+      const ageMs = Math.max(0, startedAtMs - params.meta.clientRecordedAtMs);
+      const suppressTtsAudio = params.meta.offlineReplayed && ageMs > 20_000;
+
+      // 3. Noise retry fast exit (zero ledger mutations)
+      if (extraction.acoustic_quality === 'UNINTELLIGIBLE' || extraction.intent === 'NOISE_RETRY') {
+        const reply = buildNoiseRetryReply(extraction.detected_locale);
+        const ttsRes = await this.deps.tts.synthesize({
+          text: reply,
+          locale: extraction.detected_locale,
+          suppressAudio: suppressTtsAudio,
+        });
+        await this.persistVoiceTurn({
+          id: voiceTurnId,
+          shopId: shop.id,
+          idempotencyKey: params.meta.idempotencyKey,
+          durationMs: params.meta.audioDurationMs,
+          snrDb: params.meta.audioSnrDb,
+          primaryModel,
+          escalatedAsrProvider,
+          ttsProvider: ttsRes.payload.provider,
+          locale: extraction.detected_locale,
+          transcript: extraction.raw_transcript || '[noisy]',
+          intent: 'NOISE_RETRY',
+          confidence: 0.2,
+          gateOutcome: 'NOISE_RETRY',
+          pendingDraft: null,
+          spokenReply: ttsRes.payload.spokenText,
+          entityType: null,
+          entityId: null,
+          latencyTotalMs: Date.now() - startedAtMs,
+          latencyAiMs: aiLatencyMs,
+          latencyTtsMs: ttsRes.latencyMs,
+        });
+        return {
+          deduplicated: false,
+          ttsChars: ttsRes.payload.spokenText.length,
+          response: {
+            voiceTurnId,
+            intent: 'NOISE_RETRY',
+            gateOutcome: 'NOISE_RETRY',
+            transcript: extraction.raw_transcript || '',
+            confidence: 0.2,
+            tts: ttsRes.payload,
+          },
+        };
+      }
+
+      // 4. Confidence & Disagreement Gate Check
+      const { effectiveConfidence: computedConf, gateThreshold } = computeEffectiveConfidence(
+        extraction,
+        params.meta.offlineReplayed,
+        ageMs
+      );
+      const effectiveConfidence =
+        forceClarifyConfidence !== null
+          ? Math.min(computedConf, forceClarifyConfidence)
+          : computedConf;
+
+      if (
+        disagreementChips ||
+        extraction.intent === 'CLARIFY_NEEDED' ||
+        effectiveConfidence < gateThreshold
+      ) {
+        const chips =
+          disagreementChips ??
+          this.buildClarificationChipsFromExtraction(extraction);
+        const question =
+          disagreementQuestion ??
+          extraction.clarification_question ??
+          (extraction.explicit_total_inr
+            ? `${formatInr(rupeesToPaise(extraction.explicit_total_inr))} cash mila ya udhaar?`
+            : 'Kripya confirm karein — yeh cash tha ya udhaar?');
+
+        return this.emitClarificationResponse({
+          voiceTurnId,
+          shopId: shop.id,
+          idempotencyKey: params.meta.idempotencyKey,
+          meta: params.meta,
+          primaryModel,
+          escalatedAsrProvider,
+          extraction,
+          effectiveConfidence,
+          question,
+          chips,
+          aiLatencyMs,
+          startedAtMs,
+          suppressTtsAudio,
+          businessDateIst: params.meta.businessDateIst,
+        });
+      }
+
+      // 5. Execute Intent Domain Action
+      return await this.executeIntentAction({
+        voiceTurnId,
+        auth: params.auth,
+        meta: params.meta,
+        shopContext,
+        extraction,
+        effectiveConfidence,
+        primaryModel,
+        escalatedAsrProvider,
+        aiLatencyMs,
+        startedAtMs,
+        suppressTtsAudio,
+        intakeImageBytes: params.intakeImageBytes ?? null,
+        intakeImageMimeType: params.intakeImageMimeType ?? null,
+      });
+    } finally {
+      // Zero persistent voice audio storage invariant
+      audioRef = null;
+      void audioRef;
+    }
+  }
+
+  private buildClarificationChipsFromExtraction(
+    extraction: VoiceExtractionResult
+  ): [ClarificationChip, ClarificationChip] {
+    if (extraction.clarification_options.length >= 2) {
+      const c1 = extraction.clarification_options[0]!;
+      const c2 = extraction.clarification_options[1]!;
+      return [
+        {
+          chipId: 'opt_1',
+          label: c1.label,
+          patchPayload: { field: c1.field, value: c1.value },
+          semanticTone: c1.value === 'UDHAAR' ? 'AMBER' : 'EMERALD',
+        },
+        {
+          chipId: 'opt_2',
+          label: c2.label,
+          patchPayload: { field: c2.field, value: c2.value },
+          semanticTone: c2.value === 'UDHAAR' ? 'AMBER' : 'EMERALD',
+        },
+      ];
+    }
+
+    const amt = extraction.explicit_total_inr
+      ? `${formatInr(rupeesToPaise(extraction.explicit_total_inr))} `
+      : '';
+    return [
+      {
+        chipId: 'cash_chip',
+        label: `${amt}Cash Mila`,
+        patchPayload: { field: 'payment_mode', value: 'CASH' },
+        semanticTone: 'EMERALD',
+      },
+      {
+        chipId: 'udhaar_chip',
+        label: `${amt}Udhaar Likho`,
+        patchPayload: { field: 'payment_mode', value: 'UDHAAR' },
+        semanticTone: 'AMBER',
+      },
+    ];
+  }
+
+  private async emitClarificationResponse(params: {
+    voiceTurnId: string;
+    shopId: string;
+    idempotencyKey: string;
+    meta: VoiceTurnMeta;
+    primaryModel: string;
+    escalatedAsrProvider: string | null;
+    extraction: VoiceExtractionResult;
+    effectiveConfidence: number;
+    question: string;
+    chips: [ClarificationChip, ClarificationChip];
+    aiLatencyMs: number;
+    startedAtMs: number;
+    suppressTtsAudio: boolean;
+    businessDateIst: string;
+    extraDraftFields?: Record<string, unknown>;
+  }): Promise<{ response: VoiceTurnResponseDto; deduplicated: boolean; ttsChars: number }> {
+    const ttsRes = await this.deps.tts.synthesize({
+      text: params.question,
+      locale: params.extraction.detected_locale,
+      suppressAudio: params.suppressTtsAudio,
+    });
+
+    const pendingDraft = {
+      extraction: params.extraction,
+      businessDateIst: params.businessDateIst,
+      ...(params.extraDraftFields ?? {}),
+    };
+
+    await this.persistVoiceTurn({
+      id: params.voiceTurnId,
+      shopId: params.shopId,
+      idempotencyKey: params.idempotencyKey,
+      durationMs: params.meta.audioDurationMs,
+      snrDb: params.meta.audioSnrDb,
+      primaryModel: params.primaryModel,
+      escalatedAsrProvider: params.escalatedAsrProvider,
+      ttsProvider: ttsRes.payload.provider,
+      locale: params.extraction.detected_locale,
+      transcript: params.extraction.raw_transcript,
+      intent: params.extraction.intent,
+      confidence: params.effectiveConfidence,
+      gateOutcome: 'CLARIFICATION_ASKED',
+      pendingDraft,
+      spokenReply: ttsRes.payload.spokenText,
+      entityType: null,
+      entityId: null,
+      latencyTotalMs: Date.now() - params.startedAtMs,
+      latencyAiMs: params.aiLatencyMs,
+      latencyTtsMs: ttsRes.latencyMs,
+    });
+
+    return {
+      deduplicated: false,
+      ttsChars: ttsRes.payload.spokenText.length,
+      response: {
+        voiceTurnId: params.voiceTurnId,
+        intent: params.extraction.intent,
+        gateOutcome: 'CLARIFICATION_ASKED',
+        transcript: params.extraction.raw_transcript,
+        confidence: params.effectiveConfidence,
+        tts: ttsRes.payload,
+        clarificationQuestion: params.question,
+        clarificationChips: params.chips,
+      },
+    };
+  }
+
+  private async executeIntentAction(params: {
+    voiceTurnId: string;
+    auth: AuthenticatedSession;
+    meta: VoiceTurnMeta;
+    shopContext: ShopPromptContext;
+    extraction: VoiceExtractionResult;
+    effectiveConfidence: number;
+    primaryModel: string;
+    escalatedAsrProvider: string | null;
+    aiLatencyMs: number;
+    startedAtMs: number;
+    suppressTtsAudio: boolean;
+    intakeImageBytes: ArrayBuffer | null;
+    intakeImageMimeType: string | null;
+  }): Promise<{ response: VoiceTurnResponseDto; deduplicated: boolean; ttsChars: number }> {
+    const { auth, extraction, meta, voiceTurnId } = params;
+    const { shop, sessionId } = auth;
+    const parties = await listShopParties(this.deps.db, shop.id);
+    const partyCandidates: PartyCandidate[] = parties.map((p) => ({
+      id: p.id,
+      displayName: p.displayName,
+      disambiguatorTag: p.disambiguatorTag,
+      fullLabel: p.fullLabel,
+      normalizedName: p.normalizedName,
+      phoneticPrimary: computeIndicPhoneticCode(p.displayName),
+      receivablePaise: p.receivablePaise,
+      payablePaise: p.payablePaise,
+    }));
+
+    // Helper for duplicate-safe party resolution
+    const resolveOrAskParty = async (
+      partyRef: VoiceExtractionResult['party_ref']
+    ): Promise<
+      | { ok: true; partyId: string | null; partyLabel: string | null; phoneE164: string | null; gstin: string | null }
+      | { ok: false; chips: [ClarificationChip, ClarificationChip]; question: string }
+    > => {
+      if (meta.focusedPartyId && (!partyRef || !partyRef.spoken_name)) {
+        const fp = parties.find((p) => p.id === meta.focusedPartyId);
+        if (fp) {
+          return {
+            ok: true,
+            partyId: fp.id,
+            partyLabel: fp.fullLabel,
+            phoneE164: fp.phoneE164,
+            gstin: fp.gstin,
+          };
+        }
+      }
+      if (!partyRef) {
+        return { ok: true, partyId: null, partyLabel: null, phoneE164: null, gstin: null };
+      }
+      if (partyRef.matched_party_id) {
+        const direct = parties.find((p) => p.id === partyRef.matched_party_id);
+        if (direct) {
+          return {
+            ok: true,
+            partyId: direct.id,
+            partyLabel: direct.fullLabel,
+            phoneE164: direct.phoneE164,
+            gstin: direct.gstin,
+          };
+        }
+      }
+      const res = resolveShopParty(partyRef.spoken_name, partyRef.spoken_tag ?? null, partyCandidates);
+      if (res.status === 'AMBIGUOUS_DUPLICATE') {
+        const [a, b] = res.candidates;
+        return {
+          ok: false,
+          question: `${a.fullLabel} ya ${b.fullLabel}?`,
+          chips: [
+            {
+              chipId: 'party_a',
+              label: a.fullLabel,
+              patchPayload: { field: 'party_id', value: a.id },
+              semanticTone: 'NEUTRAL',
+            },
+            {
+              chipId: 'party_b',
+              label: b.fullLabel,
+              patchPayload: { field: 'party_id', value: b.id },
+              semanticTone: 'NEUTRAL',
+            },
+          ],
+        };
+      }
+      if (res.status === 'MATCHED_SINGLE') {
+        const matched = parties.find((p) => p.id === res.party.id)!;
+        return {
+          ok: true,
+          partyId: matched.id,
+          partyLabel: matched.fullLabel,
+          phoneE164: matched.phoneE164,
+          gstin: matched.gstin,
+        };
+      }
+      const created = await findOrCreateParty({
+        db: this.deps.db,
+        shopId: shop.id,
+        displayName: res.suggestedName,
+        disambiguatorTag: res.suggestedTag,
+        partyType: partyRef.role === 'SUPPLIER' ? 'SUPPLIER' : 'CUSTOMER',
+      });
+      return {
+        ok: true,
+        partyId: created.id,
+        partyLabel: created.fullLabel,
+        phoneE164: created.phoneE164,
+        gstin: created.gstin,
+      };
+    };
+
+    const replyText = extraction.spoken_confirmation_draft || 'Ho gaya!';
+    let gateOutcome: VoiceTurnResponseDto['gateOutcome'] = 'COMMITTED';
+    let entityType: string | null = null;
+    let entityId: string | null = null;
+    let committedTransaction: VoiceTurnResponseDto['committedTransaction'];
+    let updatedJobCard: VoiceTurnResponseDto['updatedJobCard'];
+    let stagedStockIn: VoiceTurnResponseDto['stagedStockIn'];
+    let reconciledGalla: VoiceTurnResponseDto['reconciledGalla'];
+    let createdExpense: VoiceTurnResponseDto['createdExpense'];
+    let updatedShopProfile: ShopProfileDto | undefined;
+    let dueReminders: VoiceTurnResponseDto['dueReminders'];
+    let stockQueryItems: VoiceTurnResponseDto['stockQueryItems'];
+    let undoToken: VoiceTurnResponseDto['undoToken'];
+    let whatsappReadyAction: VoiceTurnResponseDto['whatsappReadyAction'];
+    let spokenReply = replyText;
+
+    switch (extraction.intent) {
+      case 'ONBOARD_SHOP': {
+        const ob = extraction.onboarding;
+        const parsedTrade = TradeCategorySchema.safeParse(ob?.trade_category);
+        const tradeCategory: TradeCategory = parsedTrade.success ? parsedTrade.data : 'GENERAL_RETAIL';
+        const cfg = TRADE_VERTICAL_CONFIG[tradeCategory];
+        const shopName = ob?.shop_name?.trim() || shop.shopName;
+        const city = ob?.city_locality?.trim() || shop.cityLocality;
+        const nowMs = Date.now();
+
+        await this.deps.db.batch([
+          this.deps.db
+            .prepare(
+              `UPDATE shops
+               SET shop_name = ?1, trade_category = ?2, primary_vertical_mode = ?3,
+                   enable_job_cards = ?4, enable_inventory = ?5, city_locality = ?6,
+                   preferred_locale = ?7, onboarding_step = 'UPI_SETUP', updated_at_ms = ?8
+               WHERE id = ?9`
+            )
+            .bind(
+              shopName,
+              tradeCategory,
+              cfg.primaryVerticalMode,
+              cfg.enableJobCards ? 1 : 0,
+              cfg.enableInventory ? 1 : 0,
+              city,
+              extraction.detected_locale,
+              nowMs,
+              shop.id
+            ),
+          this.deps.db
+            .prepare(
+              `INSERT INTO audit_logs (
+                id, shop_id, actor_session_id, action_type, entity_type, entity_id,
+                before_snapshot_json, after_snapshot_json, created_at_ms
+              ) VALUES (?1, ?2, ?3, 'SHOP_ONBOARDED', 'SHOP', ?2, NULL, ?4, ?5)`
+            )
+            .bind(
+              generateUlid(nowMs),
+              shop.id,
+              sessionId,
+              JSON.stringify({ shopName, tradeCategory, mode: cfg.primaryVerticalMode }),
+              nowMs
+            ),
+        ]);
+
+        updatedShopProfile = {
+          ...shop,
+          shopName,
+          tradeCategory,
+          primaryVerticalMode: cfg.primaryVerticalMode,
+          enableJobCards: cfg.enableJobCards,
+          enableInventory: cfg.enableInventory,
+          cityLocality: city,
+          preferredLocale: extraction.detected_locale,
+          onboardingStep: 'UPI_SETUP',
+        };
+        entityType = 'SHOP';
+        entityId = shop.id;
+        break;
+      }
+
+      case 'LOG_SALE_OR_UDHAAR': {
+        const partyRes = await resolveOrAskParty(extraction.party_ref);
+        if (!partyRes.ok) {
+          return this.emitClarificationResponse({
+            voiceTurnId,
+            shopId: shop.id,
+            idempotencyKey: meta.idempotencyKey,
+            meta,
+            primaryModel: params.primaryModel,
+            escalatedAsrProvider: params.escalatedAsrProvider,
+            extraction,
+            effectiveConfidence: 0.72,
+            question: partyRes.question,
+            chips: partyRes.chips,
+            aiLatencyMs: params.aiLatencyMs,
+            startedAtMs: params.startedAtMs,
+            suppressTtsAudio: params.suppressTtsAudio,
+            businessDateIst: meta.businessDateIst,
+          });
+        }
+
+        const { items, totalPaise } = normalizeItemsAndAudit(extraction);
+        if (totalPaise <= 0) {
+          return this.emitClarificationResponse({
+            voiceTurnId,
+            shopId: shop.id,
+            idempotencyKey: meta.idempotencyKey,
+            meta,
+            primaryModel: params.primaryModel,
+            escalatedAsrProvider: params.escalatedAsrProvider,
+            extraction,
+            effectiveConfidence: 0.65,
+            question: 'Kitne rupaye ka bill likhna hai?',
+            chips: [
+              { chipId: 'amt_100', label: '₹100 Cash', patchPayload: { field: 'explicit_total_inr', value: '100' }, semanticTone: 'EMERALD' },
+              { chipId: 'amt_200', label: '₹200 Cash', patchPayload: { field: 'explicit_total_inr', value: '200' }, semanticTone: 'EMERALD' },
+            ],
+            aiLatencyMs: params.aiLatencyMs,
+            startedAtMs: params.startedAtMs,
+            suppressTtsAudio: params.suppressTtsAudio,
+            businessDateIst: meta.businessDateIst,
+          });
+        }
+
+        const legs = buildPaymentSplits(totalPaise, extraction.payment_splits, meta.businessDateIst);
+        if (legs.length === 0) {
+          return this.emitClarificationResponse({
+            voiceTurnId,
+            shopId: shop.id,
+            idempotencyKey: meta.idempotencyKey,
+            meta,
+            primaryModel: params.primaryModel,
+            escalatedAsrProvider: params.escalatedAsrProvider,
+            extraction,
+            effectiveConfidence: 0.65,
+            question: `${formatInr(totalPaise)} cash mila ya udhaar likhna hai?`,
+            chips: [
+              { chipId: 'cash', label: `${formatInr(totalPaise)} Cash Mila`, patchPayload: { field: 'payment_mode', value: 'CASH' }, semanticTone: 'EMERALD' },
+              { chipId: 'udhaar', label: `${formatInr(totalPaise)} Udhaar Likho`, patchPayload: { field: 'payment_mode', value: 'UDHAAR' }, semanticTone: 'AMBER' },
+            ],
+            aiLatencyMs: params.aiLatencyMs,
+            startedAtMs: params.startedAtMs,
+            suppressTtsAudio: params.suppressTtsAudio,
+            businessDateIst: meta.businessDateIst,
+          });
+        }
+
+        const hasUdhaar = legs.some((l) => l.paymentMode === 'UDHAAR');
+        if (hasUdhaar && !partyRes.partyId) {
+          return this.emitClarificationResponse({
+            voiceTurnId,
+            shopId: shop.id,
+            idempotencyKey: meta.idempotencyKey,
+            meta,
+            primaryModel: params.primaryModel,
+            escalatedAsrProvider: params.escalatedAsrProvider,
+            extraction,
+            effectiveConfidence: 0.68,
+            question: `${formatInr(totalPaise)} udhaar kis customer ke naam likhein?`,
+            chips: [
+              { chipId: 'cash_instead', label: `${formatInr(totalPaise)} Cash Kar Do`, patchPayload: { field: 'payment_mode', value: 'CASH' }, semanticTone: 'EMERALD' },
+              { chipId: 'walkin_udhaar', label: 'Customer Udhaar', patchPayload: { field: 'party_name', value: 'Walk-in Customer' }, semanticTone: 'AMBER' },
+            ],
+            aiLatencyMs: params.aiLatencyMs,
+            startedAtMs: params.startedAtMs,
+            suppressTtsAudio: params.suppressTtsAudio,
+            businessDateIst: meta.businessDateIst,
+          });
+        }
+
+        const txType = items.length === 0 && hasUdhaar && legs.length === 1 ? 'UDHAAR_GIVEN' : 'SALE_BILL';
+        const { transaction } = await commitTransaction(this.deps.db, {
+          shop,
+          sessionId,
+          idempotencyKey: meta.idempotencyKey,
+          txType,
+          sourceChannel: 'VOICE',
+          businessDateIst: meta.businessDateIst,
+          partyId: partyRes.partyId,
+          partyName: partyRes.partyLabel,
+          partyGstin: partyRes.gstin,
+          items,
+          totalAmountPaise: totalPaise,
+          paymentLegs: legs,
+          voiceTurnId,
+        });
+
+        committedTransaction = transaction;
+        entityType = 'TRANSACTION';
+        entityId = transaction.id;
+        undoToken = { entityType: 'TRANSACTION', entityId: transaction.id, expiresAtMs: transaction.undoExpiresAtMs };
+
+        const upiUri =
+          shop.upiVpa && transaction.udhaarBalancePaise > 0
+            ? buildUpiUri({
+                upiVpa: shop.upiVpa,
+                payeeName: shop.upiPayeeName || shop.shopName,
+                amountPaise: transaction.udhaarBalancePaise,
+                note: transaction.invoiceNumber ?? 'BoloKhata Bill',
+              })
+            : undefined;
+        whatsappReadyAction = {
+          buttonLabel: 'WhatsApp Bill Bhejein',
+          recipientPhoneE164: partyRes.phoneE164 ?? undefined,
+          upiUri,
+          messageBody: buildWhatsAppBillMessage({
+            locale: extraction.detected_locale,
+            shopName: shop.shopName,
+            partyName: partyRes.partyLabel,
+            invoiceNumber: transaction.invoiceNumber,
+            itemsSummary: transaction.itemsSummary,
+            totalPaise: transaction.totalAmountPaise,
+            paidPaise: transaction.cashPaidPaise + transaction.upiPaidPaise,
+            udhaarBalancePaise: transaction.udhaarBalancePaise,
+            upiUri,
+          }),
+        };
+        break;
+      }
+
+      case 'SETTLE_UDHAAR': {
+        const partyRes = await resolveOrAskParty(extraction.party_ref);
+        if (!partyRes.ok) {
+          return this.emitClarificationResponse({
+            voiceTurnId,
+            shopId: shop.id,
+            idempotencyKey: meta.idempotencyKey,
+            meta,
+            primaryModel: params.primaryModel,
+            escalatedAsrProvider: params.escalatedAsrProvider,
+            extraction,
+            effectiveConfidence: 0.72,
+            question: partyRes.question,
+            chips: partyRes.chips,
+            aiLatencyMs: params.aiLatencyMs,
+            startedAtMs: params.startedAtMs,
+            suppressTtsAudio: params.suppressTtsAudio,
+            businessDateIst: meta.businessDateIst,
+          });
+        }
+        const totalPaise = rupeesToPaise(extraction.explicit_total_inr ?? 0);
+        if (!partyRes.partyId || totalPaise <= 0) {
+          spokenReply = 'Customer ka naam aur jama rakam dobara boliye.';
+          gateOutcome = 'QUERY_ANSWERED';
+          break;
+        }
+        const isSupplier = extraction.party_ref?.role === 'SUPPLIER';
+        const mode = extraction.payment_splits[0]?.mode === 'UPI' ? 'UPI' : 'CASH';
+        const { transaction } = await commitTransaction(this.deps.db, {
+          shop,
+          sessionId,
+          idempotencyKey: meta.idempotencyKey,
+          txType: isSupplier ? 'SUPPLIER_PAID' : 'UDHAAR_RECEIVED',
+          sourceChannel: 'VOICE',
+          businessDateIst: meta.businessDateIst,
+          partyId: partyRes.partyId,
+          partyName: partyRes.partyLabel,
+          items: [],
+          totalAmountPaise: totalPaise,
+          paymentLegs: [{ paymentMode: mode, amountPaise: totalPaise }],
+          voiceTurnId,
+        });
+        committedTransaction = transaction;
+        entityType = 'TRANSACTION';
+        entityId = transaction.id;
+        undoToken = { entityType: 'TRANSACTION', entityId: transaction.id, expiresAtMs: transaction.undoExpiresAtMs };
+        break;
+      }
+
+      case 'CREATE_JOB_CARD': {
+        const jc = extraction.job_card;
+        const partyName = extraction.party_ref?.spoken_name || 'Customer';
+        const subject = jc?.subject_description || 'Service Item';
+        const work = jc?.work_instructions || extraction.raw_transcript;
+        const promisedIst = jc?.promised_date_ist
+          ? (resolveRelativeIstDate(jc.promised_date_ist, meta.businessDateIst) ?? jc.promised_date_ist)
+          : jc?.promised_label
+            ? resolveRelativeIstDate(jc.promised_label, meta.businessDateIst)
+            : null;
+        const jobIdHint = generateUlid(params.startedAtMs);
+        let intakePhotoKey: string | null = null;
+        if (params.intakeImageBytes && params.intakeImageMimeType) {
+          const ext = params.intakeImageMimeType.includes('webp') ? 'webp' : 'jpg';
+          intakePhotoKey = `shops/${shop.id}/jobs/${jobIdHint}/intake.${ext}`;
+          await this.deps.mediaBucket.put(intakePhotoKey, params.intakeImageBytes, {
+            httpMetadata: { contentType: params.intakeImageMimeType },
+          });
+        }
+        const { jobCard } = await createJobCard({
+          db: this.deps.db,
+          shop,
+          sessionId,
+          idempotencyKey: meta.idempotencyKey,
+          customerName: partyName,
+          customerTag: extraction.party_ref?.spoken_tag ?? null,
+          subjectDescription: subject,
+          workInstructions: work,
+          promisedDateIst: promisedIst,
+          promisedLabel: jc?.promised_label ?? null,
+          initialEstimatePaise: rupeesToPaise(jc?.estimate_inr ?? extraction.explicit_total_inr ?? 0),
+          advancePaidPaise: rupeesToPaise(jc?.advance_inr ?? 0),
+          advancePaymentMode: jc?.advance_mode ?? 'CASH',
+          businessDateIst: meta.businessDateIst,
+          intakePhotoR2Key: intakePhotoKey,
+          voiceTurnId,
+        });
+        updatedJobCard = jobCard;
+        entityType = 'JOB_CARD';
+        entityId = jobCard.id;
+        break;
+      }
+
+      case 'UPDATE_JOB_CARD':
+      case 'COMPLETE_JOB_CARD':
+      case 'SETTLE_JOB_CARD': {
+        const openJobs = await listJobCards({ db: this.deps.db, shopId: shop.id });
+        const targetId =
+          extraction.job_card?.matched_job_id ??
+          meta.focusedJobCardId ??
+          this.findMatchingJobCardId(openJobs, extraction);
+
+        if (!targetId) {
+          gateOutcome = 'QUERY_ANSWERED';
+          spokenReply = 'Kaunsa job card? Customer ya gaadi ka naam boliye.';
+          break;
+        }
+
+        if (extraction.intent === 'UPDATE_JOB_CARD') {
+          const added = extraction.items.map((it) => {
+            const { qtyMilli, unitLabel } = normalizeSpokenUnitAndQty(it.qty, it.unit, extraction.raw_transcript);
+            return {
+              itemKind: (it.item_kind === 'LABOR_CHARGE' ? 'LABOR_CHARGE' : 'SPARE_PART') as
+                | 'SPARE_PART'
+                | 'LABOR_CHARGE',
+              inventoryItemId: it.matched_sku_id ?? null,
+              description: it.name,
+              qtyMilli,
+              unitLabel,
+              unitPricePaise: rupeesToPaise(it.unit_price_inr ?? it.line_total_inr ?? 0),
+            };
+          });
+          updatedJobCard = await addJobCardItems({
+            db: this.deps.db,
+            shopId: shop.id,
+            sessionId,
+            jobCardId: targetId,
+            businessDateIst: meta.businessDateIst,
+            voiceTurnId,
+            items: added,
+          });
+          entityType = 'JOB_CARD';
+          entityId = updatedJobCard.id;
+        } else if (extraction.intent === 'COMPLETE_JOB_CARD') {
+          const ready = await markJobCardReady({
+            db: this.deps.db,
+            shop,
+            sessionId,
+            jobCardId: targetId,
+          });
+          updatedJobCard = ready.jobCard;
+          entityType = 'JOB_CARD';
+          entityId = ready.jobCard.id;
+          whatsappReadyAction = {
+            buttonLabel: 'Send Pickup WhatsApp',
+            recipientPhoneE164: ready.jobCard.customerPhoneE164 ?? undefined,
+            messageBody: ready.whatsappMessage,
+            upiUri: ready.upiUri,
+          };
+        } else {
+          const targetJob = openJobs.find((j) => j.id === targetId);
+          const duePaise = targetJob?.balanceDuePaise ?? rupeesToPaise(extraction.explicit_total_inr ?? 0);
+          const legs =
+            duePaise > 0
+              ? buildPaymentSplits(
+                  duePaise,
+                  extraction.payment_splits.length > 0
+                    ? extraction.payment_splits
+                    : [{ mode: 'CASH', amount_inr: duePaise / 100, is_remainder: true }],
+                  meta.businessDateIst
+                )
+              : [];
+          const settled = await settleJobCard({
+            db: this.deps.db,
+            shop,
+            sessionId,
+            jobCardId: targetId,
+            idempotencyKey: meta.idempotencyKey,
+            businessDateIst: meta.businessDateIst,
+            paymentLegs: legs,
+          });
+          updatedJobCard = settled.jobCard;
+          committedTransaction = settled.transaction ?? undefined;
+          entityType = 'JOB_CARD';
+          entityId = settled.jobCard.id;
+        }
+        break;
+      }
+
+      case 'WALK_TALK_STOCK': {
+        const counts = extraction.items.map((it) => {
+          const { qtyMilli, unitLabel } = normalizeSpokenUnitAndQty(it.qty, it.unit, extraction.raw_transcript);
+          return {
+            itemName: it.name,
+            qtyMilli,
+            unitLabel,
+            sellingPricePaise: it.unit_price_inr != null ? rupeesToPaise(it.unit_price_inr) : undefined,
+          };
+        });
+        stockQueryItems = await upsertWalkTalkStock({
+          db: this.deps.db,
+          shopId: shop.id,
+          businessDateIst: meta.businessDateIst,
+          voiceTurnId,
+          counts,
+        });
+        entityType = 'INVENTORY';
+        entityId = stockQueryItems[0]?.id ?? null;
+        break;
+      }
+
+      case 'VERIFY_STOCK_IN': {
+        const { pendingStaging } = await listInventoryAndStaging({ db: this.deps.db, shopId: shop.id });
+        const target = pendingStaging[0];
+        if (!target) {
+          gateOutcome = 'QUERY_ANSWERED';
+          spokenReply = 'Koi pending supplier bill verify ke liye nahi hai.';
+          break;
+        }
+        const approved = await approveStockInStaging({
+          db: this.deps.db,
+          shop,
+          sessionId,
+          stagingId: target.id,
+          idempotencyKey: meta.idempotencyKey,
+          businessDateIst: meta.businessDateIst,
+          supplierPartyId: target.supplierPartyId,
+          supplierName: target.supplierNameRaw ?? 'Supplier',
+          lines: target.lines.map((l) => ({
+            inventoryItemId: l.matchedInventoryItemId,
+            itemName: l.itemName,
+            qtyMilli: l.qtyMilli,
+            unitLabel: l.unitLabel,
+            purchaseUnitPricePaise: l.purchaseUnitPricePaise,
+          })),
+          paymentMode: target.suggestedPaymentMode,
+          finalTotalPaise: target.computedTotalPaise,
+        });
+        stagedStockIn = approved.staging;
+        committedTransaction = approved.transaction;
+        entityType = 'STOCK_STAGING';
+        entityId = approved.staging.id;
+        break;
+      }
+
+      case 'QUERY_STOCK': {
+        gateOutcome = 'QUERY_ANSWERED';
+        const { items } = await listInventoryAndStaging({ db: this.deps.db, shopId: shop.id });
+        const askedName = extraction.items[0]?.name?.toLowerCase();
+        if (askedName) {
+          const matches = items.filter((i) => i.canonicalName.toLowerCase().includes(askedName));
+          stockQueryItems = matches;
+          if (matches[0]) {
+            spokenReply = `${matches[0].canonicalName} ${formatQtyMilli(matches[0].currentQtyMilli)} ${matches[0].unitLabel} stock mein hai.`;
+          } else {
+            spokenReply = `${extraction.items[0]?.name} stock mein nahi mila.`;
+          }
+        } else {
+          const low = items.filter((i) => i.trackQuantity && i.currentQtyMilli <= i.lowStockThresholdMilli);
+          stockQueryItems = low;
+          spokenReply =
+            low.length > 0
+              ? `${low.length} item low stock hain: ${low.slice(0, 3).map((i) => i.canonicalName).join(', ')}.`
+              : 'Sab tracked maal stock mein barabar hai.';
+        }
+        break;
+      }
+
+      case 'LOG_EXPENSE': {
+        const expList = extraction.expenses;
+        if (expList.length === 0 && extraction.explicit_total_inr) {
+          expList.push({
+            category: 'SUPPLIES_MISC',
+            description: extraction.raw_transcript.slice(0, 60) || 'Dukaan kharcha',
+            amount_inr: extraction.explicit_total_inr,
+            payment_mode: 'CASH',
+          });
+        }
+        for (let idx = 0; idx < expList.length; idx++) {
+          const exp = expList[idx]!;
+          const res = await createExpense({
+            db: this.deps.db,
+            shopId: shop.id,
+            idempotencyKey: `${meta.idempotencyKey.slice(0, 24)}${String(idx).padStart(2, '0')}`,
+            category: exp.category,
+            description: exp.description,
+            amountPaise: rupeesToPaise(exp.amount_inr),
+            paymentMode: exp.payment_mode,
+            businessDateIst: meta.businessDateIst,
+            voiceTurnId,
+          });
+          createdExpense = res.expense;
+          entityType = 'EXPENSE';
+          entityId = res.expense.id;
+          undoToken = { entityType: 'EXPENSE', entityId: res.expense.id, expiresAtMs: res.expense.undoExpiresAtMs };
+        }
+        break;
+      }
+
+      case 'RECONCILE_GALLA': {
+        const countedPaise = rupeesToPaise(
+          extraction.galla?.counted_cash_inr ?? extraction.explicit_total_inr ?? 0
+        );
+        const kind = extraction.galla?.check_kind ?? 'CLOSING_COUNT';
+        reconciledGalla = await reconcileGalla({
+          db: this.deps.db,
+          shopId: shop.id,
+          sessionId,
+          businessDateIst: meta.businessDateIst,
+          checkKind: kind,
+          amountPaise: countedPaise,
+        });
+        entityType = 'GALLA';
+        entityId = reconciledGalla.businessDateIst;
+        if (kind === 'CLOSING_COUNT' && reconciledGalla.variancePaise !== null) {
+          if (reconciledGalla.variancePaise === 0) {
+            spokenReply = `Bilkul barabar! Galla mein ${formatInr(reconciledGalla.expectedClosingCashPaise)} match ho gaya.`;
+          } else if (reconciledGalla.variancePaise < 0) {
+            spokenReply = `Hisaab se ${formatInr(reconciledGalla.expectedClosingCashPaise)} hona chahiye — ${formatInr(Math.abs(reconciledGalla.variancePaise))} kam hai.`;
+          } else {
+            spokenReply = `Hisaab se ${formatInr(reconciledGalla.expectedClosingCashPaise)} hona chahiye — ${formatInr(reconciledGalla.variancePaise)} zyada hai.`;
+          }
+        }
+        break;
+      }
+
+      case 'QUERY_SUMMARY': {
+        gateOutcome = 'QUERY_ANSWERED';
+        const summary = await computeLiveGallaSummary(this.deps.db, shop.id, meta.businessDateIst);
+        reconciledGalla = summary;
+        spokenReply = `Aaj cash galla ${formatInr(summary.expectedClosingCashPaise)}, UPI ${formatInr(summary.upiTotalInPaise)}, aur naya udhaar ${formatInr(summary.newUdhaarGivenPaise)} hua.`;
+        break;
+      }
+
+      case 'LIST_DUE_REMINDERS': {
+        gateOutcome = 'QUERY_ANSWERED';
+        const due = parties.filter(
+          (p) => p.receivablePaise > 0 && (!p.nextDueDateIst || p.nextDueDateIst <= meta.businessDateIst)
+        );
+        dueReminders = due.slice(0, 10);
+        if (due[0]) {
+          const top = due[0];
+          const upiUri = shop.upiVpa
+            ? buildUpiUri({
+                upiVpa: shop.upiVpa,
+                payeeName: shop.upiPayeeName || shop.shopName,
+                amountPaise: top.receivablePaise,
+                note: 'Udhaar payment',
+              })
+            : undefined;
+          whatsappReadyAction = {
+            buttonLabel: `WhatsApp ${top.displayName}`,
+            recipientPhoneE164: top.phoneE164 ?? undefined,
+            messageBody: buildWhatsAppUdhaarReminder({
+              locale: top.preferredLocale ?? shop.preferredLocale,
+              shopName: shop.shopName,
+              partyName: top.fullLabel,
+              receivablePaise: top.receivablePaise,
+              dueDateIst: top.nextDueDateIst,
+              upiUri,
+            }),
+            upiUri,
+          };
+          spokenReply = `${due.length} customer ka udhaar due hai — sabse upar ${top.fullLabel} ${formatInr(top.receivablePaise)}.`;
+        } else {
+          spokenReply = 'Aaj kisi ka udhaar due nahi hai.';
+        }
+        break;
+      }
+
+      case 'CORRECT_LAST': {
+        const target = params.shopContext.lastVoiceTurn;
+        const patch = extraction.correction_patch;
+        if (!target || target.resultEntityType !== 'TRANSACTION' || !target.resultEntityId || !patch) {
+          gateOutcome = 'QUERY_ANSWERED';
+          spokenReply = 'Koi haal hi ka bill badalne ke liye nahi mila.';
+          break;
+        }
+        const patchArgs: Parameters<typeof patchTransaction>[0]['patch'] = {};
+        if (patch.field === 'TOTAL_AMOUNT' && patch.new_amount_inr != null) {
+          patchArgs.totalAmountPaise = rupeesToPaise(patch.new_amount_inr);
+        } else if (patch.field === 'PAYMENT_MODE' && patch.new_payment_mode) {
+          const current = await getTransactionCardById(this.deps.db, shop.id, target.resultEntityId);
+          if (current) {
+            patchArgs.paymentLegs = [{ paymentMode: patch.new_payment_mode, amountPaise: current.totalAmountPaise }];
+          }
+        } else if (patch.field === 'PARTY_NAME' && patch.new_party_name) {
+          const p = await findOrCreateParty({
+            db: this.deps.db,
+            shopId: shop.id,
+            displayName: patch.new_party_name,
+          });
+          patchArgs.partyId = p.id;
+        }
+
+        committedTransaction = await patchTransaction({
+          db: this.deps.db,
+          shopId: shop.id,
+          sessionId,
+          transactionId: target.resultEntityId,
+          patch: patchArgs,
+        });
+        entityType = 'TRANSACTION';
+        entityId = committedTransaction.id;
+        undoToken = {
+          entityType: 'TRANSACTION',
+          entityId: committedTransaction.id,
+          expiresAtMs: committedTransaction.undoExpiresAtMs,
+        };
+        break;
+      }
+
+      case 'UNDO_LAST': {
+        const target = params.shopContext.lastVoiceTurn;
+        if (!target || !target.resultEntityId) {
+          gateOutcome = 'QUERY_ANSWERED';
+          spokenReply = 'Undo karne ke liye pichhli entry nahi mili.';
+          break;
+        }
+        if (target.resultEntityType === 'TRANSACTION') {
+          const res = await undoTransaction({
+            db: this.deps.db,
+            shopId: shop.id,
+            sessionId,
+            transactionId: target.resultEntityId,
+            enforceWindow: false,
+          });
+          committedTransaction = res.card;
+          entityType = 'TRANSACTION';
+          entityId = res.card.id;
+        } else if (target.resultEntityType === 'EXPENSE') {
+          createdExpense = await undoExpense({
+            db: this.deps.db,
+            shopId: shop.id,
+            expenseId: target.resultEntityId,
+            enforceWindow: false,
+          });
+          entityType = 'EXPENSE';
+          entityId = createdExpense.id;
+        }
+        break;
+      }
+
+      default:
+        gateOutcome = 'QUERY_ANSWERED';
+        break;
+    }
+
+    const ttsRes = await this.deps.tts.synthesize({
+      text: spokenReply,
+      locale: extraction.detected_locale,
+      suppressAudio: params.suppressTtsAudio,
+    });
+
+    await this.persistVoiceTurn({
+      id: voiceTurnId,
+      shopId: shop.id,
+      idempotencyKey: meta.idempotencyKey,
+      durationMs: meta.audioDurationMs,
+      snrDb: meta.audioSnrDb,
+      primaryModel: params.primaryModel,
+      escalatedAsrProvider: params.escalatedAsrProvider,
+      ttsProvider: ttsRes.payload.provider,
+      locale: extraction.detected_locale,
+      transcript: extraction.raw_transcript,
+      intent: extraction.intent,
+      confidence: params.effectiveConfidence,
+      gateOutcome,
+      pendingDraft: null,
+      spokenReply: ttsRes.payload.spokenText,
+      entityType,
+      entityId,
+      latencyTotalMs: Date.now() - params.startedAtMs,
+      latencyAiMs: params.aiLatencyMs,
+      latencyTtsMs: ttsRes.latencyMs,
+    });
+
+    return {
+      deduplicated: false,
+      ttsChars: ttsRes.payload.spokenText.length,
+      response: {
+        voiceTurnId,
+        intent: extraction.intent,
+        gateOutcome,
+        transcript: extraction.raw_transcript,
+        confidence: params.effectiveConfidence,
+        tts: ttsRes.payload,
+        committedTransaction,
+        updatedJobCard,
+        stagedStockIn,
+        reconciledGalla,
+        createdExpense,
+        updatedShopProfile,
+        dueReminders,
+        stockQueryItems,
+        undoToken,
+        whatsappReadyAction,
+      },
+    };
+  }
+
+  private findMatchingJobCardId(
+    openJobs: Array<{ id: string; customerName: string; subjectDescription: string }>,
+    extraction: VoiceExtractionResult
+  ): string | null {
+    const spokenName = extraction.party_ref?.spoken_name?.toLowerCase();
+    const spokenSubj = extraction.job_card?.subject_description?.toLowerCase();
+    for (const j of openJobs) {
+      if (spokenName && j.customerName.toLowerCase().includes(spokenName)) return j.id;
+      if (spokenSubj && j.subjectDescription.toLowerCase().includes(spokenSubj)) return j.id;
+    }
+    return openJobs.length === 1 ? openJobs[0]!.id : null;
+  }
+
+  async resolveClarificationChip(params: {
+    auth: AuthenticatedSession;
+    pendingTurnId: string;
+    idempotencyKey: string;
+    chosenField: string;
+    value: string;
+    businessDateIst: string;
+  }): Promise<VoiceTurnResponseDto> {
+    const turn = await this.deps.db
+      .prepare(
+        `SELECT id, pending_draft_json, detected_locale, transcript_redacted
+         FROM voice_turns WHERE shop_id = ?1 AND id = ?2 LIMIT 1`
+      )
+      .bind(params.auth.shop.id, params.pendingTurnId)
+      .first<{
+        id: string;
+        pending_draft_json: string | null;
+        detected_locale: SupportedLocale;
+        transcript_redacted: string;
+      }>();
+
+    if (!turn || !turn.pending_draft_json) {
+      throw new Error('ENTITY_NOT_FOUND');
+    }
+
+    const parsed = JSON.parse(turn.pending_draft_json) as {
+      extraction: VoiceExtractionResult;
+      businessDateIst?: string;
+    };
+    const extraction = parsed.extraction;
+
+    if (params.chosenField === 'payment_mode') {
+      const mode = params.value as 'CASH' | 'UPI' | 'UDHAAR';
+      const amt = extraction.explicit_total_inr ?? null;
+      extraction.payment_splits = [{ mode, amount_inr: amt, is_remainder: true }];
+      extraction.payment_mode_confidence = 1.0;
+    } else if (params.chosenField === 'explicit_total_inr') {
+      extraction.explicit_total_inr = Number(params.value);
+      extraction.amount_confidence = 1.0;
+    } else if (params.chosenField === 'party_id') {
+      extraction.party_ref = {
+        matched_party_id: params.value,
+        spoken_name: extraction.party_ref?.spoken_name ?? 'Customer',
+        role: extraction.party_ref?.role ?? 'CUSTOMER',
+      };
+      extraction.party_confidence = 1.0;
+    } else if (params.chosenField === 'party_name') {
+      extraction.party_ref = {
+        matched_party_id: null,
+        spoken_name: params.value,
+        role: 'CUSTOMER',
+      };
+      extraction.party_confidence = 1.0;
+    }
+
+    if (extraction.intent === 'CLARIFY_NEEDED') {
+      extraction.intent = 'LOG_SALE_OR_UDHAAR';
+      extraction.intent_confidence = 0.95;
+    }
+
+    const ctx = await buildCompactShopContext({ db: this.deps.db, shop: params.auth.shop });
+    const result = await this.executeIntentAction({
+      voiceTurnId: generateUlid(),
+      auth: params.auth,
+      meta: {
+        idempotencyKey: params.idempotencyKey,
+        businessDateIst: params.businessDateIst || parsed.businessDateIst || params.businessDateIst,
+        clientRecordedAtMs: Date.now(),
+        audioDurationMs: 1000,
+        audioSnrDb: 20,
+        activeScreenContext: 'HOME',
+        offlineReplayed: false,
+      },
+      shopContext: ctx,
+      extraction,
+      effectiveConfidence: 0.96,
+      primaryModel: 'clarification-chip',
+      escalatedAsrProvider: null,
+      aiLatencyMs: 0,
+      startedAtMs: Date.now(),
+      suppressTtsAudio: false,
+      intakeImageBytes: null,
+      intakeImageMimeType: null,
+    });
+
+    await this.deps.db
+      .prepare(`UPDATE voice_turns SET pending_draft_json = NULL WHERE shop_id = ?1 AND id = ?2`)
+      .bind(params.auth.shop.id, turn.id)
+      .run();
+
+    return result.response;
+  }
+
+  private async persistVoiceTurn(params: {
+    id: string;
+    shopId: string;
+    idempotencyKey: string;
+    durationMs: number;
+    snrDb: number;
+    primaryModel: string;
+    escalatedAsrProvider: string | null;
+    ttsProvider: string;
+    locale: SupportedLocale;
+    transcript: string;
+    intent: string;
+    confidence: number;
+    gateOutcome: VoiceTurnResponseDto['gateOutcome'];
+    pendingDraft: Record<string, unknown> | null;
+    spokenReply: string;
+    entityType: string | null;
+    entityId: string | null;
+    latencyTotalMs: number;
+    latencyAiMs: number;
+    latencyTtsMs: number;
+  }): Promise<void> {
+    const nowMs = Date.now();
+    await this.deps.db
+      .prepare(
+        `INSERT OR IGNORE INTO voice_turns (
+          id, shop_id, idempotency_key, turn_modality, audio_duration_ms, audio_snr_db,
+          primary_model, escalated_asr_provider, tts_provider_used, detected_locale,
+          transcript_redacted, detected_intent, overall_confidence, gate_outcome,
+          pending_draft_json, spoken_reply_text, result_entity_type, result_entity_id,
+          latency_total_ms, latency_ai_ms, latency_tts_ms, estimated_cost_micro_inr, created_at_ms
+        ) VALUES (
+          ?1, ?2, ?3, 'VOICE_ONLY', ?4, ?5,
+          ?6, ?7, ?8, ?9,
+          ?10, ?11, ?12, ?13,
+          ?14, ?15, ?16, ?17,
+          ?18, ?19, ?20, ?21, ?22
+        )`
+      )
+      .bind(
+        params.id,
+        params.shopId,
+        params.idempotencyKey,
+        params.durationMs,
+        params.snrDb,
+        params.primaryModel,
+        params.escalatedAsrProvider,
+        params.ttsProvider,
+        params.locale,
+        params.transcript.slice(0, 400),
+        params.intent,
+        params.confidence,
+        params.gateOutcome,
+        params.pendingDraft ? JSON.stringify(params.pendingDraft) : null,
+        params.spokenReply.slice(0, 240),
+        params.entityType,
+        params.entityId,
+        params.latencyTotalMs,
+        params.latencyAiMs,
+        params.latencyTtsMs,
+        params.escalatedAsrProvider ? 18_000 : 9_500,
+        nowMs
+      )
+      .run();
+  }
+}

@@ -1,83 +1,23 @@
-# BoloKhata Frontend PWA & Voice UX Guide
+# BoloKhata V1.0 — Frontend PWA & Adapter Guide
 
-The frontend is a React 19 + TypeScript + Tailwind CSS v4 Progressive Web App built in `src/client/*` for sunlight legibility and one-handed operation inside noisy workshops.
+## 1. "Tactile Daylight Counter" Design System
+Defined in [src/client/styles/theme.css](../src/client/styles/theme.css) using Tailwind CSS v4 `@theme` tokens:
+- **Canvas & Contrast:** Warm bahi-paper canvas (`#F6F4EE`), crisp card white (`#FFFFFF`), carbon ink (`#111618`), and WCAG AAA semantic badges (`Emerald #066E43` for Paid/Ready/Matched, `Amber #B85600` for Udhaar/Pending/Queued, `Crimson #B91C1C` for Overdue/Math Mismatch/Shortage/Undo).
+- **Indic Script Protection:** Multi-script stack (`Inter Variable`, `Noto Sans Devanagari`, `Noto Sans Kannada`, `Noto Sans Tamil`, `Noto Sans Gujarati`), `tabular-nums lining-nums` via `.tabular-inr`, and `line-height >= 1.45` across text & buttons so Indic matras never clip.
 
----
+## 2. Capacitor-Ready Hardware & Storage Adapters (`src/client/adapters/`)
+React UI components never invoke browser hardware or IndexedDB APIs directly. All platform capabilities are injected through [PlatformProvider.tsx](../src/client/adapters/PlatformProvider.tsx) implementing the 5 strict interfaces in [interfaces.ts](../src/client/adapters/interfaces.ts):
 
-## 1. Visual Design System
+| Interface | Phase 1 PWA Adapter | Responsibilities |
+| :--- | :--- | :--- |
+| `IAudioRecorder` | `WebMediaRecorderAdapter` | Synchronous `AudioContext` unlock on `pointerdown`, Opus/MP4 codec negotiation, RMS dB & SNR estimation, `<400ms` tap discard, `1.8s` trailing silence auto-stop, and inline base64 / `window.speechSynthesis` TTS playback. |
+| `ICameraBridge` | `WebCameraCanvasAdapter` | `<300 KB` (`<= 295 KB`) WebP/JPEG `canvas` compression with `+8%` ink contrast boost + `BarcodeDetector` / `jsQR` UPI standee scanner. |
+| `ILocalStore` | `DexieIndexedDbAdapter` | 8-table `BoloKhataDexieDB` (`bolokhata_pwa_v1`) caching shop profile, parties, today's transactions, open job cards, inventory, staging, galla, and FIFO `outboundQueue`. |
+| `IPrintBridge` | `BrowserPrintPdfAdapter` | Dynamic amount-locked UPI QR SVG (`qrcode`), 80mm thermal & A4 `@media print` receipts, and lazy-loaded client `XLSX` (`xlsx`) / `CSV` / `PDF` (`jspdf`) CA exports. |
+| `IShareBridge` | `WhatsAppDeepLinkWebShareAdapter` | Regional `wa.me` deep links and Web Share API. |
 
-- **Viewport Frame:** Single-column `max-w-[460px] mx-auto min-h-dvh` centered on a `#E2E8F0` backdrop on desktop for mobile-device presentation, expanding full-width on smartphones.
-- **High-Contrast Color Tokens:**
-  - Canvas: `#F8FAFC`
-  - Elevated Cards: `#FFFFFF` with `1.5px solid #CBD5E1` borders
-  - Primary Text: `#0F172A`
-  - Hero Mic CTA: `#EA580C` (hover `#C2410C`), recording pulse `#DC2626`
-  - Udhaar Accent: `#B45309` / `#FEF3C7`
-  - Cash & UPI Paid Accent: `#15803D` / `#DCFCE7`
-  - WhatsApp CTA: `#16A34A`
-- **Typography:** Google Fonts `Hind` (Devanagari + Latin clarity) and `Inter`, with `tabular-nums` on all rupee totals.
-- **Touch Ergonomics:** Minimum `44px–48px` tap height across action controls and an `84px × 84px` centered circular Mic button inside `VoiceDock`.
-
----
-
-## 2. Client Voice State Machine (`src/client/App.tsx`)
-
-```mermaid
-stateDiagram-v2
-    [*] --> IDLE
-    IDLE --> RECORDING : Mic Pressed (unlockAudio)
-    RECORDING --> PROCESSING : Stop Tap / 1.8s Silence / 18s Cap
-    RECORDING --> SPEAKING : Too Short (<400ms) or Silent (<-54 dBFS)
-    PROCESSING --> SPEAKING : API Returns VoiceTurnResponse
-    PROCESSING --> IDLE : Offline Enqueued into IndexedDB
-    PROCESSING --> ERROR : Non-network API Error
-    SPEAKING --> AWAITING_CLARIFICATION : state == AWAITING_CLARIFICATION
-    SPEAKING --> UNDO_WINDOW : state == COMMITTED (10s timer)
-    SPEAKING --> IDLE : INFO_ONLY / NOISE_RETRY / UNDO_LAST
-    AWAITING_CLARIFICATION --> PROCESSING : Quick Chip Tap or Voice Reply
-    UNDO_WINDOW --> IDLE : 10s Elapsed or Undo Clicked
-    ERROR --> RECORDING : Mic Pressed
-```
-
----
-
-## 3. Critical Browser Hooks
-
-### 3.1 `useVoiceRecorder.ts`
-- **MIME Negotiation:** Checks `MediaRecorder.isTypeSupported` in priority order:
-  1. `audio/webm;codecs=opus`
-  2. `audio/webm`
-  3. `audio/mp4`
-  4. `audio/ogg;codecs=opus`
-- **Audio Capture:** Requests `{ echoCancellation: true, noiseSuppression: true, autoGainControl: true }`.
-- **Live RMS Ring & Auto-Stop:** Connects a Web Audio `AnalyserNode` (`fftSize = 256`) and samples time-domain audio on `requestAnimationFrame`:
-  - Computes dBFS (`20 * log10(rms)` clamped to `[-60, 0]`) and normalized `audioLevel` (`0..1`) for the SVG level ring.
-  - Once speech crosses `-38 dBFS`, if audio stays below `-44 dBFS` continuously for `1800 ms`, recording stops and submits automatically.
-  - Hard clip limit: `18 seconds`.
-  - Local silence guard: discards accidental taps `< 400 ms`, `< 100 bytes`, or peak `< -54 dBFS` and speaks a localized retry prompt locally.
-
-### 3.2 `useAudioPlayer.ts`
-- **iOS Safari & Mobile Chrome Autoplay Fix:** `unlockAudio()` executes synchronously inside `handleMicPress` (before any `await fetch(...)`), playing a tiny silent WAV data URI on a persistent `HTMLAudioElement` ref.
-- **Resilient Playback:** Plays `data:${mimeType};base64,${audioBase64}` (`audio/mp3` or `audio/wav`). If `.play()` rejects or `audioBase64` is `null`, falls back cleanly to `window.speechSynthesis` picking an Indian locale voice (`hi-IN`, `kn-IN`, `ta-IN`, `mr-IN`, `en-IN`).
-
-### 3.3 `useOfflineSync.ts` & `lib/idbQueue.ts`
-- Persists failed/offline voice clips in native IndexedDB (`bolokhata_offline_v1` → `pending_clips`) with zero third-party dependencies.
-- Displays an offline queue badge in `HeaderBar` (`N Queued` / `Syncing…`).
-- Automatically drains queued clips in chronological order on `window` `online` events or manual tap.
-
----
-
-## 4. Component Inventory
-
-| Component | Responsibility |
-|---|---|
-| `HeaderBar` | Brand emblem, detected language pill, live Shop UPI subtitle, offline queue pill, due reminders bell with red counter badge, Reset Demo button |
-| `StatsStrip` | 3 high-contrast tiles (`Aaj Cash+UPI`, `Pending Udhaar`, clickable `Due Today`) with summary highlight pulse |
-| `VoiceTranscriptBanner` | Spoken transcript caption, AI spoken reply, Replay button, and expandable latency/confidence/provider telemetry |
-| `ClarificationCard` | Amber disambiguation card displaying the spoken question + large tappable `quickChips` |
-| `DemoPresetsBar` | Collapsible 4-button Judge Demo bar for mic-free testing |
-| `LedgerList` / `LedgerCard` | Filter tabs (`All`, `Pending Udhaar`, `Paid`), itemized tags, due badges, WhatsApp Bill/Reminder CTA, Edit action |
-| `UndoToast` | 10-second shrinking progress bar + `Undo / Sudharo` CTA positioned above `VoiceDock` |
-| `ReminderSheet` | Slide-up drawer with live-editable **Shop UPI ID** input, polite regional WhatsApp previews, and one-tap `Send on WhatsApp` |
-| `EditTransactionModal` | Fallback manual editor for customer name, amount (`₹`), payment type, and due date |
-| `VoiceDock` | Sticky bottom bar housing the `84px` hero Mic button, animated RMS ring, and Hindi/Hinglish state caption |
+## 3. State Machines & Offline Sync
+- **Voice Orb State Machine (`src/client/state/voiceOrbMachine.ts`):** Handles `IDLE`, `LISTENING` (`HOLD` vs `TAP_TOGGLE`), `THINKING`, `SPEAKING`, `CLARIFICATION_CHIPS` (2 oversized thumb chips), `UNDO_COUNTDOWN_10S`, `VERIFY_STAGING`, and `OFFLINE_QUEUED`, paired with Web Audio oscillator chimes and `navigator.vibrate` haptics (`earconsAndHaptics.ts`).
+- **Snap Composer Machine (`src/client/state/snapComposerMachine.ts`):** Coordinates `CAMERA_ACTIVE` -> `PHOTO_CAPTURED_HOLD_MIC_READY` -> `RECORDING_3S_CONTEXT` -> `COMPRESSING_IMAGE` -> `UPLOADING_MULTIMODAL` -> `MATH_MISMATCH_SHEET` / `STOCK_IN_VERIFY_SHEET`.
+- **FIFO Offline Sync (`outboundSyncCoordinator.ts` + `sw.ts`):** Uses `navigator.locks.request('bk-queue-flush', { ifAvailable: true })`, client-minted ULID `Idempotency-Key` headers, `X-Offline-Queued: 1`, exponential backoff with jitter (`DEAD_LETTER` after 8 attempts), Workbox `BackgroundSync` on Android, and `online` / `visibilitychange` / `storage.persist()` foreground flush on iOS Safari.
+- **Bundle Splitting:** `vite.config.ts` separates client vendor chunks (`vendor-react`, `vendor-data`, `vendor-icons`, `vendor-qr`) and `caExportBuilder.ts` dynamically imports `xlsx` and `jspdf` on demand.

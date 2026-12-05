@@ -1,10 +1,27 @@
-import { StrictMode } from 'react';
+// src/client/main.tsx
+import React from 'react';
 import { createRoot } from 'react-dom/client';
-import App from './App';
-import './index.css';
+import { registerSW } from 'virtual:pwa-register';
+import './styles/theme.css';
+import { App } from './App';
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <App />
-  </StrictMode>,
-);
+// Register Workbox injectManifest Service Worker
+if ('serviceWorker' in navigator) {
+  registerSW({
+    immediate: true,
+    onRegisteredSW(_swUrl, registration) {
+      if (registration && navigator.onLine) {
+        void registration.update();
+      }
+    },
+  });
+}
+
+const rootEl = document.getElementById('root');
+if (rootEl) {
+  createRoot(rootEl).render(
+    <React.StrictMode>
+      <App />
+    </React.StrictMode>
+  );
+}
