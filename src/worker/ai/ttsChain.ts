@@ -89,11 +89,12 @@ export class ResilientTtsChain implements ITtsProvider {
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
       let url = 'https://texttospeech.googleapis.com/v1/text:synthesize';
 
-      if (this.config.gcpSpeechServiceAccountJson) {
+      // Prefer static API key first (zero WIF OAuth latency) before falling back to service account token
+      if (this.config.gcpTtsApiKey) {
+        url += `?key=${encodeURIComponent(this.config.gcpTtsApiKey)}`;
+      } else if (this.config.gcpSpeechServiceAccountJson) {
         const { accessToken } = await getGcpAccessToken(this.config.gcpSpeechServiceAccountJson);
         headers['Authorization'] = `Bearer ${accessToken}`;
-      } else if (this.config.gcpTtsApiKey) {
-        url += `?key=${encodeURIComponent(this.config.gcpTtsApiKey)}`;
       }
 
       const controller = new AbortController();

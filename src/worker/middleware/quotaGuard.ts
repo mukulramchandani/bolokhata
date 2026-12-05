@@ -4,6 +4,11 @@ import { getCurrentYearMonthIst } from '@shared/istDate';
 import type { UsageQuotaDto } from '@shared/contracts';
 import type { HonoAppEnv } from '../env';
 
+function parsePositiveInt(raw: string | undefined, fallback: number): number {
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : fallback;
+}
+
 export async function getOrInitShopQuota(
   c: Context<HonoAppEnv>,
   shopId: string,
@@ -11,8 +16,12 @@ export async function getOrInitShopQuota(
 ): Promise<UsageQuotaDto> {
   const yearMonth = getCurrentYearMonthIst();
   const tierCode = isGuest ? 'GUEST_TRIAL' : 'FREE_V1';
-  const voiceLimit = isGuest ? 5 : Number(c.env.FREE_MONTHLY_VOICE_LIMIT || '200');
-  const snapLimit = isGuest ? 2 : Number(c.env.FREE_MONTHLY_SNAP_LIMIT || '50');
+  const voiceLimit = isGuest
+    ? parsePositiveInt(c.env.GUEST_TRIAL_VOICE_LIMIT, 100)
+    : parsePositiveInt(c.env.FREE_MONTHLY_VOICE_LIMIT, 200);
+  const snapLimit = isGuest
+    ? parsePositiveInt(c.env.GUEST_TRIAL_SNAP_LIMIT, 25)
+    : parsePositiveInt(c.env.FREE_MONTHLY_SNAP_LIMIT, 50);
   const nowMs = Date.now();
 
   const existing = await c.env.DB.prepare(
@@ -31,22 +40,30 @@ export async function getOrInitShopQuota(
     }>();
 
   if (existing) {
-    // If guest upgraded to FREE_V1 mid-month, lift the cap cleanly
-    if (!isGuest && existing.tier_code === 'GUEST_TRIAL') {
+    // If guest upgraded to FREE_V1 mid-month, or configured limits increased, sync the row cleanly
+    const effectiveVoiceLimit = Math.max(existing.voice_turns_limit, voiceLimit);
+    const effectiveSnapLimit = Math.max(existing.snap_scans_limit, snapLimit);
+    const tierChanged = !isGuest && existing.tier_code === 'GUEST_TRIAL';
+
+    if (
+      tierChanged ||
+      effectiveVoiceLimit > existing.voice_turns_limit ||
+      effectiveSnapLimit > existing.snap_scans_limit
+    ) {
       await c.env.DB.prepare(
         `UPDATE usage_quotas
-         SET tier_code = 'FREE_V1', voice_turns_limit = ?1, snap_scans_limit = ?2, updated_at_ms = ?3
-         WHERE shop_id = ?4 AND year_month = ?5`
+         SET tier_code = ?1, voice_turns_limit = ?2, snap_scans_limit = ?3, updated_at_ms = ?4
+         WHERE shop_id = ?5 AND year_month = ?6`
       )
-        .bind(voiceLimit, snapLimit, nowMs, shopId, yearMonth)
+        .bind(tierCode, effectiveVoiceLimit, effectiveSnapLimit, nowMs, shopId, yearMonth)
         .run();
       return {
         yearMonth,
-        tierCode: 'FREE_V1',
+        tierCode,
         voiceTurnsUsed: existing.voice_turns_used,
-        voiceTurnsLimit: voiceLimit,
+        voiceTurnsLimit: effectiveVoiceLimit,
         snapScansUsed: existing.snap_scans_used,
-        snapScansLimit: snapLimit,
+        snapScansLimit: effectiveSnapLimit,
       };
     }
     return {

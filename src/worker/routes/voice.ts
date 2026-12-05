@@ -48,10 +48,10 @@ voiceRoutes.post('/turn', async (c) => {
         error: {
           code: 'QUOTA_REACHED',
           message: auth.shop.isGuest
-            ? 'Guest trial voice limit reached (5/5). Verify your phone number to unlock 200 monthly turns.'
+            ? `Guest trial voice limit reached (${quotaCheck.quota.voiceTurnsUsed}/${quotaCheck.quota.voiceTurnsLimit}). Verify your phone number to unlock ${c.env.FREE_MONTHLY_VOICE_LIMIT || '200'} monthly turns.`
             : 'Monthly free voice turn limit reached.',
           localizedPrompt: auth.shop.isGuest
-            ? 'Trial ke 5 voice bill poore ho gaye — 200 free bills ke liye phone verify karein.'
+            ? `Trial ke ${quotaCheck.quota.voiceTurnsLimit} voice bill poore ho gaye — ${c.env.FREE_MONTHLY_VOICE_LIMIT || '200'} monthly bills ke liye phone verify karein.`
             : 'Is mahine ki free voice limit poori ho gayi hai.',
         },
       },

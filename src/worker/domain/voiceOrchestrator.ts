@@ -269,15 +269,24 @@ export class VoiceTurnOrchestrator {
     const { shop } = params.auth;
 
     try {
-      // 1. Idempotency check
-      const existing = await this.deps.db
-        .prepare(
-          `SELECT id, detected_intent, detected_locale, transcript_redacted, overall_confidence,
-                  gate_outcome, pending_draft_json, spoken_reply_text, result_entity_type, result_entity_id
-           FROM voice_turns WHERE shop_id = ?1 AND idempotency_key = ?2 LIMIT 1`
-        )
-        .bind(shop.id, params.meta.idempotencyKey)
-        .first<VoiceTurnRow>();
+      // 1 & 2. Run idempotency check and compact shop context fetch in parallel to minimize pre-AI D1 latency
+      const [existing, shopContext] = await Promise.all([
+        this.deps.db
+          .prepare(
+            `SELECT id, detected_intent, detected_locale, transcript_redacted, overall_confidence,
+                    gate_outcome, pending_draft_json, spoken_reply_text, result_entity_type, result_entity_id
+             FROM voice_turns WHERE shop_id = ?1 AND idempotency_key = ?2 LIMIT 1`
+          )
+          .bind(shop.id, params.meta.idempotencyKey)
+          .first<VoiceTurnRow>(),
+        buildCompactShopContext({
+          db: this.deps.db,
+          shop,
+          focusedPartyId: params.meta.focusedPartyId ?? null,
+          focusedJobCardId: params.meta.focusedJobCardId ?? null,
+          pendingClarificationTurnId: params.meta.pendingClarificationTurnId ?? null,
+        }),
+      ]);
 
       if (existing) {
         const committedTx =
@@ -303,15 +312,6 @@ export class VoiceTurnOrchestrator {
           },
         };
       }
-
-      // 2. Build <=1,050 token compact shop context
-      const shopContext = await buildCompactShopContext({
-        db: this.deps.db,
-        shop,
-        focusedPartyId: params.meta.focusedPartyId ?? null,
-        focusedJobCardId: params.meta.focusedJobCardId ?? null,
-        pendingClarificationTurnId: params.meta.pendingClarificationTurnId ?? null,
-      });
 
       const aiStartMs = Date.now();
       let extraction: VoiceExtractionResult;

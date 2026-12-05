@@ -180,7 +180,7 @@ export const SettingsPrivacyScreen: React.FC = () => {
         <section className="bg-[#FFF2E0] rounded-[14px] p-4 border-2 border-[#B85600] space-y-2.5">
           <div className="flex items-center gap-2 font-bold text-[#7A3700]">
             <Phone className="w-5 h-5" />
-            <span>Trial Mode ({quota?.voiceTurnsUsed ?? 0}/{quota?.voiceTurnsLimit ?? 5} Voice Turns)</span>
+            <span>Trial Mode ({quota?.voiceTurnsUsed ?? 0}/{quota?.voiceTurnsLimit ?? 100} Voice Turns)</span>
           </div>
           <p className="text-xs text-[#7A3700]">
             Apna data hamesha surakshit rakhne aur 200 free monthly bills ke liye mobile number jodein:
