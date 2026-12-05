@@ -16,9 +16,11 @@ import {
   type AnalyticsFocus,
   type AnalyticsRange,
   type ClarificationChip,
+  type ClarificationDraftPreview,
   type ShopProfileDto,
   type SupportedLocale,
   type TradeCategory,
+  type TransactionCardDto,
   type TtsResponsePayload,
   type VoiceTurnMetaSchema,
   type VoiceTurnResponseDto,
@@ -243,6 +245,55 @@ function localizedFocusSpeech(params: {
               ? params.gu ?? params.hi
               : params.hi;
   return clampSpokenWords(raw, 14);
+}
+
+function buildCommittedTransactionReply(params: {
+  locale: SupportedLocale;
+  tx: TransactionCardDto;
+  action: 'SAVE' | 'SETTLE' | 'PATCH' | 'UNDO';
+}): string {
+  const { locale, tx, action } = params;
+  const amt = formatInr(tx.totalAmountPaise);
+  const who = tx.partyName ? `${tx.partyName} ` : '';
+  const hasCash = tx.cashPaidPaise > 0;
+  const hasUpi = tx.upiPaidPaise > 0;
+  const hasUdhaar = tx.udhaarBalancePaise > 0;
+
+  let modeText = 'Cash';
+  if (hasCash && hasUpi) modeText = locale === 'en-IN' ? 'Cash and UPI' : 'Cash aur UPI';
+  else if (hasUpi && hasUdhaar) modeText = locale === 'en-IN' ? 'UPI and Udhaar' : 'UPI aur Udhaar';
+  else if (hasCash && hasUdhaar) modeText = locale === 'en-IN' ? 'Cash and Udhaar' : 'Cash aur Udhaar';
+  else if (hasUpi) modeText = 'UPI';
+  else if (hasUdhaar) modeText = 'Udhaar';
+
+  if (action === 'UNDO') {
+    if (locale === 'en-IN') return clampSpokenWords(`Undid ${who}${amt} bill.`);
+    if (locale === 'kn-IN') return clampSpokenWords(`${who}${amt} ಬಿಲ್ಲು ವಾಪಸ್ ತೆಗೆದುಕೊಳ್ಳಲಾಗಿದೆ.`);
+    if (locale === 'ta-IN') return clampSpokenWords(`${who}${amt} பில் ரத்து செய்யப்பட்டது.`);
+    if (locale === 'mr-IN') return clampSpokenWords(`${who}${amt} चे बिल मागे घेतले.`);
+    if (locale === 'gu-IN') return clampSpokenWords(`${who}${amt} નું બિલ રદ થયું.`);
+    return clampSpokenWords(`${who}${amt} ka bill hata diya gaya.`);
+  }
+  if (action === 'PATCH') {
+    if (locale === 'en-IN') return clampSpokenWords(`Updated ${who}${amt} ${modeText} entry.`);
+    return clampSpokenWords(`${who}${amt} ${modeText} bill update ho gaya.`);
+  }
+  if (action === 'SETTLE') {
+    if (locale === 'en-IN') return clampSpokenWords(`Recorded ${who}${amt} ${modeText} received.`);
+    if (locale === 'kn-IN') return clampSpokenWords(`${who}${amt} ${modeText} ಜಮಾ ಆಯಿತು.`);
+    if (locale === 'ta-IN') return clampSpokenWords(`${who}${amt} ${modeText} வரவு சேர்க்கப்பட்டது.`);
+    if (locale === 'mr-IN') return clampSpokenWords(`${who}${amt} ${modeText} जमा झाले.`);
+    if (locale === 'gu-IN') return clampSpokenWords(`${who}${amt} ${modeText} જમા થયા.`);
+    return clampSpokenWords(`${who}${amt} ${modeText} jama ho gaya.`);
+  }
+  if (locale === 'en-IN') {
+    return clampSpokenWords(`Saved ${who}${amt} ${modeText} bill.`);
+  }
+  if (locale === 'kn-IN') return clampSpokenWords(`${who}${amt} ${modeText} ಬಿಲ್ಲು ಸೇವ್ ಆಯಿತು.`);
+  if (locale === 'ta-IN') return clampSpokenWords(`${who}${amt} ${modeText} பில் சேமிக்கப்பட்டது.`);
+  if (locale === 'mr-IN') return clampSpokenWords(`${who}${amt} ${modeText} बिल सेव्ह झाले.`);
+  if (locale === 'gu-IN') return clampSpokenWords(`${who}${amt} ${modeText} બિલ સેવ થયું.`);
+  return clampSpokenWords(`${who}${amt} ${modeText} bill save ho gaya.`);
 }
 
 export class VoiceTurnOrchestrator {
@@ -492,8 +543,8 @@ export class VoiceTurnOrchestrator {
           disagreementQuestion ??
           extraction.clarification_question ??
           (extraction.explicit_total_inr
-            ? `${formatInr(rupeesToPaise(extraction.explicit_total_inr))} cash mila ya udhaar?`
-            : 'Kripya confirm karein — yeh cash tha ya udhaar?');
+            ? `${formatInr(rupeesToPaise(extraction.explicit_total_inr))} Cash mila, UPI ya Udhaar likhna hai?`
+            : 'Kripya confirm karein — yeh Cash tha, UPI ya Udhaar?');
 
         return this.emitClarificationResponse({
           voiceTurnId,
@@ -555,8 +606,12 @@ export class VoiceTurnOrchestrator {
 
   private buildClarificationChipsFromExtraction(
     extraction: VoiceExtractionResult
-  ): [ClarificationChip, ClarificationChip] {
-    if (extraction.clarification_options.length >= 2) {
+  ): ClarificationChip[] {
+    const isPaymentAmbiguity =
+      extraction.clarification_options.length === 0 ||
+      extraction.clarification_options.some((o) => o.field === 'payment_mode');
+
+    if (extraction.clarification_options.length >= 2 && !isPaymentAmbiguity) {
       const c1 = extraction.clarification_options[0]!;
       const c2 = extraction.clarification_options[1]!;
       return [
@@ -586,12 +641,41 @@ export class VoiceTurnOrchestrator {
         semanticTone: 'EMERALD',
       },
       {
+        chipId: 'upi_chip',
+        label: `${amt}UPI Mila`,
+        patchPayload: { field: 'payment_mode', value: 'UPI' },
+        semanticTone: 'EMERALD',
+      },
+      {
         chipId: 'udhaar_chip',
         label: `${amt}Udhaar Likho`,
         patchPayload: { field: 'payment_mode', value: 'UDHAAR' },
         semanticTone: 'AMBER',
       },
     ];
+  }
+
+  private buildClarificationDraftPreview(
+    extraction: VoiceExtractionResult,
+    businessDateIst: string
+  ): ClarificationDraftPreview {
+    const { items, totalPaise } = normalizeItemsAndAudit(extraction);
+    const firstMode = extraction.payment_splits[0]?.mode ?? null;
+    const summary =
+      items.length > 0
+        ? items.map((i) => `${i.itemName} (${i.qtyMilli / 1000} ${i.unitLabel})`).join(', ')
+        : extraction.intent === 'SETTLE_UDHAAR'
+          ? 'Udhaar Jama'
+          : 'Counter Bill';
+    return {
+      partyId: extraction.party_ref?.matched_party_id ?? null,
+      partyName: extraction.party_ref?.spoken_name ?? null,
+      totalAmountPaise: totalPaise,
+      itemsSummary: summary.slice(0, 120),
+      txType: extraction.intent === 'SETTLE_UDHAAR' ? 'UDHAAR_RECEIVED' : 'SALE_BILL',
+      businessDateIst,
+      paymentMode: firstMode,
+    };
   }
 
   private async emitClarificationResponse(params: {
@@ -604,7 +688,7 @@ export class VoiceTurnOrchestrator {
     extraction: VoiceExtractionResult;
     effectiveConfidence: number;
     question: string;
-    chips: [ClarificationChip, ClarificationChip];
+    chips: ClarificationChip[];
     aiLatencyMs: number;
     startedAtMs: number;
     suppressTtsAudio: boolean;
@@ -661,6 +745,10 @@ export class VoiceTurnOrchestrator {
         tts: ttsRes.payload,
         clarificationQuestion: params.question,
         clarificationChips: params.chips,
+        clarificationDraftPreview: this.buildClarificationDraftPreview(
+          params.extraction,
+          params.businessDateIst
+        ),
       },
     };
   }
@@ -910,9 +998,10 @@ export class VoiceTurnOrchestrator {
             escalatedAsrProvider: params.escalatedAsrProvider,
             extraction,
             effectiveConfidence: 0.65,
-            question: `${formatInr(totalPaise)} cash mila ya udhaar likhna hai?`,
+            question: `${formatInr(totalPaise)} Cash mila, UPI ya Udhaar likhna hai?`,
             chips: [
               { chipId: 'cash', label: `${formatInr(totalPaise)} Cash Mila`, patchPayload: { field: 'payment_mode', value: 'CASH' }, semanticTone: 'EMERALD' },
+              { chipId: 'upi', label: `${formatInr(totalPaise)} UPI Mila`, patchPayload: { field: 'payment_mode', value: 'UPI' }, semanticTone: 'EMERALD' },
               { chipId: 'udhaar', label: `${formatInr(totalPaise)} Udhaar Likho`, patchPayload: { field: 'payment_mode', value: 'UDHAAR' }, semanticTone: 'AMBER' },
             ],
             aiLatencyMs: params.aiLatencyMs,
@@ -966,6 +1055,11 @@ export class VoiceTurnOrchestrator {
         entityType = 'TRANSACTION';
         entityId = transaction.id;
         undoToken = { entityType: 'TRANSACTION', entityId: transaction.id, expiresAtMs: transaction.undoExpiresAtMs };
+        spokenReply = buildCommittedTransactionReply({
+          locale: extraction.detected_locale,
+          tx: transaction,
+          action: 'SAVE',
+        });
 
         const upiUri =
           shop.upiVpa && transaction.udhaarBalancePaise > 0
@@ -1041,6 +1135,11 @@ export class VoiceTurnOrchestrator {
         entityType = 'TRANSACTION';
         entityId = transaction.id;
         undoToken = { entityType: 'TRANSACTION', entityId: transaction.id, expiresAtMs: transaction.undoExpiresAtMs };
+        spokenReply = buildCommittedTransactionReply({
+          locale: extraction.detected_locale,
+          tx: transaction,
+          action: 'SETTLE',
+        });
         break;
       }
 
@@ -1767,6 +1866,11 @@ export class VoiceTurnOrchestrator {
           entityId: committedTransaction.id,
           expiresAtMs: committedTransaction.undoExpiresAtMs,
         };
+        spokenReply = buildCommittedTransactionReply({
+          locale: extraction.detected_locale,
+          tx: committedTransaction,
+          action: 'PATCH',
+        });
         break;
       }
 
@@ -1788,6 +1892,11 @@ export class VoiceTurnOrchestrator {
           committedTransaction = res.card;
           entityType = 'TRANSACTION';
           entityId = res.card.id;
+          spokenReply = buildCommittedTransactionReply({
+            locale: extraction.detected_locale,
+            tx: res.card,
+            action: 'UNDO',
+          });
         } else if (target.resultEntityType === 'EXPENSE') {
           createdExpense = await undoExpense({
             db: this.deps.db,
@@ -1883,6 +1992,7 @@ export class VoiceTurnOrchestrator {
     chosenField: string;
     value: string;
     businessDateIst: string;
+    deferTts?: boolean;
   }): Promise<VoiceTurnResponseDto> {
     const turn = await this.deps.db
       .prepare(
@@ -1948,6 +2058,7 @@ export class VoiceTurnOrchestrator {
         audioSnrDb: 20,
         activeScreenContext: 'HOME',
         offlineReplayed: false,
+        deferTts: Boolean(params.deferTts),
       },
       shopContext: ctx,
       extraction,

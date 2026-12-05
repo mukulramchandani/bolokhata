@@ -18,7 +18,6 @@ interface Props {
   onViewProof?: (photoUrl: string) => void;
   undoRemainingMs?: number;
   undoTotalMs?: number;
-  undoBusy?: boolean;
   onUndoTx?: () => void;
 }
 
@@ -31,7 +30,6 @@ export const TransactionCard: React.FC<Props> = ({
   onViewProof,
   undoRemainingMs,
   undoTotalMs,
-  undoBusy,
   onUndoTx,
 }) => {
   const { shareBridge, printBridge } = usePlatform();
@@ -236,7 +234,6 @@ export const TransactionCard: React.FC<Props> = ({
           label={tx.partyName || 'Bill'}
           remainingMs={undoRemainingMs!}
           totalMs={undoTotalMs ?? 10_000}
-          busy={undoBusy}
           onUndo={onUndoTx}
           onEdit={() => onEditTx(tx)}
         />

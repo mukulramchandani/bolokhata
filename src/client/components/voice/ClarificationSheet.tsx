@@ -5,11 +5,10 @@ import type { ClarificationChip } from '@shared/contracts';
 
 interface Props {
   question: string;
-  chips: [ClarificationChip, ClarificationChip];
+  chips: ClarificationChip[];
   onSelectChip: (chip: ClarificationChip) => void;
   onDismiss: () => void;
   transcript?: string;
-  busy?: boolean;
   embedded?: boolean;
 }
 
@@ -19,9 +18,9 @@ export const ClarificationSheet: React.FC<Props> = ({
   onSelectChip,
   onDismiss,
   transcript,
-  busy = false,
   embedded = false,
 }) => {
+  const isThreeCol = chips.length === 3;
   return (
     <div
       className={
@@ -44,19 +43,20 @@ export const ClarificationSheet: React.FC<Props> = ({
         </div>
         <button
           type="button"
-          disabled={busy}
           onClick={onDismiss}
           aria-label="Close clarification"
-          className="p-1 text-[#7A3700] disabled:opacity-50"
+          className="p-1 text-[#7A3700]"
         >
           <X className="w-4 h-4" />
         </button>
       </div>
 
-      <div className="grid grid-cols-2 gap-2.5">
+      <div className={isThreeCol ? 'grid grid-cols-3 gap-2' : 'grid grid-cols-2 gap-2.5'}>
         {chips.map((chip) => {
-          const toneClass =
-            chip.semanticTone === 'EMERALD'
+          const isUpi = chip.patchPayload?.value === 'UPI';
+          const toneClass = isUpi
+            ? 'bg-[#0F766E] text-white'
+            : chip.semanticTone === 'EMERALD'
               ? 'bg-[#066E43] text-white'
               : chip.semanticTone === 'AMBER'
                 ? 'bg-[#B85600] text-white'
@@ -65,11 +65,12 @@ export const ClarificationSheet: React.FC<Props> = ({
             <button
               key={chip.chipId}
               type="button"
-              disabled={busy}
               onClick={() => onSelectChip(chip)}
-              className={`min-h-[52px] px-3 py-2 rounded-xl font-bold text-base leading-snug shadow-sm active:scale-[0.97] disabled:opacity-60 ${toneClass}`}
+              className={`min-h-[50px] px-2.5 py-2 rounded-xl font-bold leading-snug shadow-sm active:scale-[0.97] transition-transform ${
+                isThreeCol ? 'text-xs' : 'text-base'
+              } ${toneClass}`}
             >
-              {busy ? 'Saving...' : chip.label}
+              {chip.label}
             </button>
           );
         })}

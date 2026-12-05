@@ -306,6 +306,7 @@ export const ClarifyReplyReqSchema = z.object({
   chosenField: z.string().min(1).max(64),
   value: z.string().min(1).max(160),
   businessDateIst: IstDateSchema,
+  deferTts: z.boolean().default(false),
 });
 
 export interface ClarificationChip {
@@ -313,6 +314,16 @@ export interface ClarificationChip {
   label: string;
   patchPayload: Record<string, unknown>;
   semanticTone: 'EMERALD' | 'AMBER' | 'NEUTRAL';
+}
+
+export interface ClarificationDraftPreview {
+  partyId: string | null;
+  partyName: string | null;
+  totalAmountPaise: number;
+  itemsSummary: string;
+  txType: 'SALE_BILL' | 'UDHAAR_GIVEN' | 'UDHAAR_RECEIVED';
+  businessDateIst: string;
+  paymentMode: 'CASH' | 'UPI' | 'UDHAAR' | null;
 }
 
 export interface TtsResponsePayload {
@@ -332,7 +343,8 @@ export interface VoiceTurnResponseDto {
   confidence: number;
   tts: TtsResponsePayload;
   clarificationQuestion?: string;
-  clarificationChips?: [ClarificationChip, ClarificationChip];
+  clarificationChips?: ClarificationChip[];
+  clarificationDraftPreview?: ClarificationDraftPreview;
   committedTransaction?: TransactionCardDto;
   updatedJobCard?: JobCardDto;
   stagedStockIn?: StockStagingDto;

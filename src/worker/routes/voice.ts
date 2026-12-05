@@ -180,6 +180,7 @@ voiceRoutes.post('/clarify', async (c) => {
     chosenField: body.chosenField,
     value: body.value,
     businessDateIst: body.businessDateIst,
+    deferTts: body.deferTts,
   });
 
   return c.json({

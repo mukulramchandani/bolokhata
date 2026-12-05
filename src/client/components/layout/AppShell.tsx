@@ -1,18 +1,8 @@
 // src/client/components/layout/AppShell.tsx
 import React from 'react';
-import {
-  Home,
-  Wrench,
-  Package,
-  BookOpen,
-  Calculator,
-  Settings,
-  AlertTriangle,
-  WifiOff,
-  CheckCircle2,
-} from 'lucide-react';
+import { Settings, AlertTriangle, WifiOff } from 'lucide-react';
 import { formatInr } from '@shared/currency';
-import { appStore, useAppState, type AppTab } from '../../state/appStore';
+import { appStore, useAppState } from '../../state/appStore';
 import { BoloKhataLogo } from './BoloKhataLogo';
 
 interface Props {
@@ -30,7 +20,6 @@ export const AppShell: React.FC<Props> = ({ children }) => {
     openJobCards,
     lowStockCount,
     pendingStaging,
-    toast,
   } = useAppState();
 
   const isServiceTrade = shop?.primaryVerticalMode === 'SERVICE_JOB_CARDS';
@@ -42,24 +31,11 @@ export const AppShell: React.FC<Props> = ({ children }) => {
 
   const readyJobsCount = openJobCards.filter((j) => j.status === 'READY').length;
 
-  const navItems: Array<{ tab: AppTab; label: string; icon: React.ReactNode }> = [
-    { tab: 'HOME', label: 'Aaj', icon: <Home className="w-5 h-5" /> },
-    isServiceTrade
-      ? { tab: 'SECONDARY', label: 'Kaam', icon: <Wrench className="w-5 h-5" /> }
-      : { tab: 'SECONDARY', label: 'Maal', icon: <Package className="w-5 h-5" /> },
-    { tab: 'KHATA', label: 'Khata', icon: <BookOpen className="w-5 h-5" /> },
-    {
-      tab: 'GALLA',
-      label: isServiceTrade && shop?.enableInventory ? 'Galla & Stock' : 'Galla',
-      icon: <Calculator className="w-5 h-5" />,
-    },
-  ];
-
   const isIosSafari =
     typeof navigator !== 'undefined' && /iPhone|iPad|iPod/i.test(navigator.userAgent);
 
   return (
-    <div className="min-h-screen bg-[#F6F4EE] text-[#111618] max-w-md mx-auto pb-40 relative">
+    <div className="min-h-screen bg-[#F6F4EE] text-[#111618] max-w-md mx-auto pb-24 relative">
       {/* 48px Header */}
       <header className="no-print sticky top-0 z-20 h-12 px-3 bg-white border-b border-[#C9C4B8] flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
@@ -135,7 +111,12 @@ export const AppShell: React.FC<Props> = ({ children }) => {
 
         <button
           type="button"
-          onClick={() => appStore.setState({ activeTab: 'SECONDARY', focusedPartyId: null })}
+          onClick={() =>
+            appStore.setState({
+              activeTab: isServiceTrade ? 'JOBS' : 'STOCK',
+              focusedPartyId: null,
+            })
+          }
           className="bg-white rounded-[14px] p-2.5 shadow-card border border-[#E6E1D5] text-left min-h-[74px] active:scale-[0.98] transition-transform"
         >
           <div className="text-[10px] font-bold uppercase tracking-wide text-[#3D474D]">
@@ -168,43 +149,7 @@ export const AppShell: React.FC<Props> = ({ children }) => {
         </button>
       )}
 
-      {/* Toast Pill (non-Home tabs; Home shows calm LiveActivityBanner inline) */}
-      {toast && activeTab !== 'HOME' && (
-        <div
-          className={`fixed bottom-[136px] left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full shadow-lg text-sm font-bold flex items-center gap-1.5 max-w-[92vw] ${
-            toast.tone === 'EMERALD'
-              ? 'bg-[#066E43] text-white'
-              : toast.tone === 'AMBER'
-                ? 'bg-[#B85600] text-white'
-                : 'bg-[#B91C1C] text-white'
-          }`}
-        >
-          <CheckCircle2 className="w-4 h-4 shrink-0" />
-          <span className="truncate">{toast.text}</span>
-        </div>
-      )}
-
       <main className="px-3 pt-3">{children}</main>
-
-      {/* 56px Bottom Navigation Bar */}
-      <nav className="no-print fixed bottom-0 left-0 right-0 z-30 h-[58px] bg-white border-t border-[#C9C4B8] max-w-md mx-auto grid grid-cols-4">
-        {navItems.map((item) => {
-          const isActive = activeTab === item.tab;
-          return (
-            <button
-              key={item.tab}
-              type="button"
-              onClick={() => appStore.setState({ activeTab: item.tab, focusedPartyId: null })}
-              className={`min-h-[48px] flex flex-col items-center justify-center gap-0.5 text-xs font-bold ${
-                isActive ? 'text-[#0A5C36] bg-[#E3F7ED]/60' : 'text-[#3D474D]'
-              }`}
-            >
-              {item.icon}
-              <span>{item.label}</span>
-            </button>
-          );
-        })}
-      </nav>
     </div>
   );
 };

@@ -19,40 +19,82 @@ export const GallaAndReportsScreen: React.FC = () => {
   const [expDesc, setExpDesc] = useState('');
   const [expAmountInr, setExpAmountInr] = useState('');
   const [expCategory, setExpCategory] = useState<'TEA_SNACKS' | 'TRANSPORT_FREIGHT' | 'UTILITIES_RENT' | 'STAFF_WAGES' | 'SUPPLIES_MISC'>('TEA_SNACKS');
-  const [busy, setBusy] = useState(false);
 
   const galla = todayGalla;
   const effectiveDate = galla?.businessDateIst ?? getCurrentIstDate();
   const showSpareStockTab = Boolean(shop?.primaryVerticalMode === 'SERVICE_JOB_CARDS' && shop?.enableInventory);
   const activeSubTab = !showSpareStockTab && gallaSubTab === 'STOCK' ? 'GALLA' : gallaSubTab;
 
-  const handleReconcile = async (e: React.FormEvent) => {
+  const handleReconcile = (e: React.FormEvent) => {
     e.preventDefault();
     const amountPaise = rupeesToPaise(Number(countedInr || 0));
-    setBusy(true);
-    try {
-      const res = await apiFetchJson<GallaSummaryDto>('/api/galla/reconcile', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          businessDateIst: effectiveDate,
-          checkKind,
-          amountPaise,
-        }),
-      });
-      await localStore.upsertGalla(res.data);
-      appStore.setState({ todayGalla: res.data });
-      appStore.showToast(
-        res.data.reconciliationStatus === 'MATCHED' ? 'EMERALD' : 'AMBER',
-        res.data.reconciliationStatus === 'MATCHED'
-          ? 'Galla bilkul match ho gaya!'
-          : `Farak: ${formatInrSigned(res.data.variancePaise ?? 0)}`
-      );
-    } catch (err) {
-      appStore.showToast('CRIMSON', err instanceof Error ? err.message : 'Galla check failed');
-    } finally {
-      setBusy(false);
+    const snap = appStore.captureOptimisticSnapshot();
+    const activityId = `reconcile:${effectiveDate}:${checkKind}`;
+
+    if (galla) {
+      const nextExpected =
+        checkKind === 'OPENING_CASH'
+          ? amountPaise +
+            galla.cashSalesInPaise +
+            galla.cashUdhaarCollectedPaise +
+            galla.cashJobAdvancesInPaise -
+            galla.cashExpensesOutPaise -
+            galla.cashSupplierPaidOutPaise
+          : galla.expectedClosingCashPaise;
+      const variance = checkKind === 'CLOSING_COUNT' ? amountPaise - nextExpected : galla.variancePaise;
+      const status =
+        checkKind === 'CLOSING_COUNT'
+          ? variance === 0
+            ? 'MATCHED'
+            : (variance ?? 0) < 0
+              ? 'MISMATCH_SHORT'
+              : 'MISMATCH_EXCESS'
+          : galla.reconciliationStatus;
+
+      const optimisticGalla: GallaSummaryDto = {
+        ...galla,
+        openingCashPaise: checkKind === 'OPENING_CASH' ? amountPaise : galla.openingCashPaise,
+        expectedClosingCashPaise: nextExpected,
+        actualCountedCashPaise:
+          checkKind === 'CLOSING_COUNT' ? amountPaise : galla.actualCountedCashPaise,
+        variancePaise: variance,
+        reconciliationStatus: status,
+      };
+      appStore.setState({ todayGalla: optimisticGalla });
     }
+    setCountedInr('');
+    appStore.beginLiveActivity(activityId, 'Galla count save ho raha hai...');
+
+    void apiFetchJson<GallaSummaryDto>('/api/galla/reconcile', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        businessDateIst: effectiveDate,
+        checkKind,
+        amountPaise,
+      }),
+    })
+      .then(async (res) => {
+        await localStore.upsertGalla(res.data);
+        appStore.setState({ todayGalla: res.data });
+        appStore.finishLiveActivity(
+          activityId,
+          res.data.reconciliationStatus === 'MATCHED' ? 'EMERALD' : 'AMBER',
+          res.data.reconciliationStatus === 'MATCHED'
+            ? 'Galla bilkul match ho gaya!'
+            : checkKind === 'OPENING_CASH'
+              ? 'Opening cash save ho gaya!'
+              : `Farak: ${formatInrSigned(res.data.variancePaise ?? 0)}`
+        );
+      })
+      .catch((err) => {
+        appStore.restoreOptimisticSnapshot(snap);
+        appStore.finishLiveActivity(
+          activityId,
+          'CRIMSON',
+          err instanceof Error ? err.message : 'Galla check failed'
+        );
+      });
   };
 
   const handleCreateExpense = (e: React.FormEvent) => {
@@ -103,21 +145,23 @@ export const GallaAndReportsScreen: React.FC = () => {
       });
   };
 
-  const handleCaExport = async (format: 'CSV' | 'XLSX' | 'PDF') => {
-    setBusy(true);
-    try {
-      const today = getCurrentIstDate();
-      const fromIst = `${today.slice(0, 7)}-01`;
-      const res = await apiFetchJson<CaExportPackDto>(
-        `/api/exports/ca-pack?fromIst=${fromIst}&toIst=${today}`
-      );
-      await printBridge.exportCaPack(res.data, format);
-      appStore.showToast('EMERALD', `CA ${format} file download shuru!`);
-    } catch (err) {
-      appStore.showToast('CRIMSON', err instanceof Error ? err.message : 'Export failed');
-    } finally {
-      setBusy(false);
-    }
+  const handleCaExport = (format: 'CSV' | 'XLSX' | 'PDF') => {
+    const activityId = `ca-export:${format}`;
+    appStore.beginLiveActivity(activityId, `CA ${format} file taiyaar ho rahi hai...`);
+    const today = getCurrentIstDate();
+    const fromIst = `${today.slice(0, 7)}-01`;
+    void apiFetchJson<CaExportPackDto>(`/api/exports/ca-pack?fromIst=${fromIst}&toIst=${today}`)
+      .then((res) => printBridge.exportCaPack(res.data, format))
+      .then(() => {
+        appStore.finishLiveActivity(activityId, 'EMERALD', `CA ${format} file download shuru!`);
+      })
+      .catch((err) => {
+        appStore.finishLiveActivity(
+          activityId,
+          'CRIMSON',
+          err instanceof Error ? err.message : 'Export failed'
+        );
+      });
   };
 
   return (
@@ -313,8 +357,7 @@ export const GallaAndReportsScreen: React.FC = () => {
             />
             <button
               type="submit"
-              disabled={busy}
-              className="px-4 min-h-[46px] rounded-xl bg-[#0A5C36] text-white font-bold text-sm"
+              className="px-4 min-h-[46px] rounded-xl bg-[#0A5C36] text-white font-bold text-sm active:scale-95 transition-transform"
             >
               Match
             </button>
@@ -336,9 +379,8 @@ export const GallaAndReportsScreen: React.FC = () => {
             <button
               key={fmt}
               type="button"
-              disabled={busy}
-              onClick={() => void handleCaExport(fmt)}
-              className="min-h-[44px] rounded-xl bg-[#E3F7ED] border border-[#066E43] text-[#044B2D] font-bold text-sm"
+              onClick={() => handleCaExport(fmt)}
+              className="min-h-[44px] rounded-xl bg-[#E3F7ED] border border-[#066E43] text-[#044B2D] font-bold text-sm active:scale-95 transition-transform"
             >
               {fmt}
             </button>
@@ -390,8 +432,7 @@ export const GallaAndReportsScreen: React.FC = () => {
             />
             <button
               type="submit"
-              disabled={busy}
-              className="w-full min-h-[48px] rounded-xl bg-[#0A5C36] text-white font-bold text-base"
+              className="w-full min-h-[48px] rounded-xl bg-[#0A5C36] text-white font-bold text-base active:scale-[0.99] transition-transform"
             >
               Save Kharcha
             </button>

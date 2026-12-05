@@ -1,6 +1,7 @@
 // src/client/App.tsx
 import React, { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
+import { Toaster } from 'sonner';
 import type { TransactionCardDto } from '@shared/contracts';
 import { formatInr } from '@shared/currency';
 import { PlatformProvider, usePlatform } from './adapters/PlatformProvider';
@@ -164,9 +165,12 @@ const RootRouter: React.FC = () => {
         {appState.activeTab === 'HOME' && (
           <HomeStreamScreen
             onOpenManualEntry={(tx) => setManualModalTx({ open: true, tx: tx ?? null })}
+            onOpenCameraSnap={() => setShowSnapModal(true)}
           />
         )}
 
+        {appState.activeTab === 'JOBS' && <JobCardsScreen />}
+        {appState.activeTab === 'STOCK' && <InventoryScreen />}
         {appState.activeTab === 'SECONDARY' &&
           (isServiceTrade ? <JobCardsScreen /> : <InventoryScreen />)}
 
@@ -190,12 +194,13 @@ const RootRouter: React.FC = () => {
 
       <VoiceCameraDock
         onOpenCameraSnap={() => setShowSnapModal(true)}
+        onOpenManualEntry={() => setManualModalTx({ open: true, tx: null })}
         onEditEntity={(entityType, entityId) => {
           if (entityType === 'TRANSACTION') {
             const found = appState.todayTransactions.find((t) => t.id === entityId) ?? null;
             setManualModalTx({ open: true, tx: found });
           } else if (entityType === 'JOB_CARD') {
-            appStore.setState({ activeTab: 'SECONDARY', focusedJobCardId: entityId });
+            appStore.setState({ activeTab: 'JOBS', focusedJobCardId: entityId });
           } else {
             appStore.setState({ activeTab: 'GALLA' });
           }
@@ -225,6 +230,17 @@ const RootRouter: React.FC = () => {
 
 export const App: React.FC = () => (
   <PlatformProvider>
+    <Toaster
+      position="top-center"
+      richColors
+      closeButton
+      expand={false}
+      offset={{ top: 10 }}
+      mobileOffset={{ top: 10, left: 12, right: 12 }}
+      toastOptions={{
+        className: 'font-sans text-sm font-bold rounded-2xl shadow-lg',
+      }}
+    />
     <RootRouter />
   </PlatformProvider>
 );

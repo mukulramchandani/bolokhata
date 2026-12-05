@@ -1,8 +1,8 @@
 // src/client/components/ledger/HomeStreamScreen.tsx
 import React, { useEffect, useState } from 'react';
-import { Plus, Sparkles, RefreshCw, Trash2, AlertCircle, X, Loader2, TrendingUp } from 'lucide-react';
-import type { ClarificationChip, TransactionCardDto, VoiceTurnResponseDto } from '@shared/contracts';
-import { formatInr } from '@shared/currency';
+import { Plus, Sparkles, RefreshCw, Trash2, AlertCircle, X, Loader2, TrendingUp, Camera } from 'lucide-react';
+import type { ClarificationChip, TransactionCardDto, TtsResponsePayload, VoiceTurnResponseDto } from '@shared/contracts';
+import { formatInr, rupeesToPaise } from '@shared/currency';
 import { formatIstTimeLabel, getCurrentIstDate } from '@shared/istDate';
 import { generateUlid } from '@shared/ulid';
 import { usePlatform } from '../../adapters/PlatformProvider';
@@ -15,7 +15,6 @@ import {
   type OptimisticVoiceTurn,
 } from '../../state/appStore';
 import { TransactionCard } from './TransactionCard';
-import { LiveActivityBanner } from './LiveActivityBanner';
 import { AddMobileNumberSheet } from './AddMobileNumberSheet';
 import { BoloKhataMicEmblem } from '../layout/BoloKhataLogo';
 import { ClarificationSheet } from '../voice/ClarificationSheet';
@@ -24,9 +23,10 @@ import { AnalyticsVoiceHighlightCard } from '../voice/AnalyticsVoiceHighlightCar
 
 interface Props {
   onOpenManualEntry: (tx?: TransactionCardDto) => void;
+  onOpenCameraSnap?: () => void;
 }
 
-export const HomeStreamScreen: React.FC<Props> = ({ onOpenManualEntry }) => {
+export const HomeStreamScreen: React.FC<Props> = ({ onOpenManualEntry, onOpenCameraSnap }) => {
   const { syncCoordinator, audioRecorder, localStore } = usePlatform();
   const {
     shop,
@@ -42,7 +42,6 @@ export const HomeStreamScreen: React.FC<Props> = ({ onOpenManualEntry }) => {
   const [proofModalUrl, setProofModalUrl] = useState<string | null>(null);
   const [mobileSheetTx, setMobileSheetTx] = useState<TransactionCardDto | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
-  const [undoBusyIds, setUndoBusyIds] = useState<Record<string, boolean>>({});
 
   const hasActiveUndo = Object.keys(undoWindowsByEntityId).length > 0;
   useEffect(() => {
@@ -64,8 +63,6 @@ export const HomeStreamScreen: React.FC<Props> = ({ onOpenManualEntry }) => {
   );
 
   const handleUndoEntity = (entityType: 'TRANSACTION' | 'EXPENSE', entityId: string) => {
-    if (undoBusyIds[entityId]) return;
-    setUndoBusyIds((prev) => ({ ...prev, [entityId]: true }));
     Earcons.undoTapped();
 
     const snapshot = appStore.captureOptimisticSnapshot();
@@ -94,42 +91,123 @@ export const HomeStreamScreen: React.FC<Props> = ({ onOpenManualEntry }) => {
           'CRIMSON',
           err instanceof Error ? err.message : 'Undo fail hua — entry wapas layi gayi'
         );
-      })
-      .finally(() => {
-        setUndoBusyIds((prev) => {
-          const next = { ...prev };
-          delete next[entityId];
-          return next;
-        });
       });
   };
 
-  const handleClarifyTurn = async (turn: OptimisticVoiceTurn, chip: ClarificationChip) => {
-    if (!turn.voiceTurnId || turn.busyClarifying) return;
-    appStore.updateOptimisticVoiceTurn(turn.idempotencyKey, { busyClarifying: true });
-    try {
-      const res = await apiFetchJson<VoiceTurnResponseDto>('/api/voice/clarify', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          idempotencyKey: generateUlid(),
-          pendingTurnId: turn.voiceTurnId,
-          chosenField: String(chip.patchPayload.field || 'payment_mode'),
-          value: String(chip.patchPayload.value || ''),
-          businessDateIst: getCurrentIstDate(),
-        }),
-      });
-      Earcons.committed();
-      appStore.applyVoiceTurnResolved(turn.idempotencyKey, res.data);
-      void fetchAndHydrateBootstrap((d) => localStore.hydrateFromBootstrap(d)).catch(() => undefined);
-      void audioRecorder.playTtsPayload(res.data.tts);
-    } catch (err) {
-      appStore.updateOptimisticVoiceTurn(turn.idempotencyKey, {
-        status: 'ERROR',
-        busyClarifying: false,
-        errorMessage: err instanceof Error ? err.message : 'Clarify error',
-      });
+  const handleClarifyTurn = (turn: OptimisticVoiceTurn, chip: ClarificationChip) => {
+    if (!turn.voiceTurnId) return;
+    const chosenField = String(chip.patchPayload.field || 'payment_mode');
+    const chosenValue = String(chip.patchPayload.value || '');
+    const businessDateIst = turn.draftPreview?.businessDateIst ?? getCurrentIstDate();
+    const now = Date.now();
+    const snapshot = appStore.captureOptimisticSnapshot();
+    const activityId = `clarify:${turn.voiceTurnId}`;
+
+    // Build instant optimistic bill preview so closing the question & updating Galla takes 0ms
+    const draft = turn.draftPreview;
+    const resolvedTotalPaise =
+      chosenField === 'explicit_total_inr'
+        ? rupeesToPaise(Number(chosenValue || 0))
+        : (draft?.totalAmountPaise ?? 0);
+
+    let resolvedPartyId = draft?.partyId ?? null;
+    let resolvedPartyName = draft?.partyName ?? null;
+    if (chosenField === 'party_id') {
+      resolvedPartyId = chosenValue;
+      resolvedPartyName = chip.label;
+    } else if (chosenField === 'party_name') {
+      resolvedPartyId = null;
+      resolvedPartyName = chosenValue;
     }
+
+    const modeFromChip =
+      chosenField === 'payment_mode'
+        ? (chosenValue as 'CASH' | 'UPI' | 'UDHAAR')
+        : (draft?.paymentMode ?? 'CASH');
+
+    let tempTxId: string | undefined;
+    appStore.removeOptimisticVoiceTurn(turn.idempotencyKey);
+    Earcons.committed();
+    appStore.beginLiveActivity(activityId, `${chip.label} • Bill save ho raha hai...`);
+
+    if (resolvedTotalPaise > 0) {
+      tempTxId = generateUlid(now);
+      const isUpi = modeFromChip === 'UPI';
+      const isUdhaar = modeFromChip === 'UDHAAR';
+      const isCash = !isUpi && !isUdhaar;
+      const optimisticTx: TransactionCardDto = {
+        id: tempTxId,
+        txType: draft?.txType ?? 'SALE_BILL',
+        invoiceNumber: null,
+        partyId: resolvedPartyId,
+        partyName: resolvedPartyName,
+        sourceChannel: 'VOICE',
+        businessDateIst,
+        isGstInvoice: false,
+        subtotalPaise: resolvedTotalPaise,
+        cgstPaise: 0,
+        sgstPaise: 0,
+        igstPaise: 0,
+        totalAmountPaise: resolvedTotalPaise,
+        cashPaidPaise: isCash ? resolvedTotalPaise : 0,
+        upiPaidPaise: isUpi ? resolvedTotalPaise : 0,
+        advanceAdjustedPaise: 0,
+        udhaarBalancePaise: isUdhaar ? resolvedTotalPaise : 0,
+        dueDateIst: null,
+        proofPhotoUrl: null,
+        itemsSummary: draft?.itemsSummary || 'Counter Bill',
+        status: 'COMMITTED',
+        undoExpiresAtMs: now + 10_000,
+        createdAtMs: now,
+      };
+      appStore.optimisticUpsertTransaction(optimisticTx);
+    }
+
+    void apiFetchJson<VoiceTurnResponseDto>('/api/voice/clarify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        idempotencyKey: generateUlid(),
+        pendingTurnId: turn.voiceTurnId,
+        chosenField,
+        value: chosenValue,
+        businessDateIst,
+        deferTts: true,
+      }),
+    })
+      .then(async (res) => {
+        appStore.applyVoiceTurnResolved(turn.idempotencyKey, res.data, Date.now(), tempTxId);
+        appStore.finishLiveActivity(
+          activityId,
+          'EMERALD',
+          res.data.tts.spokenText || 'Bill save ho gaya!'
+        );
+        void fetchAndHydrateBootstrap((d) => localStore.hydrateFromBootstrap(d)).catch(() => undefined);
+
+        let ttsToPlay = res.data.tts;
+        if (ttsToPlay.mode === 'CLIENT_SPEECH_SYNTHESIS' && navigator.onLine && ttsToPlay.spokenText) {
+          try {
+            const ttsRes = await apiFetchJson<TtsResponsePayload>('/api/voice/tts', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ text: ttsToPlay.spokenText, locale: ttsToPlay.locale }),
+            });
+            ttsToPlay = ttsRes.data;
+          } catch {
+            // Fall back smoothly to local speech synthesis
+          }
+        }
+        await audioRecorder.playTtsPayload(ttsToPlay);
+      })
+      .catch((err) => {
+        appStore.restoreOptimisticSnapshot(snapshot);
+        appStore.addOptimisticVoiceTurn({ ...turn, busyClarifying: false });
+        appStore.finishLiveActivity(
+          activityId,
+          'CRIMSON',
+          err instanceof Error ? err.message : 'Bill save nahi ho paya — wapas rakha gaya'
+        );
+      });
   };
 
   const totalCount =
@@ -137,8 +215,6 @@ export const HomeStreamScreen: React.FC<Props> = ({ onOpenManualEntry }) => {
 
   return (
     <div className="space-y-3">
-      <LiveActivityBanner />
-
       {/* Guided First Magic Moment Prompt */}
       {totalCount === 0 && (
         <div className="bg-white rounded-[14px] p-4 shadow-card border-l-4 border-l-[#EA580C] space-y-2">
@@ -202,13 +278,23 @@ export const HomeStreamScreen: React.FC<Props> = ({ onOpenManualEntry }) => {
 
       <div className="flex items-center justify-between pt-1 gap-2">
         <h2 className="text-xs font-extrabold uppercase tracking-wider text-[#3D474D] truncate">
-          TODAY&apos;S STREAM ({todayTransactions.length + todayExpenses.length})
+          AAJ KE BILL ({todayTransactions.length + todayExpenses.length})
         </h2>
         <div className="flex items-center gap-1.5 shrink-0">
+          {onOpenCameraSnap && (
+            <button
+              type="button"
+              onClick={onOpenCameraSnap}
+              className="px-2.5 py-1.5 rounded-lg bg-[#E3F7ED] border border-[#066E43]/30 text-[#044B2D] text-xs font-extrabold flex items-center gap-1 active:scale-95 transition-transform"
+            >
+              <Camera className="w-3.5 h-3.5" />
+              <span>Parchi</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => appStore.openAnalyticsInsights({ focus: 'SALES_TREND', range: '7D' })}
-            className="px-2.5 py-1.5 rounded-lg bg-[#FFF4ED] border border-[#EA580C]/35 text-[#C2410C] text-xs font-extrabold flex items-center gap-1"
+            className="px-2.5 py-1.5 rounded-lg bg-[#FFF4ED] border border-[#EA580C]/35 text-[#C2410C] text-xs font-extrabold flex items-center gap-1 active:scale-95 transition-transform"
           >
             <TrendingUp className="w-3.5 h-3.5" />
             <span>Insights</span>
@@ -216,10 +302,10 @@ export const HomeStreamScreen: React.FC<Props> = ({ onOpenManualEntry }) => {
           <button
             type="button"
             onClick={() => onOpenManualEntry()}
-            className="px-2.5 py-1.5 rounded-lg bg-[#EFECE4] border border-[#C9C4B8] text-xs font-bold flex items-center gap-1"
+            className="px-2.5 py-1.5 rounded-lg bg-[#EFECE4] border border-[#C9C4B8] text-xs font-bold flex items-center gap-1 active:scale-95 transition-transform"
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>Manual</span>
+            <span>Bill</span>
           </button>
         </div>
       </div>
@@ -236,8 +322,7 @@ export const HomeStreamScreen: React.FC<Props> = ({ onOpenManualEntry }) => {
                   transcript={turn.transcript}
                   question={turn.question || 'Confirm karein:'}
                   chips={turn.chips}
-                  busy={Boolean(turn.busyClarifying)}
-                  onSelectChip={(chip) => void handleClarifyTurn(turn, chip)}
+                  onSelectChip={(chip) => handleClarifyTurn(turn, chip)}
                   onDismiss={() => appStore.removeOptimisticVoiceTurn(turn.idempotencyKey)}
                 />
               );
@@ -320,7 +405,6 @@ export const HomeStreamScreen: React.FC<Props> = ({ onOpenManualEntry }) => {
               onViewProof={(url) => setProofModalUrl(url)}
               undoRemainingMs={undoRemainingMs}
               undoTotalMs={undoWin?.totalMs}
-              undoBusy={Boolean(undoBusyIds[tx.id])}
               onUndoTx={() => handleUndoEntity('TRANSACTION', tx.id)}
             />
           );
@@ -353,8 +437,7 @@ export const HomeStreamScreen: React.FC<Props> = ({ onOpenManualEntry }) => {
                   label={exp.description}
                   remainingMs={undoRemainingMs}
                   totalMs={undoWin?.totalMs ?? 10_000}
-                  busy={Boolean(undoBusyIds[exp.id])}
-                  onUndo={() => void handleUndoEntity('EXPENSE', exp.id)}
+                  onUndo={() => handleUndoEntity('EXPENSE', exp.id)}
                   onEdit={() => appStore.setState({ activeTab: 'GALLA' })}
                 />
               )}

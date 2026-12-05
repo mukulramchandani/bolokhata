@@ -22,60 +22,103 @@ export const JobCardDetailSheet: React.FC<Props> = ({ job, onClose, onUpdated })
   const [partKind, setPartKind] = useState<'SPARE_PART' | 'LABOR_CHARGE'>('SPARE_PART');
   const [settleMode, setSettleMode] = useState<'CASH' | 'UPI' | 'UDHAAR'>('UPI');
   const [pickupMessage, setPickupMessage] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
 
-  const handleAddPart = async (e: React.FormEvent) => {
+  const handleAddPart = (e: React.FormEvent) => {
     e.preventDefault();
+    const cleanName = partName.trim();
     const pricePaise = rupeesToPaise(Number(partPriceInr || 0));
-    if (!partName.trim() || pricePaise < 0) return;
-    setBusy(true);
-    try {
-      const res = await apiFetchJson<JobCardDto>(`/api/job-cards/${encodeURIComponent(job.id)}/items`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          idempotencyKey: generateUlid(),
-          itemKind: partKind,
-          description: partName.trim(),
+    if (!cleanName || pricePaise < 0) return;
+
+    const prevJob = job;
+    const tempItemId = generateUlid();
+    const unitLbl = partKind === 'LABOR_CHARGE' ? 'service' : 'pcs';
+    const nextTotal = Math.max(job.initialEstimatePaise, job.items.reduce((s, i) => s + i.lineTotalPaise, 0) + pricePaise);
+    const optimisticJob: JobCardDto = {
+      ...job,
+      status: job.status === 'OPEN' ? 'IN_PROGRESS' : job.status,
+      items: [
+        ...job.items,
+        {
+          id: tempItemId,
+          inventoryItemId: null,
+          description: cleanName,
           qtyMilli: 1000,
-          unitLabel: partKind === 'LABOR_CHARGE' ? 'service' : 'pcs',
+          unitLabel: unitLbl,
           unitPricePaise: pricePaise,
-          businessDateIst: getCurrentIstDate(),
-        }),
+          lineTotalPaise: pricePaise,
+          itemKind: partKind,
+        },
+      ],
+      effectiveTotalPaise: nextTotal,
+      balanceDuePaise: Math.max(0, nextTotal - job.advancePaidPaise),
+      updatedAtMs: Date.now(),
+    };
+
+    const activityId = `job-item:${tempItemId}`;
+    onUpdated(optimisticJob);
+    setPartName('');
+    setPartPriceInr('');
+    appStore.beginLiveActivity(activityId, `${cleanName} job card mein jud raha hai...`);
+
+    void apiFetchJson<JobCardDto>(`/api/job-cards/${encodeURIComponent(job.id)}/items`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        idempotencyKey: tempItemId,
+        itemKind: partKind,
+        description: cleanName,
+        qtyMilli: 1000,
+        unitLabel: unitLbl,
+        unitPricePaise: pricePaise,
+        businessDateIst: getCurrentIstDate(),
+      }),
+    })
+      .then((res) => {
+        onUpdated(res.data);
+        appStore.finishLiveActivity(activityId, 'EMERALD', 'Part / Mazdoori add ho gayi!');
+        void fetchAndHydrateBootstrap((d) => localStore.hydrateFromBootstrap(d)).catch(() => undefined);
+      })
+      .catch((err) => {
+        onUpdated(prevJob);
+        appStore.finishLiveActivity(
+          activityId,
+          'CRIMSON',
+          err instanceof Error ? err.message : 'Add item failed'
+        );
       });
-      onUpdated(res.data);
-      setPartName('');
-      setPartPriceInr('');
-      void fetchAndHydrateBootstrap((d) => localStore.hydrateFromBootstrap(d)).catch(() => undefined);
-      appStore.showToast('EMERALD', 'Part / Mazdoori add ho gayi!');
-    } catch (err) {
-      appStore.showToast('CRIMSON', err instanceof Error ? err.message : 'Add item failed');
-    } finally {
-      setBusy(false);
-    }
   };
 
-  const handleMarkReady = async () => {
-    setBusy(true);
-    try {
-      const res = await apiFetchJson<{
-        jobCard: JobCardDto;
-        whatsappMessage: string;
-        upiUri?: string;
-      }>(`/api/job-cards/${encodeURIComponent(job.id)}/ready`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({}),
+  const handleMarkReady = () => {
+    const prevJob = job;
+    const optimisticJob: JobCardDto = { ...job, status: 'READY', updatedAtMs: Date.now() };
+    const activityId = `job-ready:${job.id}`;
+
+    onUpdated(optimisticJob);
+    appStore.beginLiveActivity(activityId, 'Job card READY mark ho raha hai...');
+
+    void apiFetchJson<{
+      jobCard: JobCardDto;
+      whatsappMessage: string;
+      upiUri?: string;
+    }>(`/api/job-cards/${encodeURIComponent(job.id)}/ready`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    })
+      .then((res) => {
+        onUpdated(res.data.jobCard);
+        setPickupMessage(res.data.whatsappMessage);
+        appStore.finishLiveActivity(activityId, 'EMERALD', 'Job READY mark ho gaya!');
+        void fetchAndHydrateBootstrap((d) => localStore.hydrateFromBootstrap(d)).catch(() => undefined);
+      })
+      .catch((err) => {
+        onUpdated(prevJob);
+        appStore.finishLiveActivity(
+          activityId,
+          'CRIMSON',
+          err instanceof Error ? err.message : 'Ready failed'
+        );
       });
-      onUpdated(res.data.jobCard);
-      setPickupMessage(res.data.whatsappMessage);
-      void fetchAndHydrateBootstrap((d) => localStore.hydrateFromBootstrap(d)).catch(() => undefined);
-      appStore.showToast('EMERALD', 'Job READY mark ho gaya!');
-    } catch (err) {
-      appStore.showToast('CRIMSON', err instanceof Error ? err.message : 'Ready failed');
-    } finally {
-      setBusy(false);
-    }
   };
 
   const handleSettle = () => {
@@ -197,8 +240,7 @@ export const JobCardDetailSheet: React.FC<Props> = ({ job, onClose, onUpdated })
             </div>
             <button
               type="submit"
-              disabled={busy}
-              className="w-full min-h-[42px] rounded-lg bg-[#EFECE4] text-[#111618] font-bold text-sm flex items-center justify-center gap-1"
+              className="w-full min-h-[42px] rounded-lg bg-[#EFECE4] text-[#111618] font-bold text-sm flex items-center justify-center gap-1 active:scale-[0.99] transition-transform"
             >
               <Plus className="w-4 h-4" />
               <span>Add Part / Charge</span>
@@ -210,9 +252,8 @@ export const JobCardDetailSheet: React.FC<Props> = ({ job, onClose, onUpdated })
         {job.status !== 'READY' && job.status !== 'DELIVERED' && (
           <button
             type="button"
-            disabled={busy}
-            onClick={() => void handleMarkReady()}
-            className="w-full min-h-[48px] rounded-xl bg-[#066E43] text-white font-bold text-base flex items-center justify-center gap-2"
+            onClick={handleMarkReady}
+            className="w-full min-h-[48px] rounded-xl bg-[#066E43] text-white font-bold text-base flex items-center justify-center gap-2 active:scale-[0.99] transition-transform"
           >
             <CheckCircle2 className="w-5 h-5" />
             <span>Kaam Ready Karein</span>
@@ -257,9 +298,8 @@ export const JobCardDetailSheet: React.FC<Props> = ({ job, onClose, onUpdated })
             </div>
             <button
               type="button"
-              disabled={busy}
-              onClick={() => void handleSettle()}
-              className="w-full min-h-[50px] rounded-xl bg-[#111618] text-white font-bold text-base flex items-center justify-center gap-1.5"
+              onClick={handleSettle}
+              className="w-full min-h-[50px] rounded-xl bg-[#111618] text-white font-bold text-base flex items-center justify-center gap-1.5 active:scale-[0.99] transition-transform"
             >
               <IndianRupee className="w-4 h-4" />
               <span>Bill Clear &amp; Deliver ({formatInr(job.balanceDuePaise)})</span>

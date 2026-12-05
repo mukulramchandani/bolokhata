@@ -9,6 +9,7 @@ import type {
   ApiSuccessEnvelope,
   BootstrapDto,
   ClarificationChip,
+  ClarificationDraftPreview,
   ExpenseDto,
   GallaSummaryDto,
   InventoryItemDto,
@@ -22,8 +23,9 @@ import type {
 } from '@shared/contracts';
 import { getCurrentIstDate } from '@shared/istDate';
 import type { OutboundQueueRecord } from '../adapters/storage/dexieSchema';
+import { toastNotifier } from './toastNotifier';
 
-export type AppTab = 'HOME' | 'SECONDARY' | 'KHATA' | 'GALLA' | 'SETTINGS';
+export type AppTab = 'HOME' | 'SECONDARY' | 'JOBS' | 'STOCK' | 'KHATA' | 'GALLA' | 'SETTINGS';
 export type GallaSubTab = 'GALLA' | 'INSIGHTS' | 'STOCK';
 
 export interface ToastNotice {
@@ -59,7 +61,8 @@ export interface OptimisticVoiceTurn {
   voiceTurnId?: string;
   transcript?: string;
   question?: string;
-  chips?: [ClarificationChip, ClarificationChip];
+  chips?: ClarificationChip[];
+  draftPreview?: ClarificationDraftPreview;
   errorMessage?: string;
   busyClarifying?: boolean;
 }
@@ -268,7 +271,8 @@ export const appStore = {
   applyVoiceTurnResolved(
     idempotencyKey: string,
     out: VoiceTurnResponseDto,
-    nowMs: number = Date.now()
+    nowMs: number = Date.now(),
+    replaceTempId?: string
   ): void {
     mutationSeq += 1;
 
@@ -287,6 +291,7 @@ export const appStore = {
         transcript: out.transcript,
         question: out.clarificationQuestion ?? out.tts.spokenText,
         chips: out.clarificationChips,
+        draftPreview: out.clarificationDraftPreview,
         busyClarifying: false,
       };
       const nextTurns =
@@ -305,11 +310,36 @@ export const appStore = {
     let nextStaging = state.pendingStaging;
     let nextVerifyId = state.verifyStagingSheetId;
     let nextGalla = state.todayGalla;
+    let nextParties = state.parties;
+    let nextRec = state.totalReceivablePaise;
     let nextFirstSaved = state.firstBillSavedOnce;
 
     if (out.committedTransaction) {
-      if (out.committedTransaction.businessDateIst === todayIst) {
-        nextTx = upsertAtTop(nextTx, out.committedTransaction);
+      const tx = out.committedTransaction;
+      const prevTx = nextTx.find((t) => t.id === (replaceTempId ?? tx.id));
+      if (prevTx) {
+        nextGalla = adjustGallaByTransaction(nextGalla, prevTx, -1);
+        const prevRecDelta =
+          prevTx.txType === 'UDHAAR_RECEIVED'
+            ? prevTx.cashPaidPaise + prevTx.upiPaidPaise
+            : -prevTx.udhaarBalancePaise;
+        const p1 = adjustPartiesAndReceivable(nextParties, nextRec, prevTx.partyId, prevRecDelta);
+        nextParties = p1.parties;
+        nextRec = p1.totalReceivablePaise;
+      }
+      if (tx.businessDateIst === todayIst) {
+        nextGalla = adjustGallaByTransaction(nextGalla, tx, 1);
+        const nextRecDelta =
+          tx.txType === 'UDHAAR_RECEIVED'
+            ? -(tx.cashPaidPaise + tx.upiPaidPaise)
+            : tx.udhaarBalancePaise;
+        const p2 = adjustPartiesAndReceivable(nextParties, nextRec, tx.partyId, nextRecDelta);
+        nextParties = p2.parties;
+        nextRec = p2.totalReceivablePaise;
+        const filtered = nextTx.filter((t) => t.id !== tx.id && t.id !== replaceTempId);
+        nextTx = prevTx
+          ? nextTx.map((t) => (t.id === (replaceTempId ?? tx.id) ? tx : t))
+          : [tx, ...filtered];
       }
       nextFirstSaved = true;
     }
@@ -339,7 +369,7 @@ export const appStore = {
         id: `voice:${out.voiceTurnId}`,
         status: 'DONE',
         tone: 'EMERALD',
-        text: `${out.committedTransaction.partyName || 'Bill'} • ₹${amt} add hua`,
+        text: out.tts.spokenText || `${out.committedTransaction.partyName || 'Bill'} • ₹${amt} add hua`,
         createdAtMs: nowMs,
       };
     } else if (out.updatedJobCard) {
@@ -370,6 +400,9 @@ export const appStore = {
     if (voiceActivity) {
       nextActivities = [voiceActivity, ...nextActivities.filter((a) => a.id !== voiceActivity!.id)].slice(0, 3);
       scheduleActivityExpiry(voiceActivity.id, 3800);
+      if (!replaceTempId) {
+        toastNotifier.finish(voiceActivity.id, voiceActivity.tone, voiceActivity.text);
+      }
     }
 
     const nextUndoWindows = { ...state.undoWindowsByEntityId };
@@ -407,6 +440,8 @@ export const appStore = {
       pendingStaging: nextStaging,
       verifyStagingSheetId: nextVerifyId,
       todayGalla: nextGalla,
+      parties: nextParties,
+      totalReceivablePaise: nextRec,
       firstBillSavedOnce: nextFirstSaved,
       undoWindowsByEntityId: nextUndoWindows,
       liveActivities: nextActivities,
@@ -548,6 +583,7 @@ export const appStore = {
       liveActivities: [item, ...state.liveActivities.filter((a) => a.id !== id)].slice(0, 3),
     };
     emit();
+    toastNotifier.begin(id, text);
   },
   finishLiveActivity(
     id: string,
@@ -570,6 +606,7 @@ export const appStore = {
       ).slice(0, 3),
     };
     emit();
+    toastNotifier.finish(id, tone, text);
     scheduleActivityExpiry(id, tone === 'CRIMSON' ? 6000 : 3800);
   },
   dismissLiveActivity(id: string): void {
@@ -578,6 +615,7 @@ export const appStore = {
       clearTimeout(t);
       activityTimers.delete(id);
     }
+    toastNotifier.dismiss(id);
     const next = state.liveActivities.filter((a) => a.id !== id);
     if (next.length === state.liveActivities.length) return;
     state = { ...state, liveActivities: next };
@@ -726,10 +764,7 @@ export const appStore = {
   },
   showToast(tone: ToastNotice['tone'], text: string): void {
     const id = `toast:${Date.now()}`;
-    if (state.activeTab === 'HOME') {
-      appStore.finishLiveActivity(id, tone, text);
-      return;
-    }
+    toastNotifier.show(tone, text);
     state = { ...state, toast: { id, tone, text } };
     emit();
     setTimeout(() => {

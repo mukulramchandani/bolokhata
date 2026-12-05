@@ -387,4 +387,99 @@ describe('Optimistic Parallel Voice Queue & Per-Card 10s Undo Store', () => {
     appStore.dismissLiveActivity('mob:tx-walkin');
     expect(appStore.getState().liveActivities).toHaveLength(0);
   });
+
+  it('stores clarificationDraftPreview and replaces optimistic clarification bill without Galla double-counting', () => {
+    const t0 = Date.now();
+    const todayIst = getCurrentIstDate();
+    appStore.setState({
+      todayGalla: {
+        businessDateIst: todayIst,
+        openingCashPaise: 50_000,
+        cashSalesInPaise: 0,
+        cashUdhaarCollectedPaise: 0,
+        cashJobAdvancesInPaise: 0,
+        cashExpensesOutPaise: 0,
+        cashSupplierPaidOutPaise: 0,
+        expectedClosingCashPaise: 50_000,
+        actualCountedCashPaise: null,
+        variancePaise: null,
+        reconciliationStatus: 'OPEN',
+        upiTotalInPaise: 0,
+        newUdhaarGivenPaise: 0,
+      },
+      parties: [],
+      todayTransactions: [],
+      optimisticVoiceTurns: [],
+    });
+
+    // 1. Server sends CLARIFICATION_ASKED with 3 payment chips + draft preview
+    appStore.applyVoiceTurnResolved(
+      'clarify-turn-1',
+      {
+        voiceTurnId: 'vt-clarify-1',
+        intent: 'CLARIFY_NEEDED',
+        gateOutcome: 'CLARIFICATION_ASKED',
+        transcript: 'Raju ka 300 bill',
+        confidence: 0.7,
+        clarificationQuestion: '₹300 Cash mila, UPI ya Udhaar likhna hai?',
+        clarificationChips: [
+          { chipId: 'c1', label: '₹300 Cash Mila', patchPayload: { field: 'payment_mode', value: 'CASH' }, semanticTone: 'EMERALD' },
+          { chipId: 'c2', label: '₹300 UPI Mila', patchPayload: { field: 'payment_mode', value: 'UPI' }, semanticTone: 'EMERALD' },
+          { chipId: 'c3', label: '₹300 Udhaar Likho', patchPayload: { field: 'payment_mode', value: 'UDHAAR' }, semanticTone: 'AMBER' },
+        ],
+        clarificationDraftPreview: {
+          partyId: null,
+          partyName: 'Raju',
+          totalAmountPaise: 30_000,
+          itemsSummary: 'Counter Bill',
+          txType: 'SALE_BILL',
+          businessDateIst: todayIst,
+          paymentMode: null,
+        },
+        tts: { mode: 'CLIENT_SPEECH_SYNTHESIS', provider: 'client-webspeech', locale: 'hi-IN', spokenText: 'Cash ya UPI?' },
+      },
+      t0
+    );
+
+    const turn = appStore.getState().optimisticVoiceTurns[0];
+    expect(turn?.chips).toHaveLength(3);
+    expect(turn?.draftPreview?.totalAmountPaise).toBe(30_000);
+
+    // 2. User clicks UPI Mila -> instant optimistic card removed from pending & inserted in todayTransactions
+    const tempTxId = 'temp-clarify-tx';
+    appStore.removeOptimisticVoiceTurn('clarify-turn-1');
+    const optTx: TransactionCardDto = {
+      ...makeTx(tempTxId, 'Raju', 30_000, t0),
+      cashPaidPaise: 0,
+      upiPaidPaise: 30_000,
+    };
+    appStore.optimisticUpsertTransaction(optTx);
+    expect(appStore.getState().optimisticVoiceTurns).toHaveLength(0);
+    expect(appStore.getState().todayGalla?.upiTotalInPaise).toBe(30_000);
+
+    // 3. Background clarify API resolves with committed ID -> swaps cleanly without double-counting UPI
+    const committedTx: TransactionCardDto = {
+      ...optTx,
+      id: 'committed-clarify-tx',
+    };
+    appStore.applyVoiceTurnResolved(
+      'clarify-turn-1',
+      {
+        voiceTurnId: 'vt-clarify-final',
+        intent: 'LOG_SALE_OR_UDHAAR',
+        gateOutcome: 'COMMITTED',
+        transcript: 'Raju ka 300 bill',
+        confidence: 0.96,
+        committedTransaction: committedTx,
+        undoToken: { entityType: 'TRANSACTION', entityId: committedTx.id, expiresAtMs: t0 + 10_000 },
+        tts: { mode: 'CLIENT_SPEECH_SYNTHESIS', provider: 'client-webspeech', locale: 'hi-IN', spokenText: 'Raju ₹300 UPI bill save ho gaya.' },
+      },
+      t0 + 200,
+      tempTxId
+    );
+
+    expect(appStore.getState().todayTransactions.map((t) => t.id)).toEqual(['committed-clarify-tx']);
+    expect(appStore.getState().todayGalla?.upiTotalInPaise).toBe(30_000);
+    expect(appStore.getState().todayGalla?.cashSalesInPaise).toBe(0);
+  });
 });

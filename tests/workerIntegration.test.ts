@@ -824,4 +824,158 @@ describe('BoloKhata V1.0 End-to-End Edge Worker + D1 + R2 Integration', () => {
       partiesList.json.data.find((p) => p.id === rajuCreate.json.data.id)?.receivablePaise
     ).toBe(15_000);
   });
+
+  it('emits Cash/UPI/Udhaar chips + draftPreview on missing payment mode and never speaks stale question after clarify commit', async () => {
+    const g = await apiJson<{ shopId: string }>('/api/auth/guest', {
+      method: 'POST',
+      body: { turnstileToken: 'dev-pass-clarify', preferredLocale: 'hi-IN' },
+    });
+    const shopId = g.json.data.shopId;
+    const todayIst = getCurrentIstDate();
+
+    const mockExtractor: IMultimodalExtractor = {
+      async extractVoiceTurn() {
+        return {
+          model: 'gemini-3-flash-preview',
+          latencyMs: 90,
+          result: {
+            detected_locale: 'hi-IN',
+            acoustic_quality: 'CLEAN',
+            raw_transcript: 'Raju ka 300 bill',
+            intent: 'CLARIFY_NEEDED',
+            intent_confidence: 0.94,
+            amount_confidence: 0.95,
+            party_confidence: 0.92,
+            payment_mode_confidence: 0.4,
+            items: [],
+            explicit_total_inr: 300,
+            payment_splits: [],
+            party_ref: { spoken_name: 'Raju', role: 'CUSTOMER' },
+            expenses: [],
+            clarification_question: 'Cash mila ya UPI?',
+            clarification_options: [
+              { label: 'Cash Mila', field: 'payment_mode', value: 'CASH' },
+              { label: 'UPI Mila', field: 'payment_mode', value: 'UPI' },
+            ],
+            // Stale question draft stored inside pending draft — must NEVER be spoken once clarified!
+            spoken_confirmation_draft: 'Cash me karna hai ya UPI me karna hai?',
+          },
+        };
+      },
+      async reconcileTranscript() {
+        throw new Error('not used');
+      },
+      async extractSnapBill() {
+        throw new Error('not used');
+      },
+    };
+    const mockAsr: IAsrProvider = {
+      name: 'gcp-chirp-2',
+      async transcribe() {
+        return null;
+      },
+    };
+    const mockTts: ITtsProvider = {
+      async synthesize({ text, locale }) {
+        return {
+          latencyMs: 4,
+          payload: {
+            mode: 'CLIENT_SPEECH_SYNTHESIS',
+            provider: 'client-webspeech',
+            locale,
+            spokenText: text,
+          },
+        };
+      },
+    };
+
+    const orch = new VoiceTurnOrchestrator({
+      db: typedEnv.DB,
+      mediaBucket: typedEnv.MEDIA_BUCKET,
+      extractor: mockExtractor,
+      primaryAsr: mockAsr,
+      fallbackAsr: mockAsr,
+      tts: mockTts,
+    });
+
+    const shopProfile = {
+      id: shopId,
+      shopName: 'Test Store',
+      ownerName: null,
+      tradeCategory: 'GENERAL_RETAIL' as const,
+      primaryVerticalMode: 'RETAIL_STOCK' as const,
+      enableJobCards: false,
+      enableInventory: true,
+      preferredLocale: 'hi-IN' as const,
+      cityLocality: null,
+      stateCode: null,
+      isGuest: true,
+      phoneE164: null,
+      upiVpa: null,
+      upiPayeeName: null,
+      gstEnabled: false,
+      gstin: null,
+      defaultGstRateBps: 0 as const,
+      onboardingStep: 'COMPLETED' as const,
+      nextInvoiceSeq: 1,
+      nextJobSeq: 1,
+      voicePipelineFlag: 'SINGLE_HOP_GEMINI' as const,
+    };
+
+    const turnRes = await orch.processVoiceTurn({
+      auth: {
+        sessionId: generateUlid(),
+        sessionState: 'GUEST_ACTIVE',
+        clientIpHash: 'hash',
+        userAgentShort: 'vitest',
+        shop: shopProfile,
+      },
+      meta: {
+        idempotencyKey: generateUlid(),
+        businessDateIst: todayIst,
+        clientRecordedAtMs: Date.now(),
+        audioDurationMs: 2100,
+        audioSnrDb: 18,
+        activeScreenContext: 'HOME',
+        offlineReplayed: false,
+        deferTts: true,
+      },
+      audioBytes: new Uint8Array([1, 2, 3, 4]).buffer,
+      audioMimeType: 'audio/webm',
+    });
+
+    expect(turnRes.response.gateOutcome).toBe('CLARIFICATION_ASKED');
+    expect(turnRes.response.clarificationChips?.map((c) => c.patchPayload.value)).toEqual([
+      'CASH',
+      'UPI',
+      'UDHAAR',
+    ]);
+    expect(turnRes.response.clarificationDraftPreview).toMatchObject({
+      partyName: 'Raju',
+      totalAmountPaise: 30_000,
+      txType: 'SALE_BILL',
+    });
+
+    const committed = await orch.resolveClarificationChip({
+      auth: {
+        sessionId: generateUlid(),
+        sessionState: 'GUEST_ACTIVE',
+        clientIpHash: 'hash',
+        userAgentShort: 'vitest',
+        shop: shopProfile,
+      },
+      pendingTurnId: turnRes.response.voiceTurnId,
+      idempotencyKey: generateUlid(),
+      chosenField: 'payment_mode',
+      value: 'UPI',
+      businessDateIst: todayIst,
+      deferTts: true,
+    });
+
+    expect(committed.gateOutcome).toBe('COMMITTED');
+    expect(committed.committedTransaction?.upiPaidPaise).toBe(30_000);
+    expect(committed.tts.spokenText).toContain('UPI');
+    expect(committed.tts.spokenText).not.toContain('?');
+    expect(committed.tts.spokenText.toLowerCase()).not.toContain('karna hai');
+  });
 });

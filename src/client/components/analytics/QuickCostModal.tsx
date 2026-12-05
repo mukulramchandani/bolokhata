@@ -24,9 +24,8 @@ export const QuickCostModal: React.FC<Props> = ({ target, onClose, onSaved }) =>
   const [sellingInr, setSellingInr] = useState(
     target.sellingPricePaise > 0 ? String(paiseToRupees(target.sellingPricePaise)) : ''
   );
-  const [busy, setBusy] = useState(false);
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const costPaise = rupeesToPaise(Number(purchaseInr || 0));
     if (costPaise <= 0) {
@@ -35,25 +34,48 @@ export const QuickCostModal: React.FC<Props> = ({ target, onClose, onSaved }) =>
     }
 
     const sellingPaise = sellingInr.trim() ? rupeesToPaise(Number(sellingInr)) : undefined;
-    setBusy(true);
-    try {
-      await apiFetchJson(`/api/inventory/${encodeURIComponent(target.inventoryItemId)}/cost`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          purchaseUnitPricePaise: costPaise,
-          ...(sellingPaise && sellingPaise > 0 ? { sellingUnitPricePaise: sellingPaise } : {}),
-        }),
+    const prevItems = appStore.getState().inventoryItems;
+    const activityId = `cost:${target.inventoryItemId}`;
+
+    appStore.setState({
+      inventoryItems: prevItems.map((it) =>
+        it.id === target.inventoryItemId
+          ? {
+              ...it,
+              lastPurchasePricePaise: costPaise,
+              ...(sellingPaise && sellingPaise > 0 ? { sellingPricePaise: sellingPaise } : {}),
+            }
+          : it
+      ),
+    });
+    appStore.beginLiveActivity(activityId, `${target.canonicalName} ka bhav save ho raha hai...`);
+    onClose();
+
+    void apiFetchJson(`/api/inventory/${encodeURIComponent(target.inventoryItemId)}/cost`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        purchaseUnitPricePaise: costPaise,
+        ...(sellingPaise && sellingPaise > 0 ? { sellingUnitPricePaise: sellingPaise } : {}),
+      }),
+    })
+      .then(() => {
+        appStore.finishLiveActivity(
+          activityId,
+          'EMERALD',
+          'Bhav save — pichhle 7 din ka munafa update ho gaya!'
+        );
+        onSaved();
+        void fetchAndHydrateBootstrap((d) => localStore.hydrateFromBootstrap(d)).catch(() => undefined);
+      })
+      .catch((err) => {
+        appStore.setState({ inventoryItems: prevItems });
+        appStore.finishLiveActivity(
+          activityId,
+          'CRIMSON',
+          err instanceof Error ? err.message : 'Cost update failed'
+        );
       });
-      appStore.showToast('EMERALD', 'Bhav save — pichhle 7 din ka munafa update ho gaya!');
-      onSaved();
-      onClose();
-      void fetchAndHydrateBootstrap((d) => localStore.hydrateFromBootstrap(d)).catch(() => undefined);
-    } catch (err) {
-      appStore.showToast('CRIMSON', err instanceof Error ? err.message : 'Cost update failed');
-    } finally {
-      setBusy(false);
-    }
   };
 
   return (
@@ -128,10 +150,9 @@ export const QuickCostModal: React.FC<Props> = ({ target, onClose, onSaved }) =>
 
         <button
           type="submit"
-          disabled={busy}
-          className="w-full min-h-[48px] rounded-xl bg-gradient-to-r from-[#0A5C36] to-[#066E43] text-white font-extrabold text-base shadow-sm disabled:opacity-60"
+          className="w-full min-h-[48px] rounded-xl bg-gradient-to-r from-[#0A5C36] to-[#066E43] text-white font-extrabold text-base shadow-sm active:scale-[0.99] transition-transform"
         >
-          {busy ? 'Save ho raha hai...' : 'Bhav Save Karein'}
+          Bhav Save Karein
         </button>
       </form>
     </div>

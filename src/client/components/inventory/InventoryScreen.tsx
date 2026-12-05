@@ -16,32 +16,38 @@ export const InventoryScreen: React.FC = () => {
   const [mergeTargetId, setMergeTargetId] = useState('');
   const [walkPhotoFile, setWalkPhotoFile] = useState<File | null>(null);
   const [recordingWalk, setRecordingWalk] = useState(false);
-  const [busy, setBusy] = useState(false);
   const shelfInputRef = useRef<HTMLInputElement>(null);
 
   const displayed = lowStockOnly
     ? inventoryItems.filter((i) => i.trackQuantity && i.currentQtyMilli <= i.lowStockThresholdMilli)
     : inventoryItems;
 
-  const handleWalkTalkSubmit = async (audioBlob?: Blob) => {
+  const handleWalkTalkSubmit = (audioBlob?: Blob) => {
     if (!walkPhotoFile) return;
-    setBusy(true);
-    try {
-      const compressed = await cameraBridge.compressShopPhotoUnder300KB(walkPhotoFile);
-      const fd = new FormData();
-      fd.append('image', compressed.blob, 'shelf.webp');
-      if (audioBlob) fd.append('audio', audioBlob, 'walk.webm');
-      fd.append('businessDateIst', getCurrentIstDate());
+    const photoToUpload = walkPhotoFile;
+    const activityId = `walk:${Date.now()}`;
+    setWalkPhotoFile(null);
+    appStore.beginLiveActivity(activityId, 'Shelf photo stock scan ho raha hai...');
 
-      await apiFetchJson('/api/inventory/walk-talk-photo', { method: 'POST', body: fd });
-      await fetchAndHydrateBootstrap((d) => localStore.hydrateFromBootstrap(d));
-      setWalkPhotoFile(null);
-      appStore.showToast('EMERALD', 'Shelf stock count update ho gaya!');
-    } catch (err) {
-      appStore.showToast('CRIMSON', err instanceof Error ? err.message : 'Shelf scan failed');
-    } finally {
-      setBusy(false);
-    }
+    void (async () => {
+      try {
+        const compressed = await cameraBridge.compressShopPhotoUnder300KB(photoToUpload);
+        const fd = new FormData();
+        fd.append('image', compressed.blob, 'shelf.webp');
+        if (audioBlob) fd.append('audio', audioBlob, 'walk.webm');
+        fd.append('businessDateIst', getCurrentIstDate());
+
+        await apiFetchJson('/api/inventory/walk-talk-photo', { method: 'POST', body: fd });
+        appStore.finishLiveActivity(activityId, 'EMERALD', 'Shelf stock count update ho gaya!');
+        void fetchAndHydrateBootstrap((d) => localStore.hydrateFromBootstrap(d)).catch(() => undefined);
+      } catch (err) {
+        appStore.finishLiveActivity(
+          activityId,
+          'CRIMSON',
+          err instanceof Error ? err.message : 'Shelf scan failed'
+        );
+      }
+    })();
   };
 
   const handleToggleWalkMic = async () => {
@@ -140,7 +146,6 @@ export const InventoryScreen: React.FC = () => {
           <div className="flex gap-2">
             <button
               type="button"
-              disabled={busy}
               onClick={() => void handleToggleWalkMic()}
               className={`flex-1 min-h-[44px] rounded-xl text-white font-bold text-xs flex items-center justify-center gap-1.5 ${
                 recordingWalk ? 'bg-[#DC2626]' : 'bg-gradient-to-br from-[#F97316] to-[#C2410C]'
@@ -151,8 +156,7 @@ export const InventoryScreen: React.FC = () => {
             </button>
             <button
               type="button"
-              disabled={busy}
-              onClick={() => void handleWalkTalkSubmit()}
+              onClick={() => handleWalkTalkSubmit()}
               className="px-3 min-h-[44px] rounded-xl bg-white border border-[#066E43] text-[#044B2D] font-bold text-xs"
             >
               Photo Only

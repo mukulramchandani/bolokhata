@@ -51,33 +51,57 @@ export const SettingsPrivacyScreen: React.FC = () => {
 
   if (!shop) return null;
 
-  const handleSaveSettings = async (e: React.FormEvent) => {
+  const handleSaveSettings = (e: React.FormEvent) => {
     e.preventDefault();
-    setBusy(true);
-    try {
-      const res = await apiFetchJson<ShopProfileDto>('/api/onboarding/shop-profile', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          shopName: shopName.trim(),
-          tradeCategory,
-          preferredLocale: locale,
-          upiVpa: upiVpa.trim() || null,
-          gstEnabled,
-          gstin: gstEnabled && gstin.trim() ? gstin.trim().toUpperCase() : null,
-          defaultGstRateBps: defaultRateBps,
-          enableJobCards,
-          enableInventory,
-        }),
+    const prevShop = shop;
+    const cfg = TRADE_VERTICAL_CONFIG[tradeCategory];
+    const cleanGstin = gstEnabled && gstin.trim() ? gstin.trim().toUpperCase() : null;
+    const optimisticShop: ShopProfileDto = {
+      ...prevShop,
+      shopName: shopName.trim() || prevShop.shopName,
+      tradeCategory,
+      primaryVerticalMode: cfg.primaryVerticalMode,
+      preferredLocale: locale,
+      upiVpa: upiVpa.trim() || null,
+      gstEnabled,
+      gstin: cleanGstin,
+      defaultGstRateBps: defaultRateBps,
+      enableJobCards,
+      enableInventory,
+    };
+
+    const activityId = `settings:${prevShop.id}`;
+    appStore.setState({ shop: optimisticShop });
+    appStore.beginLiveActivity(activityId, 'Settings save ho rahi hain...');
+
+    void apiFetchJson<ShopProfileDto>('/api/onboarding/shop-profile', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        shopName: optimisticShop.shopName,
+        tradeCategory,
+        preferredLocale: locale,
+        upiVpa: optimisticShop.upiVpa,
+        gstEnabled,
+        gstin: cleanGstin,
+        defaultGstRateBps: defaultRateBps,
+        enableJobCards,
+        enableInventory,
+      }),
+    })
+      .then(async (res) => {
+        await localStore.upsertShopProfile(res.data);
+        appStore.setState({ shop: res.data });
+        appStore.finishLiveActivity(activityId, 'EMERALD', 'Settings save ho gayi!');
+      })
+      .catch((err) => {
+        appStore.setState({ shop: prevShop });
+        appStore.finishLiveActivity(
+          activityId,
+          'CRIMSON',
+          err instanceof Error ? err.message : 'Save error'
+        );
       });
-      await localStore.upsertShopProfile(res.data);
-      appStore.setState({ shop: res.data });
-      appStore.showToast('EMERALD', 'Settings save ho gayi!');
-    } catch (err) {
-      appStore.showToast('CRIMSON', err instanceof Error ? err.message : 'Save error');
-    } finally {
-      setBusy(false);
-    }
   };
 
   const handleDpdpExport = async () => {
@@ -345,8 +369,7 @@ export const SettingsPrivacyScreen: React.FC = () => {
 
         <button
           type="submit"
-          disabled={busy}
-          className="w-full min-h-[48px] rounded-xl bg-[#0A5C36] text-white font-bold text-sm flex items-center justify-center gap-1.5"
+          className="w-full min-h-[48px] rounded-xl bg-[#0A5C36] text-white font-bold text-sm flex items-center justify-center gap-1.5 active:scale-[0.99] transition-transform"
         >
           <Save className="w-4 h-4" />
           <span>Settings Save Karein</span>

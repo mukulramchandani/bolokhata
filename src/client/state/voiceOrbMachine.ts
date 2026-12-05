@@ -24,7 +24,7 @@ export type VoiceOrbState =
       phase: 'CLARIFICATION_CHIPS';
       turnId: string;
       question: string;
-      chips: [ClarificationChip, ClarificationChip];
+      chips: ClarificationChip[];
     }
   | {
       phase: 'UNDO_COUNTDOWN_10S';
