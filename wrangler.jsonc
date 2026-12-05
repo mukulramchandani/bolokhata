@@ -18,7 +18,7 @@
     {
       "binding": "DB",
       "database_name": "bolokhata-d1-prod",
-      "database_id": "REPLACE_WITH_PROD_D1_UUID",
+      "database_id": "dd7cae34-8caf-4218-bc0f-eb78747022b9",
       "migrations_dir": "migrations"
     }
   ],
@@ -30,7 +30,8 @@
   ],
   "vars": {
     "APP_ENV": "production",
-    "APP_ORIGIN": "https://bolokhata.in",
+    "APP_ORIGIN": "https://bolokhata-prod.humanintheloop.workers.dev",
+    "TURNSTILE_SITE_KEY": "0x4AAAAAAGg22BHf0FMMoQoh",
     "DEFAULT_VOICE_PIPELINE": "HYBRID_ESCALATION",
     "OTP_PRIMARY_PROVIDER": "MSG91",
     "GCP_REGION": "asia-south1",
@@ -42,7 +43,8 @@
       "name": "bolokhata-staging",
       "vars": {
         "APP_ENV": "staging",
-        "APP_ORIGIN": "https://staging.bolokhata.in",
+        "APP_ORIGIN": "https://bolokhata-staging.humanintheloop.workers.dev",
+        "TURNSTILE_SITE_KEY": "0x4AAAAAAGg22BHf0FMMoQoh",
         "DEFAULT_VOICE_PIPELINE": "HYBRID_ESCALATION",
         "OTP_PRIMARY_PROVIDER": "MSG91",
         "GCP_REGION": "asia-south1",

@@ -9,6 +9,7 @@ import {
 } from '@shared/contracts';
 import { apiFetchJson, appStore, fetchAndHydrateBootstrap } from '../../state/appStore';
 import { usePlatform } from '../../adapters/PlatformProvider';
+import { TurnstileWidget } from './TurnstileWidget';
 
 const LANGUAGE_TILES: Array<{ locale: SupportedLocale; nativeName: string; subLabel: string }> = [
   { locale: 'hi-IN', nativeName: 'हिन्दी', subLabel: 'Hindi / Hinglish' },
@@ -35,6 +36,8 @@ export const AuthAndConsentScreen: React.FC = () => {
   const [channel, setChannel] = useState<'WHATSAPP' | 'SMS_DLT'>('WHATSAPP');
   const [otpCode, setOtpCode] = useState('');
   const [devPreviewOtp, setDevPreviewOtp] = useState<string | null>(null);
+  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
+  const [turnstileReset, setTurnstileReset] = useState(0);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -57,6 +60,10 @@ export const AuthAndConsentScreen: React.FC = () => {
   };
 
   const handleGuestStart = async () => {
+    if (!turnstileToken) {
+      setErrorMsg('Security check complete hone ka intezaar karein...');
+      return;
+    }
     setBusy(true);
     setErrorMsg(null);
     try {
@@ -64,7 +71,7 @@ export const AuthAndConsentScreen: React.FC = () => {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          turnstileToken: 'dev-pass-guest-start',
+          turnstileToken,
           preferredLocale: selectedLocale,
         }),
       });
@@ -72,6 +79,7 @@ export const AuthAndConsentScreen: React.FC = () => {
       await syncCoordinator.requestPersistentStorageIfSupported();
       await fetchAndHydrateBootstrap((d) => localStore.hydrateFromBootstrap(d));
     } catch (err) {
+      setTurnstileReset((n) => n + 1);
       setErrorMsg(err instanceof Error ? err.message : 'Shuru karne mein samasya aayi');
     } finally {
       setBusy(false);
@@ -84,6 +92,10 @@ export const AuthAndConsentScreen: React.FC = () => {
       setErrorMsg('Sahi 10-digit Indian mobile number daalein');
       return;
     }
+    if (!turnstileToken) {
+      setErrorMsg('Security check complete hone ka intezaar karein...');
+      return;
+    }
     setBusy(true);
     setErrorMsg(null);
     try {
@@ -93,12 +105,13 @@ export const AuthAndConsentScreen: React.FC = () => {
         body: JSON.stringify({
           phoneE164: `+91${clean}`,
           channel,
-          turnstileToken: 'dev-pass-send-otp',
+          turnstileToken,
         }),
       });
       setDevPreviewOtp(res.data.devPreviewOtp ?? null);
       setAuthMode('OTP_CODE');
     } catch (err) {
+      setTurnstileReset((n) => n + 1);
       setErrorMsg(err instanceof Error ? err.message : 'OTP bhejne mein samasya');
     } finally {
       setBusy(false);
@@ -219,6 +232,8 @@ export const AuthAndConsentScreen: React.FC = () => {
             {errorMsg}
           </div>
         )}
+
+        <TurnstileWidget onToken={setTurnstileToken} resetSignal={turnstileReset} />
 
         {authMode === 'CHOICE' && (
           <div className="space-y-3 pt-1">

@@ -9,6 +9,7 @@ export interface Env {
   // Vars
   APP_ENV: string;
   APP_ORIGIN: string;
+  TURNSTILE_SITE_KEY?: string;
   DEFAULT_VOICE_PIPELINE: 'HYBRID_ESCALATION' | 'TWO_HOP_SARVAM' | 'SINGLE_HOP_GEMINI';
   OTP_PRIMARY_PROVIDER: 'MSG91' | 'FIREBASE';
   GCP_REGION: string;

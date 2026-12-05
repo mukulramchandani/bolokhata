@@ -27,6 +27,18 @@ function generate4DigitOtp(): string {
 
 export const authRoutes = new Hono<HonoAppEnv>();
 
+authRoutes.get('/config', (c) =>
+  c.json({
+    ok: true,
+    requestId: c.get('requestId'),
+    serverTimeMs: Date.now(),
+    data: {
+      turnstileSiteKey: c.env.TURNSTILE_SITE_KEY || '1x00000000000000000000AA',
+      appEnv: c.env.APP_ENV || 'development',
+    },
+  })
+);
+
 authRoutes.post('/guest', async (c) => {
   const body = GuestStartReqSchema.parse(await c.req.json());
   const turnstile = await verifyTurnstileToken(c, body.turnstileToken);

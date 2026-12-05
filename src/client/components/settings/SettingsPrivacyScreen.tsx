@@ -10,6 +10,7 @@ import {
 import { buildUpiUri } from '@shared/whatsappTemplates';
 import { usePlatform } from '../../adapters/PlatformProvider';
 import { apiFetchJson, appStore, fetchAndHydrateBootstrap, useAppState } from '../../state/appStore';
+import { TurnstileWidget } from '../onboarding/TurnstileWidget';
 
 export const SettingsPrivacyScreen: React.FC = () => {
   const { localStore, printBridge } = usePlatform();
@@ -33,6 +34,8 @@ export const SettingsPrivacyScreen: React.FC = () => {
   const [upgradePhone, setUpgradePhone] = useState('');
   const [upgradeOtp, setUpgradeOtp] = useState('');
   const [devPreviewOtp, setDevPreviewOtp] = useState<string | null>(null);
+  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
+  const [turnstileReset, setTurnstileReset] = useState(0);
   const [otpSent, setOtpSent] = useState(false);
   const [busy, setBusy] = useState(false);
 
@@ -121,6 +124,10 @@ export const SettingsPrivacyScreen: React.FC = () => {
   const handleUpgradeSendOtp = async () => {
     const clean = upgradePhone.replace(/\D/g, '');
     if (clean.length !== 10) return;
+    if (!turnstileToken) {
+      appStore.showToast('AMBER', 'Security check load ho raha hai, 1 second rukiye.');
+      return;
+    }
     setBusy(true);
     try {
       const res = await apiFetchJson<{ devPreviewOtp?: string }>('/api/auth/send-otp', {
@@ -129,12 +136,13 @@ export const SettingsPrivacyScreen: React.FC = () => {
         body: JSON.stringify({
           phoneE164: `+91${clean}`,
           channel: 'WHATSAPP',
-          turnstileToken: 'dev-pass-upgrade',
+          turnstileToken,
         }),
       });
       setDevPreviewOtp(res.data.devPreviewOtp ?? null);
       setOtpSent(true);
     } catch (err) {
+      setTurnstileReset((n) => n + 1);
       appStore.showToast('CRIMSON', err instanceof Error ? err.message : 'OTP failed');
     } finally {
       setBusy(false);
@@ -178,22 +186,25 @@ export const SettingsPrivacyScreen: React.FC = () => {
             Apna data hamesha surakshit rakhne aur 200 free monthly bills ke liye mobile number jodein:
           </p>
           {!otpSent ? (
-            <div className="flex gap-2">
-              <input
-                type="tel"
-                value={upgradePhone}
-                onChange={(e) => setUpgradePhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
-                placeholder="10-digit Mobile"
-                className="flex-1 px-3 py-2 rounded-xl bg-white border border-[#B85600] text-sm font-bold tabular-inr"
-              />
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void handleUpgradeSendOtp()}
-                className="px-3.5 py-2 rounded-xl bg-[#B85600] text-white font-bold text-xs"
-              >
-                Send OTP
-              </button>
+            <div className="space-y-2">
+              <TurnstileWidget onToken={setTurnstileToken} resetSignal={turnstileReset} />
+              <div className="flex gap-2">
+                <input
+                  type="tel"
+                  value={upgradePhone}
+                  onChange={(e) => setUpgradePhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                  placeholder="10-digit Mobile"
+                  className="flex-1 px-3 py-2 rounded-xl bg-white border border-[#B85600] text-sm font-bold tabular-inr"
+                />
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleUpgradeSendOtp()}
+                  className="px-3.5 py-2 rounded-xl bg-[#B85600] text-white font-bold text-xs"
+                >
+                  Send OTP
+                </button>
+              </div>
             </div>
           ) : (
             <div className="space-y-2">
