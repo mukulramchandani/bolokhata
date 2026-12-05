@@ -74,6 +74,8 @@ export function createWorkerApp(): Hono<HonoAppEnv> {
     let code: ErrorCode = 'INTERNAL_ERROR';
     let message = err instanceof Error ? err.message : 'Unexpected server error';
 
+    let localizedPrompt: string | undefined;
+
     if (err instanceof ZodError) {
       status = 400;
       code = 'VALIDATION_ERROR';
@@ -88,12 +90,15 @@ export function createWorkerApp(): Hono<HonoAppEnv> {
       status = 400;
       code = 'VALIDATION_ERROR';
     } else if (
+      (err instanceof Error && err.name === 'AbortError') ||
       message.includes('NO_GEMINI_CREDENTIALS') ||
       message.includes('Gemini HTTP') ||
-      message.includes('AbortError')
+      message.includes('AbortError') ||
+      message.toLowerCase().includes('operation was aborted')
     ) {
       status = 503;
       code = 'UPSTREAM_AI_UNAVAILABLE';
+      localizedPrompt = 'AI jawab dene mein thoda waqt lag raha hai — kripya dubara bolein.';
     }
 
     console.error(JSON.stringify({ requestId, code, error: message }));
@@ -101,7 +106,7 @@ export function createWorkerApp(): Hono<HonoAppEnv> {
       {
         ok: false,
         requestId,
-        error: { code, message },
+        error: { code, message, ...(localizedPrompt ? { localizedPrompt } : {}) },
       },
       status
     );

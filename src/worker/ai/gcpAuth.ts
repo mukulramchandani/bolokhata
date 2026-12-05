@@ -96,6 +96,7 @@ async function exchangeWorkloadIdentityToken(
       subject_token_type: 'urn:ietf:params:oauth:token-type:jwt',
       subject_token: idToken,
     }).toString(),
+    signal: AbortSignal.timeout(5000),
   });
 
   if (!stsRes.ok) {
@@ -114,6 +115,7 @@ async function exchangeWorkloadIdentityToken(
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({ scope: [scope], lifetime: '3600s' }),
+    signal: AbortSignal.timeout(5000),
   });
 
   if (!impRes.ok) {
@@ -175,6 +177,7 @@ export async function getGcpAccessToken(
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: form.toString(),
+    signal: AbortSignal.timeout(5000),
   });
 
   if (!res.ok) {

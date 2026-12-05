@@ -328,14 +328,14 @@ export class VoiceTurnOrchestrator {
             mimeType: params.audioMimeType,
             keyterms: shopContext.keyterms,
             localeHint: shop.preferredLocale,
-            timeoutMs: 1200,
+            timeoutMs: 3000,
           })) ??
           (await this.deps.fallbackAsr.transcribe({
             audioBytes: audioRef,
             mimeType: params.audioMimeType,
             keyterms: shopContext.keyterms,
             localeHint: shop.preferredLocale,
-            timeoutMs: 1200,
+            timeoutMs: 3000,
           }));
         if (asr) {
           escalatedAsrProvider = asr.provider;
@@ -385,14 +385,14 @@ export class VoiceTurnOrchestrator {
               mimeType: params.audioMimeType,
               keyterms: shopContext.keyterms,
               localeHint: extraction.detected_locale,
-              timeoutMs: 900,
+              timeoutMs: 2500,
             })) ??
             (await this.deps.fallbackAsr.transcribe({
               audioBytes: audioRef,
               mimeType: params.audioMimeType,
               keyterms: shopContext.keyterms,
               localeHint: extraction.detected_locale,
-              timeoutMs: 900,
+              timeoutMs: 2500,
             }));
 
           if (asr) {

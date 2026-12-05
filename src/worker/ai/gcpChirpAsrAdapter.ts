@@ -25,12 +25,15 @@ export class GcpChirp2AsrAdapter implements IAsrProvider {
     if (!this.config.serviceAccountJson) return null;
 
     const startMs = Date.now();
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), params.timeoutMs);
+    let controller: AbortController | null = null;
+    let timer: ReturnType<typeof setTimeout> | null = null;
 
     try {
       const { accessToken, projectId } = await getGcpAccessToken(this.config.serviceAccountJson);
       if (!projectId) return null;
+
+      controller = new AbortController();
+      timer = setTimeout(() => controller?.abort(), params.timeoutMs);
 
       // Speech-to-Text v2 `chirp_2` is hosted in asia-southeast1, us-central1, and europe-west4
       // (asia-south1 does not host chirp_2), so route APAC defaults to asia-southeast1.
@@ -91,7 +94,7 @@ export class GcpChirp2AsrAdapter implements IAsrProvider {
     } catch {
       return null;
     } finally {
-      clearTimeout(timer);
+      if (timer) clearTimeout(timer);
     }
   }
 }

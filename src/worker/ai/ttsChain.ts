@@ -83,8 +83,7 @@ export class ResilientTtsChain implements ITtsProvider {
       return null;
     }
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    let timer: ReturnType<typeof setTimeout> | null = null;
 
     try {
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -96,6 +95,9 @@ export class ResilientTtsChain implements ITtsProvider {
       } else if (this.config.gcpTtsApiKey) {
         url += `?key=${encodeURIComponent(this.config.gcpTtsApiKey)}`;
       }
+
+      const controller = new AbortController();
+      timer = setTimeout(() => controller.abort(), timeoutMs);
 
       const voiceName = CHIRP3_VOICE_MAP[locale] ?? 'hi-IN-Chirp3-HD-Aoede';
       const res = await fetch(url, {
@@ -119,7 +121,7 @@ export class ResilientTtsChain implements ITtsProvider {
     } catch {
       return null;
     } finally {
-      clearTimeout(timer);
+      if (timer) clearTimeout(timer);
     }
   }
 
@@ -155,7 +157,7 @@ export class ResilientTtsChain implements ITtsProvider {
     } catch {
       return null;
     } finally {
-      clearTimeout(timer);
+      if (timer) clearTimeout(timer);
     }
   }
 
@@ -199,7 +201,7 @@ export class ResilientTtsChain implements ITtsProvider {
     } catch {
       return null;
     } finally {
-      clearTimeout(timer);
+      if (timer) clearTimeout(timer);
     }
   }
 
@@ -239,8 +241,8 @@ export class ResilientTtsChain implements ITtsProvider {
       };
     }
 
-    // Tier 1: GCP Cloud TTS Chirp 3: HD (1,200ms timeout)
-    const gcpMp3 = await this.callGcpChirp3Tts(spokenText, params.locale, 1200);
+    // Tier 1: GCP Cloud TTS Chirp 3: HD (2,200ms timeout)
+    const gcpMp3 = await this.callGcpChirp3Tts(spokenText, params.locale, 2200);
     if (gcpMp3) {
       if (isCacheableStaticPhrase(spokenText) && staticPhraseAudioCache.size < 100) {
         staticPhraseAudioCache.set(cacheKey, {

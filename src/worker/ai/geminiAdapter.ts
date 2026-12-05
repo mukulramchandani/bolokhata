@@ -54,7 +54,8 @@ export class GeminiMultimodalAdapter implements IMultimodalExtractor {
     contents: Array<{ role: string; parts: Array<Record<string, unknown>> }>,
     systemInstruction: string,
     responseSchema: Record<string, unknown>,
-    timeoutMs: number
+    timeoutMs: number,
+    thinkingLevel: 'minimal' | 'low' = 'minimal'
   ): Promise<string> {
     const body = JSON.stringify({
       systemInstruction: { parts: [{ text: systemInstruction }] },
@@ -63,35 +64,37 @@ export class GeminiMultimodalAdapter implements IMultimodalExtractor {
         temperature: 0.1,
         responseMimeType: 'application/json',
         responseSchema,
+        thinkingConfig: { thinkingLevel },
       },
     });
+
+    // Resolve GCP WIF / OAuth access token BEFORE starting the Gemini request timeout
+    let url: string;
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+
+    if (this.config.gcpVertexServiceAccountJson) {
+      const { accessToken, projectId } = await getGcpAccessToken(this.config.gcpVertexServiceAccountJson);
+      const location = GEMINI_VOICE_MODEL === 'gemini-3-flash-preview'
+        ? 'global'
+        : (this.config.gcpRegion || 'global');
+      const host = location === 'global'
+        ? 'aiplatform.googleapis.com'
+        : `${location}-aiplatform.googleapis.com`;
+      const proj = projectId ?? '';
+      url = `https://${host}/v1/projects/${proj}/locations/${location}/publishers/google/models/${GEMINI_VOICE_MODEL}:generateContent`;
+      headers['Authorization'] = `Bearer ${accessToken}`;
+    } else if (this.config.geminiApiKey) {
+      url = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_VOICE_MODEL}:generateContent?key=${encodeURIComponent(
+        this.config.geminiApiKey
+      )}`;
+    } else {
+      throw new Error('NO_GEMINI_CREDENTIALS');
+    }
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
 
     try {
-      let url: string;
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-
-      if (this.config.gcpVertexServiceAccountJson) {
-        const { accessToken, projectId } = await getGcpAccessToken(this.config.gcpVertexServiceAccountJson);
-        const location = GEMINI_VOICE_MODEL === 'gemini-3-flash-preview'
-          ? 'global'
-          : (this.config.gcpRegion || 'global');
-        const host = location === 'global'
-          ? 'aiplatform.googleapis.com'
-          : `${location}-aiplatform.googleapis.com`;
-        const proj = projectId ?? '';
-        url = `https://${host}/v1/projects/${proj}/locations/${location}/publishers/google/models/${GEMINI_VOICE_MODEL}:generateContent`;
-        headers['Authorization'] = `Bearer ${accessToken}`;
-      } else if (this.config.geminiApiKey) {
-        url = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_VOICE_MODEL}:generateContent?key=${encodeURIComponent(
-          this.config.geminiApiKey
-        )}`;
-      } else {
-        throw new Error('NO_GEMINI_CREDENTIALS');
-      }
-
       const res = await fetch(url, {
         method: 'POST',
         headers,
@@ -148,7 +151,8 @@ export class GeminiMultimodalAdapter implements IMultimodalExtractor {
       ],
       VOICE_SYSTEM_PROMPT,
       VOICE_EXTRACTION_JSON_SCHEMA as unknown as Record<string, unknown>,
-      8500
+      20_000,
+      'minimal'
     );
 
     const parsed = VoiceExtractionResultSchema.parse(JSON.parse(rawJson));
@@ -190,7 +194,8 @@ export class GeminiMultimodalAdapter implements IMultimodalExtractor {
       [{ role: 'user', parts: [{ text: promptText }] }],
       VOICE_SYSTEM_PROMPT,
       VOICE_EXTRACTION_JSON_SCHEMA as unknown as Record<string, unknown>,
-      4500
+      14_000,
+      'minimal'
     );
 
     const parsed = VoiceExtractionResultSchema.parse(JSON.parse(rawJson));
@@ -243,7 +248,8 @@ export class GeminiMultimodalAdapter implements IMultimodalExtractor {
       [{ role: 'user', parts }],
       SNAP_SYSTEM_PROMPT,
       SNAP_EXTRACTION_JSON_SCHEMA as unknown as Record<string, unknown>,
-      9500
+      22_000,
+      'low'
     );
 
     const parsed = SnapExtractionResultSchema.parse(JSON.parse(rawJson));
