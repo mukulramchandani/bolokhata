@@ -90,6 +90,22 @@ export async function findOrCreateParty(params: {
 }): Promise<PartySummaryDto> {
   const nowMs = Date.now();
   const parties = await listShopParties(params.db, params.shopId);
+
+  // If phone is supplied and already belongs to a party in this shop, match that party directly
+  if (params.phoneE164) {
+    const byPhone = parties.find((p) => p.phoneE164 === params.phoneE164);
+    if (byPhone) {
+      if (params.partyType && byPhone.partyType !== params.partyType && byPhone.partyType !== 'BOTH') {
+        await params.db
+          .prepare(`UPDATE parties SET party_type = 'BOTH', updated_at_ms = ?1 WHERE shop_id = ?2 AND id = ?3`)
+          .bind(nowMs, params.shopId, byPhone.id)
+          .run();
+        byPhone.partyType = 'BOTH';
+      }
+      return byPhone;
+    }
+  }
+
   const candidates: PartyCandidate[] = parties.map((p) => ({
     id: p.id,
     displayName: p.displayName,
@@ -104,13 +120,21 @@ export async function findOrCreateParty(params: {
   const resolved = resolveShopParty(params.displayName, params.disambiguatorTag ?? null, candidates);
   if (resolved.status === 'MATCHED_SINGLE') {
     const matched = parties.find((p) => p.id === resolved.party.id)!;
-    // Upgrade party_type to BOTH if customer now also acts as supplier
-    if (params.partyType && matched.partyType !== params.partyType && matched.partyType !== 'BOTH') {
+    const needsTypeUpgrade = Boolean(
+      params.partyType && matched.partyType !== params.partyType && matched.partyType !== 'BOTH'
+    );
+    const needsPhoneAttach = Boolean(params.phoneE164 && !matched.phoneE164);
+    if (needsTypeUpgrade || needsPhoneAttach) {
+      const nextType = needsTypeUpgrade ? 'BOTH' : matched.partyType;
+      const nextPhone = needsPhoneAttach ? params.phoneE164! : matched.phoneE164;
       await params.db
-        .prepare(`UPDATE parties SET party_type = 'BOTH', updated_at_ms = ?1 WHERE shop_id = ?2 AND id = ?3`)
-        .bind(nowMs, params.shopId, matched.id)
+        .prepare(
+          `UPDATE parties SET party_type = ?1, phone_e164 = ?2, updated_at_ms = ?3 WHERE shop_id = ?4 AND id = ?5`
+        )
+        .bind(nextType, nextPhone, nowMs, params.shopId, matched.id)
         .run();
-      matched.partyType = 'BOTH';
+      matched.partyType = nextType;
+      matched.phoneE164 = nextPhone;
     }
     return matched;
   }
@@ -163,6 +187,96 @@ export async function findOrCreateParty(params: {
     payablePaise: 0,
     nextDueDateIst: null,
     lastReminderSentAtMs: null,
+    lastActivityAtMs: nowMs,
+  };
+}
+
+export async function updatePartyProfile(params: {
+  db: D1Database;
+  shopId: string;
+  partyId: string;
+  patch: {
+    displayName?: string;
+    disambiguatorTag?: string | null;
+    partyType?: 'CUSTOMER' | 'SUPPLIER' | 'BOTH';
+    phoneE164?: string | null;
+    preferredLocale?: SupportedLocale | null;
+    gstin?: string | null;
+  };
+}): Promise<PartySummaryDto> {
+  const parties = await listShopParties(params.db, params.shopId);
+  const existing = parties.find((p) => p.id === params.partyId);
+  if (!existing) throw new Error('ENTITY_NOT_FOUND');
+
+  const nextPhone = params.patch.phoneE164 !== undefined ? params.patch.phoneE164 : existing.phoneE164;
+  if (nextPhone) {
+    const conflict = parties.find((p) => p.id !== existing.id && p.phoneE164 === nextPhone);
+    if (conflict) {
+      throw new Error(`VALIDATION_ERROR: Mobile number pehle se ${conflict.fullLabel} par saved hai.`);
+    }
+  }
+
+  const nextName = params.patch.displayName ? params.patch.displayName.trim() : existing.displayName;
+  const nextTag =
+    params.patch.disambiguatorTag !== undefined
+      ? (params.patch.disambiguatorTag?.trim() || null)
+      : existing.disambiguatorTag;
+  const nextFullLabel = nextTag ? `${nextName} (${nextTag})` : nextName;
+  const nextNorm = normalizeLookupKey(nextName) || nextName.toLowerCase();
+  const nextPhonetic = computeIndicPhoneticCode(nextName) || 'PRT';
+  const nextType = params.patch.partyType ?? existing.partyType;
+  const nextLocale =
+    params.patch.preferredLocale !== undefined ? params.patch.preferredLocale : existing.preferredLocale;
+  const nextGstin = params.patch.gstin !== undefined ? params.patch.gstin : existing.gstin;
+  const nowMs = Date.now();
+
+  const statements: D1PreparedStatement[] = [
+    params.db
+      .prepare(
+        `UPDATE parties
+         SET party_type = ?1, display_name = ?2, disambiguator_tag = ?3, full_label = ?4,
+             normalized_name = ?5, phonetic_primary = ?6, phone_e164 = ?7,
+             preferred_locale = ?8, gstin = ?9, updated_at_ms = ?10
+         WHERE shop_id = ?11 AND id = ?12`
+      )
+      .bind(
+        nextType,
+        nextName,
+        nextTag,
+        nextFullLabel,
+        nextNorm,
+        nextPhonetic,
+        nextPhone ?? null,
+        nextLocale ?? null,
+        nextGstin ?? null,
+        nowMs,
+        params.shopId,
+        existing.id
+      ),
+  ];
+
+  if (nextFullLabel !== existing.fullLabel) {
+    statements.push(
+      params.db
+        .prepare(
+          `UPDATE transactions SET party_snapshot_name = ?1, updated_at_ms = ?2 WHERE shop_id = ?3 AND party_id = ?4`
+        )
+        .bind(nextFullLabel, nowMs, params.shopId, existing.id)
+    );
+  }
+
+  await params.db.batch(statements);
+
+  return {
+    ...existing,
+    partyType: nextType,
+    displayName: nextName,
+    disambiguatorTag: nextTag,
+    fullLabel: nextFullLabel,
+    normalizedName: nextNorm,
+    phoneE164: nextPhone ?? null,
+    preferredLocale: nextLocale ?? null,
+    gstin: nextGstin ?? null,
     lastActivityAtMs: nowMs,
   };
 }

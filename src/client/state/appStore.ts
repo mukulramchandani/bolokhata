@@ -32,6 +32,24 @@ export interface ToastNotice {
   text: string;
 }
 
+export interface LiveActivityItem {
+  id: string;
+  status: 'PENDING' | 'DONE' | 'ERROR';
+  tone: 'INFO' | 'EMERALD' | 'AMBER' | 'CRIMSON';
+  text: string;
+  createdAtMs: number;
+}
+
+export interface OptimisticSnapshot {
+  todayTransactions: TransactionCardDto[];
+  todayExpenses: ExpenseDto[];
+  openJobCards: JobCardDto[];
+  pendingStaging: StockStagingDto[];
+  todayGalla: GallaSummaryDto | null;
+  parties: PartySummaryDto[];
+  totalReceivablePaise: number;
+}
+
 export interface OptimisticVoiceTurn {
   idempotencyKey: string;
   createdAtMs: number;
@@ -82,6 +100,7 @@ export interface AppState {
   activeQrModalUri: { upiUri: string; amountPaise: number; label: string } | null;
   optimisticVoiceTurns: OptimisticVoiceTurn[];
   undoWindowsByEntityId: Record<string, EntityUndoWindow>;
+  liveActivities: LiveActivityItem[];
   latestAnalyticsHighlight: NonNullable<VoiceTurnResponseDto['analyticsHighlightCard']> | null;
   latestAnalyticsHighlightTranscript: string | null;
 }
@@ -114,9 +133,81 @@ const initialState: AppState = {
   activeQrModalUri: null,
   optimisticVoiceTurns: [],
   undoWindowsByEntityId: {},
+  liveActivities: [],
   latestAnalyticsHighlight: null,
   latestAnalyticsHighlightTranscript: null,
 };
+
+const activityTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+function scheduleActivityExpiry(id: string, ms: number): void {
+  const existing = activityTimers.get(id);
+  if (existing) clearTimeout(existing);
+  const timer = setTimeout(() => {
+    activityTimers.delete(id);
+    appStore.dismissLiveActivity(id);
+  }, ms);
+  activityTimers.set(id, timer);
+}
+
+function adjustGallaByTransaction(
+  galla: GallaSummaryDto | null,
+  tx: TransactionCardDto,
+  sign: 1 | -1
+): GallaSummaryDto | null {
+  if (!galla || tx.businessDateIst !== galla.businessDateIst) return galla;
+  const cashDelta = sign * tx.cashPaidPaise;
+  const upiDelta = sign * tx.upiPaidPaise;
+  const udhaarDelta = sign * tx.udhaarBalancePaise;
+
+  if (tx.txType === 'UDHAAR_RECEIVED') {
+    const nextCashUdh = Math.max(0, galla.cashUdhaarCollectedPaise + cashDelta);
+    const nextUpi = Math.max(0, galla.upiTotalInPaise + upiDelta);
+    return {
+      ...galla,
+      cashUdhaarCollectedPaise: nextCashUdh,
+      upiTotalInPaise: nextUpi,
+      expectedClosingCashPaise: galla.expectedClosingCashPaise + cashDelta,
+    };
+  }
+  if (tx.txType === 'SUPPLIER_PURCHASE' || tx.txType === 'SUPPLIER_PAID') {
+    const nextSupOut = Math.max(0, galla.cashSupplierPaidOutPaise + cashDelta);
+    return {
+      ...galla,
+      cashSupplierPaidOutPaise: nextSupOut,
+      expectedClosingCashPaise: galla.expectedClosingCashPaise - cashDelta,
+    };
+  }
+  return {
+    ...galla,
+    cashSalesInPaise: Math.max(0, galla.cashSalesInPaise + cashDelta),
+    upiTotalInPaise: Math.max(0, galla.upiTotalInPaise + upiDelta),
+    newUdhaarGivenPaise: Math.max(0, galla.newUdhaarGivenPaise + udhaarDelta),
+    expectedClosingCashPaise: galla.expectedClosingCashPaise + cashDelta,
+  };
+}
+
+function adjustPartiesAndReceivable(
+  parties: PartySummaryDto[],
+  prevReceivableTotal: number,
+  partyId: string | null | undefined,
+  deltaReceivable: number
+): { parties: PartySummaryDto[]; totalReceivablePaise: number } {
+  if (!partyId || deltaReceivable === 0) {
+    return { parties, totalReceivablePaise: Math.max(0, prevReceivableTotal + deltaReceivable) };
+  }
+  let actualDelta = 0;
+  const nextParties = parties.map((p) => {
+    if (p.id !== partyId) return p;
+    const nextRec = Math.max(0, p.receivablePaise + deltaReceivable);
+    actualDelta = nextRec - p.receivablePaise;
+    return { ...p, receivablePaise: nextRec, lastActivityAtMs: Date.now() };
+  });
+  return {
+    parties: nextParties,
+    totalReceivablePaise: Math.max(0, prevReceivableTotal + actualDelta),
+  };
+}
 
 let state: AppState = initialState;
 const listeners = new Set<() => void>();
@@ -240,6 +331,47 @@ export const appStore = {
       nextGalla = out.reconciledGalla;
     }
 
+    let nextActivities = state.liveActivities;
+    let voiceActivity: LiveActivityItem | null = null;
+    if (out.committedTransaction) {
+      const amt = Math.round(out.committedTransaction.totalAmountPaise / 100);
+      voiceActivity = {
+        id: `voice:${out.voiceTurnId}`,
+        status: 'DONE',
+        tone: 'EMERALD',
+        text: `${out.committedTransaction.partyName || 'Bill'} • ₹${amt} add hua`,
+        createdAtMs: nowMs,
+      };
+    } else if (out.updatedJobCard) {
+      voiceActivity = {
+        id: `voice:${out.voiceTurnId}`,
+        status: 'DONE',
+        tone: 'EMERALD',
+        text: `Job Card (${out.updatedJobCard.customerName}) update hua`,
+        createdAtMs: nowMs,
+      };
+    } else if (out.createdExpense) {
+      voiceActivity = {
+        id: `voice:${out.voiceTurnId}`,
+        status: 'DONE',
+        tone: 'AMBER',
+        text: `Kharcha (${out.createdExpense.description}) save hua`,
+        createdAtMs: nowMs,
+      };
+    } else if (out.stagedStockIn) {
+      voiceActivity = {
+        id: `voice:${out.voiceTurnId}`,
+        status: 'DONE',
+        tone: 'AMBER',
+        text: 'Supplier bill verify ke liye ready',
+        createdAtMs: nowMs,
+      };
+    }
+    if (voiceActivity) {
+      nextActivities = [voiceActivity, ...nextActivities.filter((a) => a.id !== voiceActivity!.id)].slice(0, 3);
+      scheduleActivityExpiry(voiceActivity.id, 3800);
+    }
+
     const nextUndoWindows = { ...state.undoWindowsByEntityId };
     if (
       out.undoToken &&
@@ -277,6 +409,7 @@ export const appStore = {
       todayGalla: nextGalla,
       firstBillSavedOnce: nextFirstSaved,
       undoWindowsByEntityId: nextUndoWindows,
+      liveActivities: nextActivities,
       latestAnalyticsHighlight: out.analyticsHighlightCard ?? state.latestAnalyticsHighlight,
       latestAnalyticsHighlightTranscript: out.analyticsHighlightCard
         ? (out.transcript ?? null)
@@ -334,9 +467,41 @@ export const appStore = {
     mutationSeq += 1;
     const nextUndo = { ...state.undoWindowsByEntityId };
     delete nextUndo[entityId];
+
+    let nextGalla = state.todayGalla;
+    let nextParties = state.parties;
+    let nextRec = state.totalReceivablePaise;
+
+    if (entityType === 'TRANSACTION') {
+      const removed = state.todayTransactions.find((t) => t.id === entityId);
+      if (removed) {
+        nextGalla = adjustGallaByTransaction(nextGalla, removed, -1);
+        const recDelta =
+          removed.txType === 'UDHAAR_RECEIVED'
+            ? removed.cashPaidPaise + removed.upiPaidPaise
+            : -removed.udhaarBalancePaise;
+        const pRes = adjustPartiesAndReceivable(nextParties, nextRec, removed.partyId, recDelta);
+        nextParties = pRes.parties;
+        nextRec = pRes.totalReceivablePaise;
+      }
+    } else if (entityType === 'EXPENSE') {
+      const removedExp = state.todayExpenses.find((e) => e.id === entityId);
+      if (removedExp && nextGalla && removedExp.businessDateIst === nextGalla.businessDateIst) {
+        const cashReversal = removedExp.paymentMode === 'CASH' ? removedExp.amountPaise : 0;
+        nextGalla = {
+          ...nextGalla,
+          cashExpensesOutPaise: Math.max(0, nextGalla.cashExpensesOutPaise - cashReversal),
+          expectedClosingCashPaise: nextGalla.expectedClosingCashPaise + cashReversal,
+        };
+      }
+    }
+
     state = {
       ...state,
       undoWindowsByEntityId: nextUndo,
+      todayGalla: nextGalla,
+      parties: nextParties,
+      totalReceivablePaise: nextRec,
       todayTransactions:
         entityType === 'TRANSACTION'
           ? state.todayTransactions.filter((t) => t.id !== entityId)
@@ -349,6 +514,180 @@ export const appStore = {
         entityType === 'JOB_CARD'
           ? state.openJobCards.filter((j) => j.id !== entityId)
           : state.openJobCards,
+    };
+    emit();
+  },
+  captureOptimisticSnapshot(): OptimisticSnapshot {
+    return {
+      todayTransactions: state.todayTransactions,
+      todayExpenses: state.todayExpenses,
+      openJobCards: state.openJobCards,
+      pendingStaging: state.pendingStaging,
+      todayGalla: state.todayGalla,
+      parties: state.parties,
+      totalReceivablePaise: state.totalReceivablePaise,
+    };
+  },
+  restoreOptimisticSnapshot(snap: OptimisticSnapshot): void {
+    mutationSeq += 1;
+    state = { ...state, ...snap };
+    emit();
+  },
+  beginLiveActivity(id: string, text: string): void {
+    const existingTimer = activityTimers.get(id);
+    if (existingTimer) clearTimeout(existingTimer);
+    const item: LiveActivityItem = {
+      id,
+      status: 'PENDING',
+      tone: 'INFO',
+      text,
+      createdAtMs: Date.now(),
+    };
+    state = {
+      ...state,
+      liveActivities: [item, ...state.liveActivities.filter((a) => a.id !== id)].slice(0, 3),
+    };
+    emit();
+  },
+  finishLiveActivity(
+    id: string,
+    tone: 'EMERALD' | 'AMBER' | 'CRIMSON',
+    text: string
+  ): void {
+    const item: LiveActivityItem = {
+      id,
+      status: tone === 'CRIMSON' ? 'ERROR' : 'DONE',
+      tone,
+      text,
+      createdAtMs: Date.now(),
+    };
+    const exists = state.liveActivities.some((a) => a.id === id);
+    state = {
+      ...state,
+      liveActivities: (exists
+        ? state.liveActivities.map((a) => (a.id === id ? item : a))
+        : [item, ...state.liveActivities]
+      ).slice(0, 3),
+    };
+    emit();
+    scheduleActivityExpiry(id, tone === 'CRIMSON' ? 6000 : 3800);
+  },
+  dismissLiveActivity(id: string): void {
+    const t = activityTimers.get(id);
+    if (t) {
+      clearTimeout(t);
+      activityTimers.delete(id);
+    }
+    const next = state.liveActivities.filter((a) => a.id !== id);
+    if (next.length === state.liveActivities.length) return;
+    state = { ...state, liveActivities: next };
+    emit();
+  },
+  optimisticUpsertTransaction(tx: TransactionCardDto, replaceTempId?: string): void {
+    mutationSeq += 1;
+    const prev = state.todayTransactions.find((t) => t.id === (replaceTempId ?? tx.id));
+    let nextGalla = state.todayGalla;
+    let nextParties = state.parties;
+    let nextRec = state.totalReceivablePaise;
+
+    if (prev) {
+      nextGalla = adjustGallaByTransaction(nextGalla, prev, -1);
+      const prevRecDelta =
+        prev.txType === 'UDHAAR_RECEIVED'
+          ? prev.cashPaidPaise + prev.upiPaidPaise
+          : -prev.udhaarBalancePaise;
+      const p1 = adjustPartiesAndReceivable(nextParties, nextRec, prev.partyId, prevRecDelta);
+      nextParties = p1.parties;
+      nextRec = p1.totalReceivablePaise;
+    }
+
+    nextGalla = adjustGallaByTransaction(nextGalla, tx, 1);
+    const nextRecDelta =
+      tx.txType === 'UDHAAR_RECEIVED'
+        ? -(tx.cashPaidPaise + tx.upiPaidPaise)
+        : tx.udhaarBalancePaise;
+    const p2 = adjustPartiesAndReceivable(nextParties, nextRec, tx.partyId, nextRecDelta);
+    nextParties = p2.parties;
+    nextRec = p2.totalReceivablePaise;
+
+    const filtered = state.todayTransactions.filter((t) => t.id !== tx.id && t.id !== replaceTempId);
+    const nextTxs = prev
+      ? state.todayTransactions.map((t) => (t.id === (replaceTempId ?? tx.id) ? tx : t))
+      : [tx, ...filtered];
+
+    state = {
+      ...state,
+      todayTransactions: nextTxs,
+      todayGalla: nextGalla,
+      parties: nextParties,
+      totalReceivablePaise: nextRec,
+      firstBillSavedOnce: true,
+    };
+    emit();
+  },
+  optimisticAddExpense(exp: ExpenseDto): void {
+    mutationSeq += 1;
+    let nextGalla = state.todayGalla;
+    if (nextGalla && exp.businessDateIst === nextGalla.businessDateIst && exp.paymentMode === 'CASH') {
+      nextGalla = {
+        ...nextGalla,
+        cashExpensesOutPaise: nextGalla.cashExpensesOutPaise + exp.amountPaise,
+        expectedClosingCashPaise: nextGalla.expectedClosingCashPaise - exp.amountPaise,
+      };
+    }
+    state = {
+      ...state,
+      todayExpenses: [exp, ...state.todayExpenses.filter((e) => e.id !== exp.id)],
+      todayGalla: nextGalla,
+    };
+    emit();
+  },
+  optimisticUpsertParty(party: PartySummaryDto, linkTxId?: string, replaceTempPartyId?: string): void {
+    mutationSeq += 1;
+    const filteredParties = state.parties.filter(
+      (p) => p.id !== party.id && p.id !== replaceTempPartyId
+    );
+    const existed = state.parties.some((p) => p.id === (replaceTempPartyId ?? party.id));
+    const nextParties = existed
+      ? state.parties.map((p) => (p.id === (replaceTempPartyId ?? party.id) ? party : p))
+      : [party, ...filteredParties];
+
+    const nextTxs = state.todayTransactions.map((tx) => {
+      if (linkTxId && tx.id === linkTxId) {
+        return { ...tx, partyId: party.id, partyName: party.fullLabel };
+      }
+      if (tx.partyId === party.id || (replaceTempPartyId && tx.partyId === replaceTempPartyId)) {
+        return { ...tx, partyId: party.id, partyName: party.fullLabel };
+      }
+      return tx;
+    });
+
+    state = {
+      ...state,
+      parties: nextParties,
+      todayTransactions: nextTxs,
+    };
+    emit();
+  },
+  optimisticRemoveStaging(stagingId: string): void {
+    mutationSeq += 1;
+    state = {
+      ...state,
+      pendingStaging: state.pendingStaging.filter((s) => s.id !== stagingId),
+      verifyStagingSheetId:
+        state.verifyStagingSheetId === stagingId ? null : state.verifyStagingSheetId,
+    };
+    emit();
+  },
+  optimisticUpsertJobCard(job: JobCardDto, replaceTempId?: string): void {
+    mutationSeq += 1;
+    const baseList = replaceTempId
+      ? state.openJobCards.filter((j) => j.id !== replaceTempId && j.id !== job.id)
+      : state.openJobCards;
+    state = {
+      ...state,
+      openJobCards: upsertAtTop(baseList, job),
+      firstBillSavedOnce: true,
     };
     emit();
   },
@@ -386,7 +725,11 @@ export const appStore = {
     emit();
   },
   showToast(tone: ToastNotice['tone'], text: string): void {
-    const id = String(Date.now());
+    const id = `toast:${Date.now()}`;
+    if (state.activeTab === 'HOME') {
+      appStore.finishLiveActivity(id, tone, text);
+      return;
+    }
     state = { ...state, toast: { id, tone, text } };
     emit();
     setTimeout(() => {

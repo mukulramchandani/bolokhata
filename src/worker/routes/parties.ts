@@ -1,11 +1,16 @@
 // src/worker/routes/parties.ts
 import { Hono } from 'hono';
-import { UpsertPartyReqSchema } from '@shared/contracts';
+import { PatchPartyReqSchema, UpsertPartyReqSchema } from '@shared/contracts';
 import { getCurrentIstDate } from '@shared/istDate';
 import { buildUpiUri, buildWhatsAppUdhaarReminder } from '@shared/whatsappTemplates';
 import type { HonoAppEnv } from '../env';
 import { sessionAuthMiddleware } from '../middleware/sessionAuth';
-import { findOrCreateParty, listShopParties, listTransactions } from '../domain/ledgerService';
+import {
+  findOrCreateParty,
+  listShopParties,
+  listTransactions,
+  updatePartyProfile,
+} from '../domain/ledgerService';
 
 export const partyRoutes = new Hono<HonoAppEnv>();
 
@@ -52,6 +57,33 @@ partyRoutes.post('/', async (c) => {
     phoneE164: body.phoneE164 ?? null,
     preferredLocale: body.preferredLocale ?? null,
     gstin: body.gstin ?? null,
+  });
+
+  return c.json({
+    ok: true,
+    requestId: c.get('requestId'),
+    serverTimeMs: Date.now(),
+    data: party,
+  });
+});
+
+partyRoutes.patch('/:id', async (c) => {
+  const auth = c.get('auth')!;
+  const partyId = c.req.param('id');
+  const body = PatchPartyReqSchema.parse(await c.req.json());
+
+  const party = await updatePartyProfile({
+    db: c.env.DB,
+    shopId: auth.shop.id,
+    partyId,
+    patch: {
+      displayName: body.displayName,
+      disambiguatorTag: body.disambiguatorTag,
+      partyType: body.partyType,
+      phoneE164: body.phoneE164,
+      preferredLocale: body.preferredLocale,
+      gstin: body.gstin,
+    },
   });
 
   return c.json({

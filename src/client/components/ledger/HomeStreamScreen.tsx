@@ -15,7 +15,8 @@ import {
   type OptimisticVoiceTurn,
 } from '../../state/appStore';
 import { TransactionCard } from './TransactionCard';
-import { DeferredPwaInstallBanner } from '../onboarding/DeferredPwaInstallBanner';
+import { LiveActivityBanner } from './LiveActivityBanner';
+import { AddMobileNumberSheet } from './AddMobileNumberSheet';
 import { BoloKhataMicEmblem } from '../layout/BoloKhataLogo';
 import { ClarificationSheet } from '../voice/ClarificationSheet';
 import { UndoCountdownBar } from '../voice/UndoCountdownBar';
@@ -39,6 +40,7 @@ export const HomeStreamScreen: React.FC<Props> = ({ onOpenManualEntry }) => {
     latestAnalyticsHighlightTranscript,
   } = useAppState();
   const [proofModalUrl, setProofModalUrl] = useState<string | null>(null);
+  const [mobileSheetTx, setMobileSheetTx] = useState<TransactionCardDto | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [undoBusyIds, setUndoBusyIds] = useState<Record<string, boolean>>({});
 
@@ -61,34 +63,45 @@ export const HomeStreamScreen: React.FC<Props> = ({ onOpenManualEntry }) => {
     (q) => q.status === 'NEEDS_USER_CLARIFICATION' || q.status === 'DEAD_LETTER'
   );
 
-  const handleUndoEntity = async (entityType: 'TRANSACTION' | 'EXPENSE', entityId: string) => {
+  const handleUndoEntity = (entityType: 'TRANSACTION' | 'EXPENSE', entityId: string) => {
     if (undoBusyIds[entityId]) return;
     setUndoBusyIds((prev) => ({ ...prev, [entityId]: true }));
     Earcons.undoTapped();
-    try {
-      const path =
-        entityType === 'EXPENSE'
-          ? `/api/expenses/${encodeURIComponent(entityId)}/undo`
-          : `/api/transactions/${encodeURIComponent(entityId)}/undo`;
-      await apiFetchJson(path, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ reason: '10s_bar_undo' }),
+
+    const snapshot = appStore.captureOptimisticSnapshot();
+    const activityId = `undo:${entityId}`;
+    appStore.beginLiveActivity(activityId, 'Pichhla bill undo ho raha hai...');
+    appStore.removeCommittedEntityLocally(entityType, entityId);
+
+    const path =
+      entityType === 'EXPENSE'
+        ? `/api/expenses/${encodeURIComponent(entityId)}/undo`
+        : `/api/transactions/${encodeURIComponent(entityId)}/undo`;
+
+    void apiFetchJson(path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason: '10s_bar_undo' }),
+    })
+      .then(() => {
+        appStore.finishLiveActivity(activityId, 'AMBER', 'Pichhla bill undo kar diya gaya.');
+        void fetchAndHydrateBootstrap((d) => localStore.hydrateFromBootstrap(d)).catch(() => undefined);
+      })
+      .catch((err) => {
+        appStore.restoreOptimisticSnapshot(snapshot);
+        appStore.finishLiveActivity(
+          activityId,
+          'CRIMSON',
+          err instanceof Error ? err.message : 'Undo fail hua — entry wapas layi gayi'
+        );
+      })
+      .finally(() => {
+        setUndoBusyIds((prev) => {
+          const next = { ...prev };
+          delete next[entityId];
+          return next;
+        });
       });
-      appStore.removeCommittedEntityLocally(entityType, entityId);
-      appStore.showToast('AMBER', 'Pichhla bill undo kar diya gaya.');
-      void fetchAndHydrateBootstrap((d) => localStore.hydrateFromBootstrap(d)).catch(() => undefined);
-    } catch (err) {
-      appStore.clearUndoWindow(entityId);
-      appStore.showToast('CRIMSON', err instanceof Error ? err.message : 'Undo failed');
-      void fetchAndHydrateBootstrap((d) => localStore.hydrateFromBootstrap(d)).catch(() => undefined);
-    } finally {
-      setUndoBusyIds((prev) => {
-        const next = { ...prev };
-        delete next[entityId];
-        return next;
-      });
-    }
   };
 
   const handleClarifyTurn = async (turn: OptimisticVoiceTurn, chip: ClarificationChip) => {
@@ -124,7 +137,7 @@ export const HomeStreamScreen: React.FC<Props> = ({ onOpenManualEntry }) => {
 
   return (
     <div className="space-y-3">
-      <DeferredPwaInstallBanner />
+      <LiveActivityBanner />
 
       {/* Guided First Magic Moment Prompt */}
       {totalCount === 0 && (
@@ -303,11 +316,12 @@ export const HomeStreamScreen: React.FC<Props> = ({ onOpenManualEntry }) => {
               shop={shop}
               partyPhoneE164={tx.partyId ? partyPhoneById.get(tx.partyId) : null}
               onEditTx={(t) => onOpenManualEntry(t)}
+              onAddMobile={(t) => setMobileSheetTx(t)}
               onViewProof={(url) => setProofModalUrl(url)}
               undoRemainingMs={undoRemainingMs}
               undoTotalMs={undoWin?.totalMs}
               undoBusy={Boolean(undoBusyIds[tx.id])}
-              onUndoTx={() => void handleUndoEntity('TRANSACTION', tx.id)}
+              onUndoTx={() => handleUndoEntity('TRANSACTION', tx.id)}
             />
           );
         })}
@@ -348,6 +362,14 @@ export const HomeStreamScreen: React.FC<Props> = ({ onOpenManualEntry }) => {
           );
         })}
       </div>
+
+      {/* Add Mobile Number Modal */}
+      {mobileSheetTx && (
+        <AddMobileNumberSheet
+          tx={mobileSheetTx}
+          onClose={() => setMobileSheetTx(null)}
+        />
+      )}
 
       {/* Proof Image Lightbox */}
       {proofModalUrl && (

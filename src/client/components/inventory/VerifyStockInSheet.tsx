@@ -26,7 +26,6 @@ export const VerifyStockInSheet: React.FC<Props> = ({ staging, onClose }) => {
       unitPriceInr: l.purchaseUnitPricePaise / 100,
     }))
   );
-  const [busy, setBusy] = useState(false);
 
   const computedTotalPaise = lines.reduce(
     (sum, l) =>
@@ -42,54 +41,65 @@ export const VerifyStockInSheet: React.FC<Props> = ({ staging, onClose }) => {
     );
   };
 
-  const handleApprove = async () => {
-    setBusy(true);
-    try {
-      await apiFetchJson(`/api/inventory/staging/${encodeURIComponent(staging.id)}/approve`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          idempotencyKey: generateUlid(),
-          supplierPartyId: staging.supplierPartyId,
-          supplierName: supplierName.trim() || 'Supplier',
-          businessDateIst: getCurrentIstDate(),
-          lines: lines.map((l) => ({
-            inventoryItemId: l.matchedInventoryItemId,
-            itemName: l.itemName,
-            qtyMilli: Math.max(1, Math.round(l.qtyUnits * 1000)),
-            unitLabel: l.unitLabel,
-            purchaseUnitPricePaise: Math.max(0, Math.round(l.unitPriceInr * 100)),
-          })),
-          paymentMode,
-          finalTotalPaise: Math.max(100, computedTotalPaise),
-        }),
+  const handleApprove = () => {
+    const snap = appStore.captureOptimisticSnapshot();
+    const activityId = `stock:${staging.id}`;
+    appStore.beginLiveActivity(activityId, 'Stock-In approve ho raha hai...');
+    appStore.optimisticRemoveStaging(staging.id);
+    onClose();
+
+    void apiFetchJson(`/api/inventory/staging/${encodeURIComponent(staging.id)}/approve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        idempotencyKey: generateUlid(),
+        supplierPartyId: staging.supplierPartyId,
+        supplierName: supplierName.trim() || 'Supplier',
+        businessDateIst: getCurrentIstDate(),
+        lines: lines.map((l) => ({
+          inventoryItemId: l.matchedInventoryItemId,
+          itemName: l.itemName,
+          qtyMilli: Math.max(1, Math.round(l.qtyUnits * 1000)),
+          unitLabel: l.unitLabel,
+          purchaseUnitPricePaise: Math.max(0, Math.round(l.unitPriceInr * 100)),
+        })),
+        paymentMode,
+        finalTotalPaise: Math.max(100, computedTotalPaise),
+      }),
+    })
+      .then(() => {
+        appStore.finishLiveActivity(activityId, 'EMERALD', 'Stock aur Supplier Khata update ho gaya!');
+        void fetchAndHydrateBootstrap((d) => localStore.hydrateFromBootstrap(d)).catch(() => undefined);
+      })
+      .catch((err) => {
+        appStore.restoreOptimisticSnapshot(snap);
+        appStore.finishLiveActivity(
+          activityId,
+          'CRIMSON',
+          err instanceof Error ? err.message : 'Approve failed'
+        );
       });
-      await fetchAndHydrateBootstrap((d) => localStore.hydrateFromBootstrap(d));
-      appStore.showToast('EMERALD', 'Stock aur Supplier Khata update ho gaya!');
-      onClose();
-    } catch (err) {
-      appStore.showToast('CRIMSON', err instanceof Error ? err.message : 'Approve failed');
-    } finally {
-      setBusy(false);
-    }
   };
 
-  const handleDiscard = async () => {
-    setBusy(true);
-    try {
-      await apiFetchJson(`/api/inventory/staging/${encodeURIComponent(staging.id)}/discard`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({}),
+  const handleDiscard = () => {
+    const snap = appStore.captureOptimisticSnapshot();
+    const activityId = `stock-discard:${staging.id}`;
+    appStore.beginLiveActivity(activityId, 'Supplier bill staging hata raha hai...');
+    appStore.optimisticRemoveStaging(staging.id);
+    onClose();
+
+    void apiFetchJson(`/api/inventory/staging/${encodeURIComponent(staging.id)}/discard`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    })
+      .then(() => {
+        appStore.finishLiveActivity(activityId, 'AMBER', 'Supplier bill staging hata diya gaya.');
+        void fetchAndHydrateBootstrap((d) => localStore.hydrateFromBootstrap(d)).catch(() => undefined);
+      })
+      .catch(() => {
+        appStore.restoreOptimisticSnapshot(snap);
       });
-      await fetchAndHydrateBootstrap((d) => localStore.hydrateFromBootstrap(d));
-      appStore.showToast('AMBER', 'Supplier bill staging hata diya gaya.');
-      onClose();
-    } catch {
-      onClose();
-    } finally {
-      setBusy(false);
-    }
   };
 
   return (
@@ -186,7 +196,6 @@ export const VerifyStockInSheet: React.FC<Props> = ({ staging, onClose }) => {
         <div className="flex items-center gap-2 pt-1">
           <button
             type="button"
-            disabled={busy}
             onClick={() => void handleDiscard()}
             className="min-h-[48px] px-3.5 rounded-xl bg-[#FEECEC] text-[#7F1D1D] font-bold text-sm flex items-center gap-1"
           >
@@ -195,7 +204,6 @@ export const VerifyStockInSheet: React.FC<Props> = ({ staging, onClose }) => {
           </button>
           <button
             type="button"
-            disabled={busy}
             onClick={() => void handleApprove()}
             className="flex-1 min-h-[52px] rounded-xl bg-[#066E43] text-white font-bold text-base flex items-center justify-center gap-1.5"
           >

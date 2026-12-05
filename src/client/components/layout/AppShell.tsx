@@ -168,10 +168,10 @@ export const AppShell: React.FC<Props> = ({ children }) => {
         </button>
       )}
 
-      {/* Toast Pill */}
-      {toast && (
+      {/* Toast Pill (non-Home tabs; Home shows calm LiveActivityBanner inline) */}
+      {toast && activeTab !== 'HOME' && (
         <div
-          className={`fixed top-14 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full shadow-lg text-sm font-bold flex items-center gap-1.5 max-w-[92vw] ${
+          className={`fixed bottom-[136px] left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full shadow-lg text-sm font-bold flex items-center gap-1.5 max-w-[92vw] ${
             toast.tone === 'EMERALD'
               ? 'bg-[#066E43] text-white'
               : toast.tone === 'AMBER'

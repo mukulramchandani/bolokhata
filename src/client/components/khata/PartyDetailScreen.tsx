@@ -1,11 +1,12 @@
 // src/client/components/khata/PartyDetailScreen.tsx
 import React, { useEffect, useState } from 'react';
-import { ArrowLeft, MessageCircle, QrCode, X } from 'lucide-react';
+import { ArrowLeft, MessageCircle, QrCode, X, Phone, Pencil } from 'lucide-react';
 import type { PartySummaryDto, TransactionCardDto } from '@shared/contracts';
 import { formatInr } from '@shared/currency';
 import { usePlatform } from '../../adapters/PlatformProvider';
 import { apiFetchJson, appStore, useAppState } from '../../state/appStore';
 import { TransactionCard } from '../ledger/TransactionCard';
+import { AddMobileNumberSheet } from '../ledger/AddMobileNumberSheet';
 
 interface Props {
   partyId: string;
@@ -15,12 +16,13 @@ interface Props {
 
 export const PartyDetailScreen: React.FC<Props> = ({ partyId, onBack, onEditTx }) => {
   const { shareBridge } = usePlatform();
-  const { shop } = useAppState();
+  const { shop, todayTransactions, parties } = useAppState();
   const [party, setParty] = useState<PartySummaryDto | null>(null);
   const [txs, setTxs] = useState<TransactionCardDto[]>([]);
   const [reminderText, setReminderText] = useState('');
   const [upiUri, setUpiUri] = useState<string | null>(null);
   const [showReminderEditor, setShowReminderEditor] = useState(false);
+  const [showMobileSheet, setShowMobileSheet] = useState(false);
   const [proofUrl, setProofUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -43,6 +45,16 @@ export const PartyDetailScreen: React.FC<Props> = ({ partyId, onBack, onEditTx }
       })
       .finally(() => setLoading(false));
   }, [partyId]);
+
+  // Keep PartyDetailScreen synchronized immediately with optimistic edits/deletes in appStore
+  const liveParty = parties.find((p) => p.id === partyId) ?? party;
+  const displayedTxs = txs
+    .filter((t) => {
+      const storeHasDay = todayTransactions.some((st) => st.businessDateIst === t.businessDateIst);
+      if (!storeHasDay) return true;
+      return todayTransactions.some((st) => st.id === t.id && st.partyId === partyId);
+    })
+    .map((t) => todayTransactions.find((st) => st.id === t.id) ?? t);
 
   if (!shop) return null;
 
@@ -70,7 +82,7 @@ export const PartyDetailScreen: React.FC<Props> = ({ partyId, onBack, onEditTx }
         </button>
       </div>
 
-      {loading || !party ? (
+      {loading || !liveParty ? (
         <div className="bg-white rounded-[14px] p-6 shadow-card text-center text-sm text-[#3D474D]">
           Hisab load ho raha hai...
         </div>
@@ -79,17 +91,25 @@ export const PartyDetailScreen: React.FC<Props> = ({ partyId, onBack, onEditTx }
           <div className="bg-white rounded-[14px] p-4 shadow-card space-y-3">
             <div className="flex items-start justify-between gap-2">
               <div>
-                <div className="text-xl font-bold text-[#111618]">{party.fullLabel}</div>
-                <div className="text-xs text-[#3D474D]">{party.phoneE164 ?? 'No phone saved'}</div>
+                <div className="text-xl font-bold text-[#111618]">{liveParty.fullLabel}</div>
+                <button
+                  type="button"
+                  onClick={() => setShowMobileSheet(true)}
+                  className="mt-0.5 text-xs font-bold text-[#3D474D] flex items-center gap-1 hover:text-[#111618]"
+                >
+                  <Phone className="w-3 h-3" />
+                  <span>{liveParty.phoneE164 ?? '+ Mobile No. jodein'}</span>
+                  <Pencil className="w-3 h-3 text-[#C2410C]" />
+                </button>
               </div>
               <div className="text-right">
-                {party.receivablePaise > 0 ? (
+                {liveParty.receivablePaise > 0 ? (
                   <span className="px-2.5 py-1 rounded-lg bg-[#FFF2E0] text-[#7A3700] font-extrabold text-base tabular-inr">
-                    Lena {formatInr(party.receivablePaise)}
+                    Lena {formatInr(liveParty.receivablePaise)}
                   </span>
-                ) : party.payablePaise > 0 ? (
+                ) : liveParty.payablePaise > 0 ? (
                   <span className="px-2.5 py-1 rounded-lg bg-[#FEECEC] text-[#7F1D1D] font-extrabold text-base tabular-inr">
-                    Dena {formatInr(party.payablePaise)}
+                    Dena {formatInr(liveParty.payablePaise)}
                   </span>
                 ) : (
                   <span className="px-2.5 py-1 rounded-lg bg-[#E3F7ED] text-[#044B2D] font-bold text-sm">
@@ -99,16 +119,27 @@ export const PartyDetailScreen: React.FC<Props> = ({ partyId, onBack, onEditTx }
               </div>
             </div>
 
-            {party.receivablePaise > 0 && (
+            {liveParty.receivablePaise > 0 && (
               <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setShowReminderEditor((v) => !v)}
-                  className="flex-1 min-h-[46px] rounded-xl bg-[#0A5C36] text-white font-bold text-sm flex items-center justify-center gap-1.5"
-                >
-                  <MessageCircle className="w-4 h-4" />
-                  <span>Polite WhatsApp Reminder</span>
-                </button>
+                {liveParty.phoneE164 ? (
+                  <button
+                    type="button"
+                    onClick={() => setShowReminderEditor((v) => !v)}
+                    className="flex-1 min-h-[46px] rounded-xl bg-[#0A5C36] text-white font-bold text-sm flex items-center justify-center gap-1.5"
+                  >
+                    <MessageCircle className="w-4 h-4" />
+                    <span>Polite WhatsApp Reminder</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setShowMobileSheet(true)}
+                    className="flex-1 min-h-[46px] rounded-xl bg-[#FFF4ED] border border-[#EA580C]/40 text-[#C2410C] font-extrabold text-sm flex items-center justify-center gap-1.5"
+                  >
+                    <Phone className="w-4 h-4" />
+                    <span>WhatsApp ke liye Mobile Jodein</span>
+                  </button>
+                )}
                 {upiUri && (
                   <button
                     type="button"
@@ -116,8 +147,8 @@ export const PartyDetailScreen: React.FC<Props> = ({ partyId, onBack, onEditTx }
                       appStore.setState({
                         activeQrModalUri: {
                           upiUri,
-                          amountPaise: party.receivablePaise,
-                          label: party.fullLabel,
+                          amountPaise: liveParty.receivablePaise,
+                          label: liveParty.fullLabel,
                         },
                       })
                     }
@@ -153,21 +184,37 @@ export const PartyDetailScreen: React.FC<Props> = ({ partyId, onBack, onEditTx }
           </div>
 
           <div className="text-xs font-extrabold uppercase tracking-wider text-[#3D474D]">
-            STATEMENT ({txs.length})
+            STATEMENT ({displayedTxs.length})
           </div>
           <div className="space-y-2.5">
-            {txs.map((tx) => (
+            {displayedTxs.map((tx) => (
               <TransactionCard
                 key={tx.id}
                 tx={tx}
                 shop={shop}
-                partyPhoneE164={party.phoneE164}
+                partyPhoneE164={liveParty.phoneE164}
                 onEditTx={onEditTx}
+                onAddMobile={() => setShowMobileSheet(true)}
                 onViewProof={(u) => setProofUrl(u)}
               />
             ))}
           </div>
         </>
+      )}
+
+      {showMobileSheet && liveParty && (
+        <AddMobileNumberSheet
+          party={liveParty}
+          onClose={() => setShowMobileSheet(false)}
+          onPartyUpdated={(updated) => {
+            setParty(updated);
+            setTxs((prev) =>
+              prev.map((t) =>
+                t.partyId === updated.id ? { ...t, partyName: updated.fullLabel } : t
+              )
+            );
+          }}
+        />
       )}
 
       {proofUrl && (

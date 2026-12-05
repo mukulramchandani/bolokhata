@@ -425,6 +425,20 @@ export const UpsertPartyReqSchema = z.object({
     .optional(),
 });
 
+export const PatchPartyReqSchema = z.object({
+  partyType: z.enum(['CUSTOMER', 'SUPPLIER', 'BOTH']).optional(),
+  displayName: z.string().trim().min(1).max(80).optional(),
+  disambiguatorTag: z.string().trim().max(40).nullable().optional(),
+  phoneE164: IndianPhoneSchema.nullable().optional(),
+  preferredLocale: LocaleSchema.nullable().optional(),
+  gstin: z
+    .string()
+    .toUpperCase()
+    .regex(/^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z\d]Z[A-Z\d]$/)
+    .nullable()
+    .optional(),
+});
+
 export const CreateJobCardReqSchema = z.object({
   idempotencyKey: UlidSchema,
   partyId: UlidSchema.nullable().optional(),

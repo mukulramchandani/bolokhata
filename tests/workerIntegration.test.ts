@@ -714,4 +714,114 @@ describe('BoloKhata V1.0 End-to-End Edge Worker + D1 + R2 Integration', () => {
     expect(ttsApiRes.status).toBe(200);
     expect(ttsApiRes.json.data.spokenText).toBeTruthy();
   });
+
+  it('supports PATCH /api/parties/:id, duplicate-phone lookup/conflict guard, and walk-in bill linking', async () => {
+    const guest = await apiJson<{ shopId: string }>('/api/auth/guest', {
+      method: 'POST',
+      body: { turnstileToken: 'dev-pass-test', preferredLocale: 'hi-IN' },
+    });
+    const cookie = extractSessionCookie(guest.res);
+    const hash = await sha256Hex(getCanonicalDpdpNoticeString('hi-IN'));
+    await apiJson('/api/onboarding/consent', {
+      method: 'POST',
+      cookie,
+      body: {
+        noticeVersion: DPDP_NOTICE_VERSION,
+        noticeLocale: 'hi-IN',
+        noticeTextSha256: hash,
+        micEphemeralConsented: true,
+        cameraOcrConsented: true,
+        dataRightsAcknowledged: true,
+      },
+    });
+
+    // 1. Create Raju without mobile number, then add +919876543210 via PATCH /api/parties/:id
+    const rajuCreate = await apiJson<{ id: string; fullLabel: string; phoneE164: string | null }>(
+      '/api/parties',
+      {
+        method: 'POST',
+        cookie,
+        body: { partyType: 'CUSTOMER', displayName: 'Raju' },
+      }
+    );
+    expect(rajuCreate.status).toBe(200);
+    expect(rajuCreate.json.data.phoneE164).toBeNull();
+
+    const rajuPatch = await apiJson<{ id: string; fullLabel: string; phoneE164: string | null }>(
+      `/api/parties/${encodeURIComponent(rajuCreate.json.data.id)}`,
+      {
+        method: 'PATCH',
+        cookie,
+        body: { displayName: 'Raju Sharma', phoneE164: '+919876543210' },
+      }
+    );
+    expect(rajuPatch.status).toBe(200);
+    expect(rajuPatch.json.data.fullLabel).toBe('Raju Sharma');
+    expect(rajuPatch.json.data.phoneE164).toBe('+919876543210');
+
+    // 2. Duplicate mobile number check: another party cannot steal an existing number
+    const sureshCreate = await apiJson<{ id: string }>('/api/parties', {
+      method: 'POST',
+      cookie,
+      body: { partyType: 'CUSTOMER', displayName: 'Suresh' },
+    });
+    const dupPatch = await apiJson(`/api/parties/${encodeURIComponent(sureshCreate.json.data.id)}`, {
+      method: 'PATCH',
+      cookie,
+      body: { phoneE164: '+919876543210' },
+    });
+    expect(dupPatch.status).toBe(400);
+
+    // 3. Creating a party with existing mobile reuses Raju Sharma instead of creating a duplicate
+    const reuseCreate = await apiJson<{ id: string; fullLabel: string }>('/api/parties', {
+      method: 'POST',
+      cookie,
+      body: { partyType: 'CUSTOMER', displayName: 'Random Name', phoneE164: '+919876543210' },
+    });
+    expect(reuseCreate.status).toBe(200);
+    expect(reuseCreate.json.data.id).toBe(rajuCreate.json.data.id);
+    expect(reuseCreate.json.data.fullLabel).toBe('Raju Sharma');
+
+    // 4. Linking a walk-in Udhaar bill to Raju Sharma updates partyName + party receivable cleanly
+    const todayIst = getCurrentIstDate();
+    const walkInBill = await apiJson<{ id: string; partyId: string | null }>(
+      '/api/transactions',
+      {
+        method: 'POST',
+        cookie,
+        body: {
+          idempotencyKey: generateUlid(),
+          txType: 'SALE_BILL',
+          businessDateIst: todayIst,
+          partyId: null,
+          newPartyName: null,
+          items: [{ itemName: 'Tea', qtyMilli: 1000, unitLabel: 'cup', unitPricePaise: 15_000, gstRateBps: 0 }],
+          totalAmountPaise: 15_000,
+          paymentLegs: [{ paymentMode: 'UDHAAR', amountPaise: 15_000 }],
+          isGstInvoice: false,
+        },
+      }
+    );
+    expect(walkInBill.status).toBe(200);
+    expect(walkInBill.json.data.partyId).toBeNull();
+
+    const linkedTx = await apiJson<{ id: string; partyId: string | null; partyName: string | null }>(
+      `/api/transactions/${encodeURIComponent(walkInBill.json.data.id)}`,
+      {
+        method: 'PATCH',
+        cookie,
+        body: { partyId: rajuCreate.json.data.id },
+      }
+    );
+    expect(linkedTx.status).toBe(200);
+    expect(linkedTx.json.data.partyId).toBe(rajuCreate.json.data.id);
+    expect(linkedTx.json.data.partyName).toBe('Raju Sharma');
+
+    const partiesList = await apiJson<Array<{ id: string; receivablePaise: number }>>('/api/parties', {
+      cookie,
+    });
+    expect(
+      partiesList.json.data.find((p) => p.id === rajuCreate.json.data.id)?.receivablePaise
+    ).toBe(15_000);
+  });
 });

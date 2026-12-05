@@ -1,6 +1,6 @@
 // src/client/components/ledger/TransactionCard.tsx
 import React from 'react';
-import { MessageCircle, QrCode, Printer, Pencil, Image as ImageIcon } from 'lucide-react';
+import { MessageCircle, QrCode, Printer, Pencil, Image as ImageIcon, Phone } from 'lucide-react';
 import type { ShopProfileDto, TransactionCardDto } from '@shared/contracts';
 import { formatInr } from '@shared/currency';
 import { formatIstTimeLabel } from '@shared/istDate';
@@ -14,6 +14,7 @@ interface Props {
   shop: ShopProfileDto;
   partyPhoneE164?: string | null;
   onEditTx: (tx: TransactionCardDto) => void;
+  onAddMobile?: (tx: TransactionCardDto) => void;
   onViewProof?: (photoUrl: string) => void;
   undoRemainingMs?: number;
   undoTotalMs?: number;
@@ -26,6 +27,7 @@ export const TransactionCard: React.FC<Props> = ({
   shop,
   partyPhoneE164,
   onEditTx,
+  onAddMobile,
   onViewProof,
   undoRemainingMs,
   undoTotalMs,
@@ -33,6 +35,7 @@ export const TransactionCard: React.FC<Props> = ({
   onUndoTx,
 }) => {
   const { shareBridge, printBridge } = usePlatform();
+  const hasPhone = Boolean(partyPhoneE164 && partyPhoneE164.replace(/\D/g, '').length >= 10);
 
   const unpaidAmount = tx.udhaarBalancePaise > 0 ? tx.udhaarBalancePaise : tx.totalAmountPaise;
   const upiUri = shop.upiVpa
@@ -180,14 +183,25 @@ export const TransactionCard: React.FC<Props> = ({
               <span>Parchi</span>
             </button>
           )}
-          <button
-            type="button"
-            onClick={handleWhatsApp}
-            className="min-h-[38px] px-2.5 rounded-lg bg-[#E3F7ED] text-[#044B2D] text-xs font-bold flex items-center gap-1"
-          >
-            <MessageCircle className="w-3.5 h-3.5" />
-            <span>WhatsApp</span>
-          </button>
+          {hasPhone ? (
+            <button
+              type="button"
+              onClick={handleWhatsApp}
+              className="min-h-[38px] px-2.5 rounded-lg bg-[#E3F7ED] text-[#044B2D] text-xs font-bold flex items-center gap-1"
+            >
+              <MessageCircle className="w-3.5 h-3.5" />
+              <span>WhatsApp</span>
+            </button>
+          ) : onAddMobile ? (
+            <button
+              type="button"
+              onClick={() => onAddMobile(tx)}
+              className="min-h-[38px] px-2.5 rounded-lg bg-[#FFF4ED] border border-[#EA580C]/35 text-[#C2410C] text-xs font-bold flex items-center gap-1"
+            >
+              <Phone className="w-3.5 h-3.5" />
+              <span>+ Mobile No.</span>
+            </button>
+          ) : null}
           <button
             type="button"
             onClick={handleOpenQr}

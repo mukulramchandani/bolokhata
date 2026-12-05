@@ -24,7 +24,6 @@ export const JobCardsScreen: React.FC = () => {
   const [advanceInr, setAdvanceInr] = useState('');
   const [promisedDateIst, setPromisedDateIst] = useState('');
   const [intakePhoto, setIntakePhoto] = useState<File | null>(null);
-  const [busy, setBusy] = useState(false);
 
   const todayIst = getCurrentIstDate();
   const filtered = openJobCards.filter((j) => {
@@ -34,55 +33,90 @@ export const JobCardsScreen: React.FC = () => {
     return true;
   });
 
-  const handleCreateJob = async (e: React.FormEvent) => {
+  const handleCreateJob = (e: React.FormEvent) => {
     e.preventDefault();
     if (!customerName.trim() || !subject.trim() || !work.trim()) return;
-    setBusy(true);
-    try {
-      const cleanPhone = customerPhone.replace(/\D/g, '');
-      const meta = {
-        idempotencyKey: generateUlid(),
-        customerName: customerName.trim(),
-        customerPhoneE164: cleanPhone.length === 10 ? `+91${cleanPhone}` : null,
-        subjectDescription: subject.trim(),
-        workInstructions: work.trim(),
-        promisedDateIst: promisedDateIst || null,
-        initialEstimatePaise: rupeesToPaise(Number(estimateInr || 0)),
-        advancePaidPaise: rupeesToPaise(Number(advanceInr || 0)),
-        advancePaymentMode: Number(advanceInr || 0) > 0 ? 'CASH' : null,
-        businessDateIst: todayIst,
-      };
 
-      if (intakePhoto) {
-        const compressed = await cameraBridge.compressShopPhotoUnder300KB(intakePhoto);
+    const nowMs = Date.now();
+    const idempotencyKey = generateUlid(nowMs);
+    const cleanPhone = customerPhone.replace(/\D/g, '');
+    const meta = {
+      idempotencyKey,
+      customerName: customerName.trim(),
+      customerPhoneE164: cleanPhone.length === 10 ? `+91${cleanPhone}` : null,
+      subjectDescription: subject.trim(),
+      workInstructions: work.trim(),
+      promisedDateIst: promisedDateIst || null,
+      initialEstimatePaise: rupeesToPaise(Number(estimateInr || 0)),
+      advancePaidPaise: rupeesToPaise(Number(advanceInr || 0)),
+      advancePaymentMode: Number(advanceInr || 0) > 0 ? 'CASH' : null,
+      businessDateIst: todayIst,
+    };
+    const photoFile = intakePhoto;
+
+    const optimisticJob: JobCardDto = {
+      id: idempotencyKey,
+      jobCode: 'NEW',
+      partyId: '',
+      customerName: meta.customerName,
+      customerPhoneE164: meta.customerPhoneE164,
+      subjectDescription: meta.subjectDescription,
+      workInstructions: meta.workInstructions,
+      status: 'OPEN',
+      promisedDateIst: meta.promisedDateIst,
+      promisedLabel: null,
+      initialEstimatePaise: meta.initialEstimatePaise,
+      effectiveTotalPaise: meta.initialEstimatePaise,
+      advancePaidPaise: meta.advancePaidPaise,
+      balanceDuePaise: Math.max(0, meta.initialEstimatePaise - meta.advancePaidPaise),
+      intakePhotoUrl: null,
+      items: [],
+      updatedAtMs: nowMs,
+      createdAtMs: nowMs,
+    };
+
+    const snap = appStore.captureOptimisticSnapshot();
+    const activityId = `job:${idempotencyKey}`;
+    appStore.optimisticUpsertJobCard(optimisticJob);
+    appStore.beginLiveActivity(activityId, `${meta.customerName} ka job card ban raha hai...`);
+    setShowCreate(false);
+    setCustomerName('');
+    setCustomerPhone('');
+    setSubject('');
+    setWork('');
+    setEstimateInr('');
+    setAdvanceInr('');
+    setIntakePhoto(null);
+
+    const persist = async () => {
+      if (photoFile) {
+        const compressed = await cameraBridge.compressShopPhotoUnder300KB(photoFile);
         const fd = new FormData();
         fd.append('meta', JSON.stringify(meta));
         fd.append('intakeImage', compressed.blob, 'intake.webp');
-        await apiFetchJson('/api/job-cards', { method: 'POST', body: fd });
-      } else {
-        await apiFetchJson('/api/job-cards', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(meta),
-        });
+        return apiFetchJson<JobCardDto>('/api/job-cards', { method: 'POST', body: fd });
       }
+      return apiFetchJson<JobCardDto>('/api/job-cards', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(meta),
+      });
+    };
 
-      appStore.setState({ firstBillSavedOnce: true });
-      await fetchAndHydrateBootstrap((d) => localStore.hydrateFromBootstrap(d));
-      setShowCreate(false);
-      setCustomerName('');
-      setCustomerPhone('');
-      setSubject('');
-      setWork('');
-      setEstimateInr('');
-      setAdvanceInr('');
-      setIntakePhoto(null);
-      appStore.showToast('EMERALD', 'Job Card ban gaya!');
-    } catch (err) {
-      appStore.showToast('CRIMSON', err instanceof Error ? err.message : 'Job create failed');
-    } finally {
-      setBusy(false);
-    }
+    void persist()
+      .then((res) => {
+        appStore.optimisticUpsertJobCard(res.data, idempotencyKey);
+        appStore.finishLiveActivity(activityId, 'EMERALD', `${res.data.customerName} ka job card ban gaya!`);
+        void fetchAndHydrateBootstrap((d) => localStore.hydrateFromBootstrap(d)).catch(() => undefined);
+      })
+      .catch((err) => {
+        appStore.restoreOptimisticSnapshot(snap);
+        appStore.finishLiveActivity(
+          activityId,
+          'CRIMSON',
+          err instanceof Error ? err.message : 'Job create failed'
+        );
+      });
   };
 
   return (
@@ -279,10 +313,9 @@ export const JobCardsScreen: React.FC = () => {
             </div>
             <button
               type="submit"
-              disabled={busy}
               className="w-full min-h-[50px] rounded-xl bg-[#0A5C36] text-white font-bold text-base"
             >
-              {busy ? 'Creating...' : 'Job Card Banayein'}
+              Job Card Banayein
             </button>
           </form>
         </div>

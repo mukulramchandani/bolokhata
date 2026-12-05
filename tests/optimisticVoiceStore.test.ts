@@ -1,6 +1,6 @@
 // tests/optimisticVoiceStore.test.ts
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { BootstrapDto, TransactionCardDto, VoiceTurnResponseDto } from '@shared/contracts';
+import type { BootstrapDto, GallaSummaryDto, PartySummaryDto, TransactionCardDto, VoiceTurnResponseDto } from '@shared/contracts';
 import { getCurrentIstDate } from '@shared/istDate';
 import { appStore, fetchAndHydrateBootstrap } from '../src/client/state/appStore';
 import { transitionVoiceOrb } from '../src/client/state/voiceOrbMachine';
@@ -264,5 +264,127 @@ describe('Optimistic Parallel Voice Queue & Per-Card 10s Undo Store', () => {
     expect(quickTap).toMatchObject({ phase: 'LISTENING', mode: 'TAP_TOGGLE' });
     const reset = transitionVoiceOrb(quickTap, { type: 'DISMISS' });
     expect(reset).toEqual({ phase: 'IDLE' });
+  });
+
+  it('applies 0ms optimistic save/edit/delete Galla deltas and rolls back cleanly on failure', () => {
+    const t0 = Date.now();
+    const todayIst = getCurrentIstDate();
+    const initialGalla: GallaSummaryDto = {
+      businessDateIst: todayIst,
+      openingCashPaise: 100_000,
+      cashSalesInPaise: 0,
+      cashUdhaarCollectedPaise: 0,
+      cashJobAdvancesInPaise: 0,
+      cashExpensesOutPaise: 0,
+      cashSupplierPaidOutPaise: 0,
+      expectedClosingCashPaise: 100_000,
+      actualCountedCashPaise: null,
+      variancePaise: null,
+      reconciliationStatus: 'OPEN',
+      upiTotalInPaise: 0,
+      newUdhaarGivenPaise: 0,
+    };
+    const raju: PartySummaryDto = {
+      id: 'party-raju',
+      partyType: 'CUSTOMER',
+      displayName: 'Raju',
+      disambiguatorTag: null,
+      fullLabel: 'Raju',
+      normalizedName: 'raju',
+      phoneE164: null,
+      preferredLocale: 'hi-IN',
+      gstin: null,
+      receivablePaise: 0,
+      payablePaise: 0,
+      nextDueDateIst: null,
+      lastReminderSentAtMs: null,
+      lastActivityAtMs: t0,
+    };
+
+    appStore.setState({
+      todayGalla: initialGalla,
+      parties: [raju],
+      totalReceivablePaise: 0,
+    });
+
+    // 1. Optimistic Sale Bill: ₹300 total (₹200 Cash + ₹100 Udhaar)
+    const bill: TransactionCardDto = {
+      ...makeTx('tx-opt-1', 'Raju', 30_000, t0),
+      partyId: raju.id,
+      cashPaidPaise: 20_000,
+      upiPaidPaise: 0,
+      udhaarBalancePaise: 10_000,
+    };
+    appStore.optimisticUpsertTransaction(bill);
+
+    expect(appStore.getState().todayGalla?.cashSalesInPaise).toBe(20_000);
+    expect(appStore.getState().todayGalla?.expectedClosingCashPaise).toBe(120_000);
+    expect(appStore.getState().todayGalla?.newUdhaarGivenPaise).toBe(10_000);
+    expect(appStore.getState().parties[0]?.receivablePaise).toBe(10_000);
+    expect(appStore.getState().totalReceivablePaise).toBe(10_000);
+
+    // 2. Optimistic Edit: flip ₹200 Cash -> ₹200 UPI + keep ₹100 Udhaar
+    appStore.optimisticUpsertTransaction({
+      ...bill,
+      cashPaidPaise: 0,
+      upiPaidPaise: 20_000,
+      udhaarBalancePaise: 10_000,
+    });
+    expect(appStore.getState().todayGalla?.cashSalesInPaise).toBe(0);
+    expect(appStore.getState().todayGalla?.upiTotalInPaise).toBe(20_000);
+    expect(appStore.getState().todayGalla?.expectedClosingCashPaise).toBe(100_000);
+    expect(appStore.getState().totalReceivablePaise).toBe(10_000);
+
+    // 3. Optimistic "Hatao" Delete + Snapshot Rollback test
+    const beforeDelete = appStore.captureOptimisticSnapshot();
+    appStore.removeCommittedEntityLocally('TRANSACTION', bill.id);
+    expect(appStore.getState().todayTransactions).toHaveLength(0);
+    expect(appStore.getState().todayGalla?.upiTotalInPaise).toBe(0);
+    expect(appStore.getState().todayGalla?.newUdhaarGivenPaise).toBe(0);
+    expect(appStore.getState().totalReceivablePaise).toBe(0);
+
+    // Simulated server failure restores exact pre-delete state
+    appStore.restoreOptimisticSnapshot(beforeDelete);
+    expect(appStore.getState().todayTransactions).toHaveLength(1);
+    expect(appStore.getState().todayGalla?.upiTotalInPaise).toBe(20_000);
+    expect(appStore.getState().totalReceivablePaise).toBe(10_000);
+  });
+
+  it('links mobile numbers to transactions optimistically and updates LiveActivityBanner', () => {
+    const t0 = Date.now();
+    const walkInTx = makeTx('tx-walkin', 'Counter', 15_000, t0);
+    appStore.setState({ todayTransactions: [walkInTx], parties: [] });
+
+    const newParty: PartySummaryDto = {
+      id: 'party-mobile-1',
+      partyType: 'CUSTOMER',
+      displayName: 'Amit',
+      disambiguatorTag: 'Corner',
+      fullLabel: 'Amit (Corner)',
+      normalizedName: 'amit',
+      phoneE164: '+919876543210',
+      preferredLocale: 'hi-IN',
+      gstin: null,
+      receivablePaise: 0,
+      payablePaise: 0,
+      nextDueDateIst: null,
+      lastReminderSentAtMs: null,
+      lastActivityAtMs: t0,
+    };
+
+    appStore.beginLiveActivity('mob:tx-walkin', 'Mobile number save ho raha hai...');
+    expect(appStore.getState().liveActivities[0]?.status).toBe('PENDING');
+
+    appStore.optimisticUpsertParty(newParty, walkInTx.id);
+    expect(appStore.getState().parties.find((p) => p.id === newParty.id)?.phoneE164).toBe(
+      '+919876543210'
+    );
+    expect(appStore.getState().todayTransactions[0]?.partyId).toBe(newParty.id);
+    expect(appStore.getState().todayTransactions[0]?.partyName).toBe('Amit (Corner)');
+
+    appStore.finishLiveActivity('mob:tx-walkin', 'EMERALD', 'Mobile number save ho gaya.');
+    expect(appStore.getState().liveActivities[0]?.status).toBe('DONE');
+    appStore.dismissLiveActivity('mob:tx-walkin');
+    expect(appStore.getState().liveActivities).toHaveLength(0);
   });
 });

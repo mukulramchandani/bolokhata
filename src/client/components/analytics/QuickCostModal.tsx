@@ -45,10 +45,10 @@ export const QuickCostModal: React.FC<Props> = ({ target, onClose, onSaved }) =>
           ...(sellingPaise && sellingPaise > 0 ? { sellingUnitPricePaise: sellingPaise } : {}),
         }),
       });
-      await fetchAndHydrateBootstrap((d) => localStore.hydrateFromBootstrap(d)).catch(() => undefined);
       appStore.showToast('EMERALD', 'Bhav save — pichhle 7 din ka munafa update ho gaya!');
       onSaved();
       onClose();
+      void fetchAndHydrateBootstrap((d) => localStore.hydrateFromBootstrap(d)).catch(() => undefined);
     } catch (err) {
       appStore.showToast('CRIMSON', err instanceof Error ? err.message : 'Cost update failed');
     } finally {

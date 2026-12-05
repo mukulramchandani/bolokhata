@@ -61,28 +61,37 @@ export const InventoryScreen: React.FC = () => {
     }
   };
 
-  const handleMergeSkus = async (e: React.FormEvent) => {
+  const handleMergeSkus = (e: React.FormEvent) => {
     e.preventDefault();
     if (!mergeSourceId || !mergeTargetId || mergeSourceId === mergeTargetId) return;
-    setBusy(true);
-    try {
-      await apiFetchJson('/api/inventory/merge', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          sourceItemId: mergeSourceId,
-          targetItemId: mergeTargetId,
-          businessDateIst: getCurrentIstDate(),
-        }),
+    const srcId = mergeSourceId;
+    const tgtId = mergeTargetId;
+    const activityId = `merge:${srcId}:${tgtId}`;
+    setShowMerge(false);
+    setMergeSourceId('');
+    setMergeTargetId('');
+    appStore.beginLiveActivity(activityId, 'Duplicate items merge ho rahe hain...');
+
+    void apiFetchJson('/api/inventory/merge', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sourceItemId: srcId,
+        targetItemId: tgtId,
+        businessDateIst: getCurrentIstDate(),
+      }),
+    })
+      .then(() => {
+        appStore.finishLiveActivity(activityId, 'EMERALD', 'Duplicate items merge ho gaye!');
+        void fetchAndHydrateBootstrap((d) => localStore.hydrateFromBootstrap(d)).catch(() => undefined);
+      })
+      .catch((err) => {
+        appStore.finishLiveActivity(
+          activityId,
+          'CRIMSON',
+          err instanceof Error ? err.message : 'Merge failed'
+        );
       });
-      await fetchAndHydrateBootstrap((d) => localStore.hydrateFromBootstrap(d));
-      setShowMerge(false);
-      appStore.showToast('EMERALD', 'Duplicate items merge ho gaye!');
-    } catch (err) {
-      appStore.showToast('CRIMSON', err instanceof Error ? err.message : 'Merge failed');
-    } finally {
-      setBusy(false);
-    }
   };
 
   return (
@@ -295,10 +304,9 @@ export const InventoryScreen: React.FC = () => {
             </div>
             <button
               type="submit"
-              disabled={busy}
               className="w-full min-h-[48px] rounded-xl bg-[#0A5C36] text-white font-bold text-base"
             >
-              {busy ? 'Merging...' : 'Merge Karein'}
+              Merge Karein
             </button>
           </form>
         </div>

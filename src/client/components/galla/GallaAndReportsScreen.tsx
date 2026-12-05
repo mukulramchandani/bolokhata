@@ -1,7 +1,7 @@
 // src/client/components/galla/GallaAndReportsScreen.tsx
 import React, { useState } from 'react';
 import { Calculator, FileSpreadsheet, AlertTriangle, CheckCircle2, Plus, X, TrendingUp, Package } from 'lucide-react';
-import type { CaExportPackDto, GallaSummaryDto } from '@shared/contracts';
+import type { CaExportPackDto, ExpenseDto, GallaSummaryDto } from '@shared/contracts';
 import { formatInr, formatInrSigned, rupeesToPaise } from '@shared/currency';
 import { generateUlid } from '@shared/ulid';
 import { getCurrentIstDate } from '@shared/istDate';
@@ -55,34 +55,52 @@ export const GallaAndReportsScreen: React.FC = () => {
     }
   };
 
-  const handleCreateExpense = async (e: React.FormEvent) => {
+  const handleCreateExpense = (e: React.FormEvent) => {
     e.preventDefault();
     const amt = rupeesToPaise(Number(expAmountInr || 0));
-    if (!expDesc.trim() || amt <= 0) return;
-    setBusy(true);
-    try {
-      await apiFetchJson('/api/expenses', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          idempotencyKey: generateUlid(),
-          category: expCategory,
-          description: expDesc.trim(),
-          amountPaise: amt,
-          paymentMode: 'CASH',
-          businessDateIst: effectiveDate,
-        }),
+    const desc = expDesc.trim();
+    if (!desc || amt <= 0) return;
+
+    const nowMs = Date.now();
+    const idempotencyKey = generateUlid(nowMs);
+    const optimisticExp: ExpenseDto = {
+      id: idempotencyKey,
+      category: expCategory,
+      description: desc,
+      amountPaise: amt,
+      paymentMode: 'CASH',
+      businessDateIst: effectiveDate,
+      status: 'COMMITTED',
+      createdAtMs: nowMs,
+      undoExpiresAtMs: nowMs + 10_000,
+    };
+
+    const snap = appStore.captureOptimisticSnapshot();
+    appStore.optimisticAddExpense(optimisticExp);
+    setShowExpenseModal(false);
+    setExpDesc('');
+    setExpAmountInr('');
+    appStore.showToast('EMERALD', 'Kharcha save ho gaya — Galla update hua!');
+
+    void apiFetchJson<ExpenseDto>('/api/expenses', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        idempotencyKey,
+        category: expCategory,
+        description: desc,
+        amountPaise: amt,
+        paymentMode: 'CASH',
+        businessDateIst: effectiveDate,
+      }),
+    })
+      .then(() => {
+        void fetchAndHydrateBootstrap((d) => localStore.hydrateFromBootstrap(d)).catch(() => undefined);
+      })
+      .catch((err) => {
+        appStore.restoreOptimisticSnapshot(snap);
+        appStore.showToast('CRIMSON', err instanceof Error ? err.message : 'Expense failed');
       });
-      await fetchAndHydrateBootstrap((d) => localStore.hydrateFromBootstrap(d));
-      setShowExpenseModal(false);
-      setExpDesc('');
-      setExpAmountInr('');
-      appStore.showToast('EMERALD', 'Kharcha save ho gaya — Galla update hua!');
-    } catch (err) {
-      appStore.showToast('CRIMSON', err instanceof Error ? err.message : 'Expense failed');
-    } finally {
-      setBusy(false);
-    }
   };
 
   const handleCaExport = async (format: 'CSV' | 'XLSX' | 'PDF') => {

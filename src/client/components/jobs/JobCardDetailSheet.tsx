@@ -46,7 +46,7 @@ export const JobCardDetailSheet: React.FC<Props> = ({ job, onClose, onUpdated })
       onUpdated(res.data);
       setPartName('');
       setPartPriceInr('');
-      await fetchAndHydrateBootstrap((d) => localStore.hydrateFromBootstrap(d));
+      void fetchAndHydrateBootstrap((d) => localStore.hydrateFromBootstrap(d)).catch(() => undefined);
       appStore.showToast('EMERALD', 'Part / Mazdoori add ho gayi!');
     } catch (err) {
       appStore.showToast('CRIMSON', err instanceof Error ? err.message : 'Add item failed');
@@ -69,7 +69,7 @@ export const JobCardDetailSheet: React.FC<Props> = ({ job, onClose, onUpdated })
       });
       onUpdated(res.data.jobCard);
       setPickupMessage(res.data.whatsappMessage);
-      await fetchAndHydrateBootstrap((d) => localStore.hydrateFromBootstrap(d));
+      void fetchAndHydrateBootstrap((d) => localStore.hydrateFromBootstrap(d)).catch(() => undefined);
       appStore.showToast('EMERALD', 'Job READY mark ho gaya!');
     } catch (err) {
       appStore.showToast('CRIMSON', err instanceof Error ? err.message : 'Ready failed');
@@ -78,33 +78,35 @@ export const JobCardDetailSheet: React.FC<Props> = ({ job, onClose, onUpdated })
     }
   };
 
-  const handleSettle = async () => {
-    setBusy(true);
-    try {
-      const res = await apiFetchJson<{ jobCard: JobCardDto }>(
-        `/api/job-cards/${encodeURIComponent(job.id)}/settle`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            idempotencyKey: generateUlid(),
-            businessDateIst: getCurrentIstDate(),
-            paymentLegs:
-              job.balanceDuePaise > 0
-                ? [{ paymentMode: settleMode, amountPaise: job.balanceDuePaise }]
-                : [{ paymentMode: 'CASH', amountPaise: Math.max(100, job.effectiveTotalPaise) }],
-          }),
-        }
-      );
-      onUpdated(res.data.jobCard);
-      await fetchAndHydrateBootstrap((d) => localStore.hydrateFromBootstrap(d));
-      appStore.showToast('EMERALD', 'Bill clear aur Job deliver ho gaya!');
-      onClose();
-    } catch (err) {
-      appStore.showToast('CRIMSON', err instanceof Error ? err.message : 'Settle failed');
-    } finally {
-      setBusy(false);
-    }
+  const handleSettle = () => {
+    const snap = appStore.captureOptimisticSnapshot();
+    appStore.removeCommittedEntityLocally('JOB_CARD', job.id);
+    appStore.showToast('EMERALD', 'Bill clear aur Job deliver ho gaya!');
+    onClose();
+
+    void apiFetchJson<{ jobCard: JobCardDto }>(
+      `/api/job-cards/${encodeURIComponent(job.id)}/settle`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          idempotencyKey: generateUlid(),
+          businessDateIst: getCurrentIstDate(),
+          paymentLegs:
+            job.balanceDuePaise > 0
+              ? [{ paymentMode: settleMode, amountPaise: job.balanceDuePaise }]
+              : [{ paymentMode: 'CASH', amountPaise: Math.max(100, job.effectiveTotalPaise) }],
+        }),
+      }
+    )
+      .then((res) => {
+        onUpdated(res.data.jobCard);
+        void fetchAndHydrateBootstrap((d) => localStore.hydrateFromBootstrap(d)).catch(() => undefined);
+      })
+      .catch((err) => {
+        appStore.restoreOptimisticSnapshot(snap);
+        appStore.showToast('CRIMSON', err instanceof Error ? err.message : 'Settle failed');
+      });
   };
 
   return (

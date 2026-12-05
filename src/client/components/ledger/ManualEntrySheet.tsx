@@ -1,11 +1,12 @@
 // src/client/components/ledger/ManualEntrySheet.tsx
-import React, { useState } from 'react';
-import { X, Trash2 } from 'lucide-react';
-import type { TransactionCardDto } from '@shared/contracts';
+import React, { useMemo, useState } from 'react';
+import { X, Trash2, Phone, UserCheck } from 'lucide-react';
+import type { PartySummaryDto, TransactionCardDto } from '@shared/contracts';
 import { generateUlid } from '@shared/ulid';
 import { getCurrentIstDate } from '@shared/istDate';
 import { rupeesToPaise } from '@shared/currency';
 import { usePlatform } from '../../adapters/PlatformProvider';
+import { Earcons } from '../../adapters/media/earconsAndHaptics';
 import { apiFetchJson, appStore, fetchAndHydrateBootstrap, useAppState } from '../../state/appStore';
 
 interface Props {
@@ -23,6 +24,7 @@ export const ManualEntrySheet: React.FC<Props> = ({ editingTx, onClose }) => {
   const [partyId, setPartyId] = useState<string>(editingTx?.partyId ?? '');
   const [newPartyName, setNewPartyName] = useState('');
   const [newPartyTag, setNewPartyTag] = useState('');
+  const [newPartyPhoneDigits, setNewPartyPhoneDigits] = useState('');
   const [itemName, setItemName] = useState(editingTx?.itemsSummary ?? 'Counter Sale');
   const [cashInr, setCashInr] = useState(
     editingTx ? String(editingTx.cashPaidPaise / 100) : ''
@@ -34,7 +36,6 @@ export const ManualEntrySheet: React.FC<Props> = ({ editingTx, onClose }) => {
     editingTx ? String(editingTx.udhaarBalancePaise / 100) : ''
   );
   const [dueDateIst, setDueDateIst] = useState(editingTx?.dueDateIst ?? '');
-  const [busy, setBusy] = useState(false);
   const [errMsg, setErrMsg] = useState<string | null>(null);
 
   const cashP = rupeesToPaise(Number(cashInr || 0));
@@ -42,116 +43,289 @@ export const ManualEntrySheet: React.FC<Props> = ({ editingTx, onClose }) => {
   const udhaarP = rupeesToPaise(Number(udhaarInr || 0));
   const totalP = cashP + upiP + udhaarP;
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const phoneMatchedParty = useMemo(() => {
+    if (partyId || newPartyPhoneDigits.length !== 10) return null;
+    const e164 = `+91${newPartyPhoneDigits}`;
+    return parties.find((p) => p.phoneE164 === e164) ?? null;
+  }, [partyId, newPartyPhoneDigits, parties]);
+
+  const handleNewPhoneChange = (raw: string) => {
+    const clean = raw.replace(/\D/g, '').slice(0, 10);
+    setNewPartyPhoneDigits(clean);
+    if (clean.length === 10) {
+      const e164 = `+91${clean}`;
+      const match = parties.find((p) => p.phoneE164 === e164);
+      if (match) {
+        setPartyId(match.id);
+        setNewPartyName('');
+        setNewPartyTag('');
+      }
+    }
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (totalP <= 0) {
       setErrMsg('Kam se kam ek payment amount daalein');
       return;
     }
-    if (udhaarP > 0 && !partyId && !newPartyName.trim()) {
+    const cleanPhone = newPartyPhoneDigits.replace(/\D/g, '');
+    const phoneE164 = cleanPhone.length === 10 ? `+91${cleanPhone}` : null;
+    const resolvedMatchedParty =
+      (partyId ? parties.find((p) => p.id === partyId) : null) ?? phoneMatchedParty;
+
+    if (udhaarP > 0 && !resolvedMatchedParty && !newPartyName.trim()) {
       setErrMsg('Udhaar ke liye customer ka naam chunein ya likhein');
       return;
     }
 
-    const paymentLegs: Array<{ paymentMode: 'CASH' | 'UPI' | 'UDHAAR'; amountPaise: number; dueDateIst?: string | null }> = [];
+    const paymentLegs: Array<{
+      paymentMode: 'CASH' | 'UPI' | 'UDHAAR';
+      amountPaise: number;
+      dueDateIst?: string | null;
+    }> = [];
     if (cashP > 0) paymentLegs.push({ paymentMode: 'CASH', amountPaise: cashP });
     if (upiP > 0) paymentLegs.push({ paymentMode: 'UPI', amountPaise: upiP });
     if (udhaarP > 0) paymentLegs.push({ paymentMode: 'UDHAAR', amountPaise: udhaarP, dueDateIst: dueDateIst || null });
 
-    setBusy(true);
-    setErrMsg(null);
-    try {
-      if (editingTx) {
-        await apiFetchJson(`/api/transactions/${encodeURIComponent(editingTx.id)}`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            totalAmountPaise: totalP,
-            paymentLegs,
-            partyId: partyId || null,
-            dueDateIst: dueDateIst || null,
-          }),
-        });
-        appStore.showToast('EMERALD', 'Entry update ho gayi!');
-      } else {
-        const idempotencyKey = generateUlid();
-        const body = {
-          idempotencyKey,
-          txType,
-          businessDateIst: getCurrentIstDate(),
-          partyId: partyId || null,
-          newPartyName: !partyId && newPartyName.trim() ? newPartyName.trim() : null,
-          newPartyTag: !partyId && newPartyTag.trim() ? newPartyTag.trim() : null,
-          items:
-            txType === 'SALE_BILL'
-              ? [
-                  {
-                    itemName: itemName.trim() || 'Counter Sale',
-                    qtyMilli: 1000,
-                    unitLabel: 'pcs',
-                    unitPricePaise: totalP,
-                    gstRateBps: shop?.gstEnabled ? shop.defaultGstRateBps : 0,
-                  },
-                ]
-              : [],
+    const nowMs = Date.now();
+    const businessDateIst = editingTx?.businessDateIst ?? getCurrentIstDate(nowMs);
+    const snapshot = appStore.captureOptimisticSnapshot();
+    const activityId = editingTx ? `tx-patch:${editingTx.id}` : `tx-add:${nowMs}`;
+
+    if (editingTx) {
+      const targetParty = partyId ? parties.find((p) => p.id === partyId) ?? null : null;
+      const optimisticTx: TransactionCardDto = {
+        ...editingTx,
+        partyId: partyId || null,
+        partyName: partyId ? (targetParty?.fullLabel ?? editingTx.partyName) : null,
+        totalAmountPaise: totalP,
+        subtotalPaise: totalP,
+        cashPaidPaise: cashP,
+        upiPaidPaise: upiP,
+        udhaarBalancePaise: udhaarP,
+        dueDateIst: dueDateIst || null,
+      };
+
+      // Close modal immediately & reflect change on Home stream
+      Earcons.committed();
+      appStore.beginLiveActivity(activityId, 'Bill update ho raha hai...');
+      appStore.optimisticUpsertTransaction(optimisticTx);
+      onClose();
+
+      void apiFetchJson<TransactionCardDto>(`/api/transactions/${encodeURIComponent(editingTx.id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
           totalAmountPaise: totalP,
           paymentLegs,
-          isGstInvoice: Boolean(shop?.gstEnabled),
-        };
+          partyId: partyId || null,
+          dueDateIst: dueDateIst || null,
+        }),
+      })
+        .then(async (res) => {
+          appStore.optimisticUpsertTransaction(res.data);
+          await localStore.upsertTransaction(res.data);
+          appStore.finishLiveActivity(activityId, 'EMERALD', 'Entry update ho gayi!');
+          void fetchAndHydrateBootstrap((d) => localStore.hydrateFromBootstrap(d)).catch(() => undefined);
+        })
+        .catch((err) => {
+          appStore.restoreOptimisticSnapshot(snapshot);
+          appStore.finishLiveActivity(
+            activityId,
+            'CRIMSON',
+            err instanceof Error ? err.message : 'Update nahi ho paya — purana bill wapas rakha gaya'
+          );
+        });
+      return;
+    }
 
-        if (!isOnline && shop) {
+    // New manual transaction -> apply optimistically and close sheet with 0ms wait
+    const idempotencyKey = generateUlid(nowMs);
+    const tempTxId = generateUlid(nowMs + 1);
+    const createdPartyName = newPartyName.trim() || (phoneE164 ? `Customer ${cleanPhone.slice(-4)}` : '');
+    const createdFullLabel = newPartyTag.trim()
+      ? `${createdPartyName} (${newPartyTag.trim()})`
+      : createdPartyName;
+
+    const summaryText =
+      txType === 'SALE_BILL'
+        ? itemName.trim() || 'Counter Sale'
+        : txType === 'UDHAAR_GIVEN'
+          ? 'Udhaar Entry'
+          : 'Udhaar Jama';
+
+    const optimisticNewTx: TransactionCardDto = {
+      id: tempTxId,
+      txType,
+      invoiceNumber: null,
+      partyId: resolvedMatchedParty?.id ?? null,
+      partyName: resolvedMatchedParty?.fullLabel ?? (createdFullLabel || null),
+      sourceChannel: 'MANUAL',
+      businessDateIst,
+      isGstInvoice: Boolean(shop?.gstEnabled),
+      subtotalPaise: totalP,
+      cgstPaise: 0,
+      sgstPaise: 0,
+      igstPaise: 0,
+      totalAmountPaise: totalP,
+      cashPaidPaise: cashP,
+      upiPaidPaise: upiP,
+      advanceAdjustedPaise: 0,
+      udhaarBalancePaise: udhaarP,
+      dueDateIst: dueDateIst || null,
+      proofPhotoUrl: null,
+      itemsSummary: summaryText,
+      status: 'COMMITTED',
+      undoExpiresAtMs: nowMs + 10_000,
+      createdAtMs: nowMs,
+    };
+
+    const body = {
+      idempotencyKey,
+      txType,
+      businessDateIst,
+      partyId: resolvedMatchedParty?.id ?? null,
+      newPartyName: !resolvedMatchedParty && createdPartyName ? createdPartyName : null,
+      newPartyTag: !resolvedMatchedParty && newPartyTag.trim() ? newPartyTag.trim() : null,
+      items:
+        txType === 'SALE_BILL'
+          ? [
+              {
+                itemName: itemName.trim() || 'Counter Sale',
+                qtyMilli: 1000,
+                unitLabel: 'pcs',
+                unitPricePaise: totalP,
+                gstRateBps: shop?.gstEnabled ? shop.defaultGstRateBps : 0,
+              },
+            ]
+          : [],
+      totalAmountPaise: totalP,
+      paymentLegs,
+      isGstInvoice: Boolean(shop?.gstEnabled),
+    };
+
+    if (!isOnline && shop) {
+      Earcons.offlineQueued();
+      appStore.optimisticUpsertTransaction(optimisticNewTx);
+      appStore.finishLiveActivity(activityId, 'AMBER', 'Offline save — network aate hi sync hoga');
+      onClose();
+      void syncCoordinator.enqueueAndTryFlush({
+        idempotencyKey,
+        shopId: shop.id,
+        opType: 'MANUAL_TRANSACTION',
+        businessDateIst,
+        createdAtMs: nowMs,
+        jsonPayload: body,
+        optimisticLabel: `Manual ${txType} ₹${Math.round(totalP / 100)}`,
+        status: 'PENDING',
+        retryCount: 0,
+        nextRetryAtMs: nowMs,
+      });
+      return;
+    }
+
+    Earcons.committed();
+    appStore.beginLiveActivity(activityId, `Bill (₹${Math.round(totalP / 100)}) save ho raha hai...`);
+    appStore.optimisticUpsertTransaction(optimisticNewTx);
+    onClose();
+
+    void (async () => {
+      try {
+        // If phone was provided for a brand-new party, create/reuse party cleanly with phone first
+        let finalBody = body;
+        if (!resolvedMatchedParty && phoneE164) {
+          const pRes = await apiFetchJson<PartySummaryDto>('/api/parties', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              partyType: 'CUSTOMER',
+              displayName: createdPartyName || `Customer ${cleanPhone.slice(-4)}`,
+              disambiguatorTag: newPartyTag.trim() || null,
+              phoneE164,
+            }),
+          });
+          appStore.optimisticUpsertParty(pRes.data, tempTxId);
+          finalBody = {
+            ...body,
+            partyId: pRes.data.id,
+            newPartyName: null,
+            newPartyTag: null,
+          };
+        }
+
+        const txRes = await apiFetchJson<TransactionCardDto>('/api/transactions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(finalBody),
+        });
+        appStore.optimisticUpsertTransaction(txRes.data, tempTxId);
+        await localStore.upsertTransaction(txRes.data);
+        appStore.finishLiveActivity(
+          activityId,
+          'EMERALD',
+          `${txRes.data.partyName || 'Bill'} • ₹${Math.round(totalP / 100)} save hua`
+        );
+        void fetchAndHydrateBootstrap((d) => localStore.hydrateFromBootstrap(d)).catch(() => undefined);
+      } catch (err) {
+        const status = (err as { status?: number }).status;
+        if ((!status || status >= 500) && shop) {
           await syncCoordinator.enqueueAndTryFlush({
             idempotencyKey,
             shopId: shop.id,
             opType: 'MANUAL_TRANSACTION',
-            businessDateIst: body.businessDateIst,
-            createdAtMs: Date.now(),
+            businessDateIst,
+            createdAtMs: nowMs,
             jsonPayload: body,
-            optimisticLabel: `Manual ${txType} ₹${totalP / 100}`,
+            optimisticLabel: `Manual ${txType} ₹${Math.round(totalP / 100)}`,
             status: 'PENDING',
             retryCount: 0,
-            nextRetryAtMs: Date.now(),
+            nextRetryAtMs: Date.now() + 2000,
           });
-          appStore.showToast('AMBER', 'Offline save ho gaya — network aate hi sync hoga.');
-          onClose();
-          return;
+          appStore.finishLiveActivity(activityId, 'AMBER', 'Offline queue mein surakshit hai');
+        } else {
+          appStore.restoreOptimisticSnapshot(snapshot);
+          appStore.finishLiveActivity(
+            activityId,
+            'CRIMSON',
+            err instanceof Error ? err.message : 'Bill save nahi ho paya'
+          );
         }
-
-        await apiFetchJson('/api/transactions', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body),
-        });
-        appStore.setState({ firstBillSavedOnce: true });
-        appStore.showToast('EMERALD', 'Bill save ho gaya!');
       }
-
-      await fetchAndHydrateBootstrap((d) => localStore.hydrateFromBootstrap(d));
-      onClose();
-    } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : 'Save error');
-    } finally {
-      setBusy(false);
-    }
+    })();
   };
 
-  const handleVoidUndo = async () => {
+  const handleVoidUndo = () => {
     if (!editingTx) return;
-    setBusy(true);
-    try {
-      await apiFetchJson(`/api/transactions/${encodeURIComponent(editingTx.id)}/undo`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ forceWindowOverride: true, reason: 'manual_edit_void' }),
+    Earcons.undoTapped();
+    const snapshot = appStore.captureOptimisticSnapshot();
+    const activityId = `delete:${editingTx.id}`;
+
+    // Optimistically remove card and close modal with 0ms delay
+    appStore.beginLiveActivity(
+      activityId,
+      `${editingTx.partyName || 'Bill'} hataya ja raha hai...`
+    );
+    appStore.removeCommittedEntityLocally('TRANSACTION', editingTx.id);
+    onClose();
+
+    void apiFetchJson(`/api/transactions/${encodeURIComponent(editingTx.id)}/undo`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ forceWindowOverride: true, reason: 'manual_edit_void' }),
+    })
+      .then(() => {
+        appStore.finishLiveActivity(activityId, 'AMBER', 'Bill hata diya gaya.');
+        void fetchAndHydrateBootstrap((d) => localStore.hydrateFromBootstrap(d)).catch(() => undefined);
+      })
+      .catch((err) => {
+        appStore.restoreOptimisticSnapshot(snapshot);
+        appStore.finishLiveActivity(
+          activityId,
+          'CRIMSON',
+          err instanceof Error ? err.message : 'Bill hataya nahi ja saka — wapas rakha gaya'
+        );
       });
-      await fetchAndHydrateBootstrap((d) => localStore.hydrateFromBootstrap(d));
-      appStore.showToast('AMBER', 'Bill reverse kar diya gaya.');
-      onClose();
-    } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : 'Undo error');
-    } finally {
-      setBusy(false);
-    }
   };
 
   return (
@@ -204,28 +378,48 @@ export const ManualEntrySheet: React.FC<Props> = ({ editingTx, onClose }) => {
               <option value="">-- Naya / Walk-in Customer --</option>
               {parties.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.fullLabel}
+                  {p.fullLabel} {p.phoneE164 ? `(${p.phoneE164})` : ''}
                 </option>
               ))}
             </select>
           </div>
 
-          {!partyId && (
-            <div className="grid grid-cols-2 gap-2">
-              <input
-                type="text"
-                value={newPartyName}
-                onChange={(e) => setNewPartyName(e.target.value)}
-                placeholder="Customer Naam"
-                className="px-3 py-2.5 rounded-xl border border-[#C9C4B8] text-sm"
-              />
-              <input
-                type="text"
-                value={newPartyTag}
-                onChange={(e) => setNewPartyTag(e.target.value)}
-                placeholder="Tag (e.g. Plumber)"
-                className="px-3 py-2.5 rounded-xl border border-[#C9C4B8] text-sm"
-              />
+          {!partyId && !editingTx && (
+            <div className="space-y-2 p-2.5 rounded-xl bg-[#FAF8F4] border border-[#E6E1D5]">
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="text"
+                  value={newPartyName}
+                  onChange={(e) => setNewPartyName(e.target.value)}
+                  placeholder="Customer Naam"
+                  className="px-3 py-2 rounded-xl border border-[#C9C4B8] bg-white text-sm"
+                />
+                <input
+                  type="text"
+                  value={newPartyTag}
+                  onChange={(e) => setNewPartyTag(e.target.value)}
+                  placeholder="Tag (e.g. Plumber)"
+                  className="px-3 py-2 rounded-xl border border-[#C9C4B8] bg-white text-sm"
+                />
+              </div>
+              <div className="relative">
+                <Phone className="w-4 h-4 text-[#3D474D] absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="tel"
+                  inputMode="numeric"
+                  maxLength={10}
+                  value={newPartyPhoneDigits}
+                  onChange={(e) => handleNewPhoneChange(e.target.value)}
+                  placeholder="10-digit Mobile No. (Optional — WhatsApp ke liye)"
+                  className="w-full pl-9 pr-3 py-2 rounded-xl border border-[#C9C4B8] bg-white text-sm tabular-inr"
+                />
+              </div>
+              {phoneMatchedParty && (
+                <div className="text-xs font-bold text-[#044B2D] flex items-center gap-1">
+                  <UserCheck className="w-3.5 h-3.5" />
+                  <span>Pehle se saved: {phoneMatchedParty.fullLabel}</span>
+                </div>
+              )}
             </div>
           )}
 
@@ -308,8 +502,7 @@ export const ManualEntrySheet: React.FC<Props> = ({ editingTx, onClose }) => {
             {editingTx && (
               <button
                 type="button"
-                disabled={busy}
-                onClick={() => void handleVoidUndo()}
+                onClick={handleVoidUndo}
                 className="min-h-[48px] px-3.5 rounded-xl bg-[#FEECEC] text-[#7F1D1D] font-bold text-sm flex items-center gap-1"
               >
                 <Trash2 className="w-4 h-4" />
@@ -318,10 +511,9 @@ export const ManualEntrySheet: React.FC<Props> = ({ editingTx, onClose }) => {
             )}
             <button
               type="submit"
-              disabled={busy}
               className="flex-1 min-h-[50px] rounded-xl bg-[#0A5C36] text-white font-bold text-base"
             >
-              {busy ? 'Saving...' : `Save Karein (₹${(totalP / 100).toFixed(0)})`}
+              Save Karein (₹{(totalP / 100).toFixed(0)})
             </button>
           </div>
         </form>

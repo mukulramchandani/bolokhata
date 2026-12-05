@@ -9,7 +9,9 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
 }
 
-export const DeferredPwaInstallBanner: React.FC = () => {
+export const DeferredPwaInstallBanner: React.FC<{ allowWithoutFirstBill?: boolean }> = ({
+  allowWithoutFirstBill = false,
+}) => {
   const { firstBillSavedOnce } = useAppState();
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [dismissed, setDismissed] = useState(false);
@@ -33,7 +35,7 @@ export const DeferredPwaInstallBanner: React.FC = () => {
     return () => window.removeEventListener('beforeinstallprompt', handler);
   }, []);
 
-  if (isStandalone || dismissed || !firstBillSavedOnce) return null;
+  if (isStandalone || dismissed || (!allowWithoutFirstBill && !firstBillSavedOnce)) return null;
   if (!deferredPrompt && !isIosSafari) return null;
 
   const handleInstallAndroid = async () => {
@@ -48,7 +50,7 @@ export const DeferredPwaInstallBanner: React.FC = () => {
   };
 
   return (
-    <div className="mx-3 mt-2 p-3 rounded-[14px] bg-[#E3F7ED] border border-[#066E43]/40 text-[#044B2D] shadow-sm flex items-start justify-between gap-2">
+    <div className="p-3 rounded-[14px] bg-[#E3F7ED] border border-[#066E43]/40 text-[#044B2D] shadow-sm flex items-start justify-between gap-2">
       <div className="flex items-start gap-2.5">
         <BoloKhataLogo size={32} className="mt-0.5" />
         <div className="space-y-1 text-sm">

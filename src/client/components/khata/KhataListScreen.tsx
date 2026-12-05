@@ -1,7 +1,9 @@
 // src/client/components/khata/KhataListScreen.tsx
 import React, { useState } from 'react';
-import { Search, Plus, UserCheck, Clock, X } from 'lucide-react';
+import { Search, Plus, UserCheck, Clock, X, Phone } from 'lucide-react';
+import type { PartySummaryDto } from '@shared/contracts';
 import { formatInr } from '@shared/currency';
+import { generateUlid } from '@shared/ulid';
 import { getCurrentIstDate, formatIstDateDisplay } from '@shared/istDate';
 import { usePlatform } from '../../adapters/PlatformProvider';
 import { apiFetchJson, appStore, fetchAndHydrateBootstrap, useAppState } from '../../state/appStore';
@@ -20,7 +22,6 @@ export const KhataListScreen: React.FC<Props> = ({ onSelectParty }) => {
   const [tag, setTag] = useState('');
   const [phoneDigits, setPhoneDigits] = useState('');
   const [partyType, setPartyType] = useState<'CUSTOMER' | 'SUPPLIER'>('CUSTOMER');
-  const [busy, setBusy] = useState(false);
 
   const todayIst = getCurrentIstDate();
   const filtered = parties.filter((p) => {
@@ -38,33 +39,72 @@ export const KhataListScreen: React.FC<Props> = ({ onSelectParty }) => {
     return true;
   });
 
-  const handleCreateParty = async (e: React.FormEvent) => {
+  const cleanNewDigits = phoneDigits.replace(/\D/g, '').slice(0, 10);
+  const matchedExistingByPhone =
+    cleanNewDigits.length === 10
+      ? parties.find((p) => p.phoneE164 === `+91${cleanNewDigits}`) ?? null
+      : null;
+
+  const handleCreateParty = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!displayName.trim()) return;
-    setBusy(true);
-    try {
-      const cleanPhone = phoneDigits.replace(/\D/g, '');
-      await apiFetchJson('/api/parties', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          partyType,
-          displayName: displayName.trim(),
-          disambiguatorTag: tag.trim() || null,
-          phoneE164: cleanPhone.length === 10 ? `+91${cleanPhone}` : null,
-        }),
-      });
-      await fetchAndHydrateBootstrap((d) => localStore.hydrateFromBootstrap(d));
+    if (!displayName.trim() && !matchedExistingByPhone) return;
+
+    if (matchedExistingByPhone) {
       setShowAdd(false);
-      setDisplayName('');
-      setTag('');
-      setPhoneDigits('');
-      appStore.showToast('EMERALD', 'Party add ho gayi!');
-    } catch (err) {
-      appStore.showToast('CRIMSON', err instanceof Error ? err.message : 'Party error');
-    } finally {
-      setBusy(false);
+      onSelectParty(matchedExistingByPhone.id);
+      appStore.showToast('EMERALD', `${matchedExistingByPhone.fullLabel} khol diya gaya.`);
+      return;
     }
+
+    const nowMs = Date.now();
+    const cleanName = displayName.trim();
+    const cleanTag = tag.trim() || null;
+    const phoneE164 = cleanNewDigits.length === 10 ? `+91${cleanNewDigits}` : null;
+    const tempId = generateUlid(nowMs);
+    const optimisticParty: PartySummaryDto = {
+      id: tempId,
+      partyType,
+      displayName: cleanName,
+      disambiguatorTag: cleanTag,
+      fullLabel: cleanTag ? `${cleanName} (${cleanTag})` : cleanName,
+      normalizedName: cleanName.toLowerCase(),
+      phoneE164,
+      preferredLocale: 'hi-IN',
+      gstin: null,
+      receivablePaise: 0,
+      payablePaise: 0,
+      nextDueDateIst: null,
+      lastReminderSentAtMs: null,
+      lastActivityAtMs: nowMs,
+    };
+
+    const snap = appStore.captureOptimisticSnapshot();
+    appStore.optimisticUpsertParty(optimisticParty);
+    setShowAdd(false);
+    setDisplayName('');
+    setTag('');
+    setPhoneDigits('');
+    appStore.showToast('EMERALD', `${optimisticParty.fullLabel} add ho gayi!`);
+
+    void apiFetchJson<PartySummaryDto>('/api/parties', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        partyType,
+        displayName: cleanName,
+        disambiguatorTag: cleanTag,
+        phoneE164,
+      }),
+    })
+      .then(async (res) => {
+        appStore.optimisticUpsertParty(res.data, undefined, tempId);
+        await localStore.upsertParty(res.data);
+        void fetchAndHydrateBootstrap((d) => localStore.hydrateFromBootstrap(d)).catch(() => undefined);
+      })
+      .catch((err) => {
+        appStore.restoreOptimisticSnapshot(snap);
+        appStore.showToast('CRIMSON', err instanceof Error ? err.message : 'Party error');
+      });
   };
 
   return (
@@ -218,19 +258,37 @@ export const KhataListScreen: React.FC<Props> = ({ onSelectParty }) => {
               placeholder="Pehchaan Tag (e.g. Plumber / Indiranagar)"
               className="w-full px-3 py-2.5 rounded-xl border border-[#C9C4B8] text-sm"
             />
-            <input
-              type="tel"
-              value={phoneDigits}
-              onChange={(e) => setPhoneDigits(e.target.value.replace(/\D/g, '').slice(0, 10))}
-              placeholder="10-digit WhatsApp Number (Optional)"
-              className="w-full px-3 py-2.5 rounded-xl border border-[#C9C4B8] text-sm tabular-inr"
-            />
+            <div className="relative">
+              <Phone className="w-4 h-4 text-[#3D474D] absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="tel"
+                inputMode="numeric"
+                value={phoneDigits}
+                onChange={(e) => setPhoneDigits(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                placeholder="10-digit WhatsApp Number (Optional)"
+                className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-[#C9C4B8] text-sm tabular-inr"
+              />
+            </div>
+            {matchedExistingByPhone && (
+              <div className="p-2.5 rounded-xl bg-[#E3F7ED] border border-[#066E43]/30 text-xs font-bold text-[#044B2D] flex items-center justify-between gap-2">
+                <span>Pehle se saved: {matchedExistingByPhone.fullLabel}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowAdd(false);
+                    onSelectParty(matchedExistingByPhone.id);
+                  }}
+                  className="px-2 py-1 rounded-lg bg-[#0A5C36] text-white"
+                >
+                  Kholein
+                </button>
+              </div>
+            )}
             <button
               type="submit"
-              disabled={busy}
               className="w-full min-h-[48px] rounded-xl bg-[#0A5C36] text-white font-bold text-base"
             >
-              {busy ? 'Saving...' : 'Party Save Karein'}
+              {matchedExistingByPhone ? `${matchedExistingByPhone.fullLabel} Kholein` : 'Party Save Karein'}
             </button>
           </form>
         </div>

@@ -11,6 +11,7 @@ import { buildUpiUri } from '@shared/whatsappTemplates';
 import { usePlatform } from '../../adapters/PlatformProvider';
 import { apiFetchJson, appStore, fetchAndHydrateBootstrap, useAppState } from '../../state/appStore';
 import { TurnstileWidget } from '../onboarding/TurnstileWidget';
+import { DeferredPwaInstallBanner } from '../onboarding/DeferredPwaInstallBanner';
 
 export const SettingsPrivacyScreen: React.FC = () => {
   const { localStore, printBridge } = usePlatform();
@@ -419,6 +420,8 @@ export const SettingsPrivacyScreen: React.FC = () => {
           <span>Log Out</span>
         </button>
       </section>
+
+      <DeferredPwaInstallBanner allowWithoutFirstBill />
     </div>
   );
 };
