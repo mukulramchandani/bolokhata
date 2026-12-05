@@ -12,6 +12,7 @@ import type {
 } from '@shared/contracts';
 import { computeIndicPhoneticCode, normalizeLookupKey, resolveInventorySku, type InventoryCandidate } from './guardrails';
 import { commitTransaction, findOrCreateParty } from './ledgerService';
+import { build7DayCostBackfillStatements, buildSkuMergeAnalyticsStatements } from './analyticsRollupService';
 
 interface InvRow {
   id: string;
@@ -431,6 +432,7 @@ export async function approveStockInStaging(params: {
 
   const nowMs = Date.now();
   const { items: existingItems } = await listInventoryAndStaging({ db: params.db, shopId: params.shop.id });
+  const prevCostById = new Map(existingItems.map((it) => [it.id, it.lastPurchasePricePaise]));
   const invCandidates: InventoryCandidate[] = existingItems.map((it) => ({
     id: it.id,
     canonicalName: it.canonicalName,
@@ -452,6 +454,7 @@ export async function approveStockInStaging(params: {
     if (matched) {
       const nextQty = matched.currentQtyMilli + line.qtyMilli;
       matched.currentQtyMilli = nextQty;
+      const prevCost = prevCostById.get(matched.id) ?? 0;
       statements.push(
         params.db
           .prepare(
@@ -460,6 +463,7 @@ export async function approveStockInStaging(params: {
                  current_qty_milli = current_qty_milli + ?1,
                  last_purchase_price_paise = ?2,
                  selling_price_paise = CASE WHEN ?3 > 0 THEN ?3 ELSE selling_price_paise END,
+                 preferred_supplier_party_id = COALESCE(?7, preferred_supplier_party_id),
                  usage_frequency = usage_frequency + 1,
                  updated_at_ms = ?4
              WHERE shop_id = ?5 AND id = ?6`
@@ -470,9 +474,22 @@ export async function approveStockInStaging(params: {
             line.sellingUnitPricePaise ?? 0,
             nowMs,
             params.shop.id,
-            matched.id
+            matched.id,
+            supplierId ?? null
           )
       );
+      if (prevCost <= 0 && line.purchaseUnitPricePaise > 0) {
+        prevCostById.set(matched.id, line.purchaseUnitPricePaise);
+        const backfillStmts = await build7DayCostBackfillStatements({
+          db: params.db,
+          shopId: params.shop.id,
+          inventoryItemId: matched.id,
+          purchaseUnitPricePaise: line.purchaseUnitPricePaise,
+          referenceDateIst: params.businessDateIst,
+          nowMs,
+        });
+        statements.push(...backfillStmts);
+      }
       statements.push(
         params.db
           .prepare(
@@ -504,9 +521,9 @@ export async function approveStockInStaging(params: {
               id, shop_id, canonical_name, normalized_key, phonetic_code, aliases_json,
               unit_label, selling_price_paise, last_purchase_price_paise, mrp_paise,
               gst_rate_bps, track_quantity, current_qty_milli, low_stock_threshold_milli,
-              shelf_photo_r2_key, usage_frequency, merged_into_item_id, is_archived,
+              shelf_photo_r2_key, preferred_supplier_party_id, usage_frequency, merged_into_item_id, is_archived,
               created_at_ms, updated_at_ms
-            ) VALUES (?1, ?2, ?3, ?4, ?5, '[]', ?6, ?7, ?8, NULL, 0, 1, ?9, 3000, NULL, 1, NULL, 0, ?10, ?10)`
+            ) VALUES (?1, ?2, ?3, ?4, ?5, '[]', ?6, ?7, ?8, NULL, 0, 1, ?9, 3000, NULL, ?11, 1, NULL, 0, ?10, ?10)`
           )
           .bind(
             newId,
@@ -518,7 +535,8 @@ export async function approveStockInStaging(params: {
             line.sellingUnitPricePaise ?? Math.round(line.purchaseUnitPricePaise * 1.15),
             line.purchaseUnitPricePaise,
             line.qtyMilli,
-            nowMs
+            nowMs,
+            supplierId ?? null
           )
       );
       statements.push(
@@ -624,7 +642,8 @@ export async function mergeInventorySkus(params: {
   const [src, tgt] = await Promise.all([
     params.db
       .prepare(
-        `SELECT id, canonical_name, aliases_json, current_qty_milli, track_quantity, usage_frequency
+        `SELECT id, canonical_name, aliases_json, current_qty_milli, track_quantity, usage_frequency,
+                last_purchase_price_paise, last_sold_at_ms, last_sold_date_ist, preferred_supplier_party_id
          FROM inventory_items WHERE shop_id = ?1 AND id = ?2 AND is_archived = 0`
       )
       .bind(params.shopId, params.sourceItemId)
@@ -635,10 +654,15 @@ export async function mergeInventorySkus(params: {
         current_qty_milli: number;
         track_quantity: number;
         usage_frequency: number;
+        last_purchase_price_paise: number;
+        last_sold_at_ms: number | null;
+        last_sold_date_ist: string | null;
+        preferred_supplier_party_id: string | null;
       }>(),
     params.db
       .prepare(
-        `SELECT id, canonical_name, aliases_json, current_qty_milli, track_quantity, usage_frequency
+        `SELECT id, canonical_name, aliases_json, current_qty_milli, track_quantity, usage_frequency,
+                last_purchase_price_paise, last_sold_at_ms, last_sold_date_ist, preferred_supplier_party_id
          FROM inventory_items WHERE shop_id = ?1 AND id = ?2 AND is_archived = 0`
       )
       .bind(params.shopId, params.targetItemId)
@@ -649,6 +673,10 @@ export async function mergeInventorySkus(params: {
         current_qty_milli: number;
         track_quantity: number;
         usage_frequency: number;
+        last_purchase_price_paise: number;
+        last_sold_at_ms: number | null;
+        last_sold_date_ist: string | null;
+        preferred_supplier_party_id: string | null;
       }>(),
   ]);
 
@@ -660,6 +688,24 @@ export async function mergeInventorySkus(params: {
   const mergedAliases = Array.from(new Set([...tgtAliases, src.canonical_name, ...srcAliases])).slice(0, 30);
   const nextQty = tgt.current_qty_milli + src.current_qty_milli;
   const nextTrack = tgt.track_quantity === 1 || src.track_quantity === 1 ? 1 : 0;
+  const nextLastSoldMs =
+    (src.last_sold_at_ms ?? 0) > (tgt.last_sold_at_ms ?? 0) ? src.last_sold_at_ms : tgt.last_sold_at_ms;
+  const nextLastSoldDate =
+    (src.last_sold_at_ms ?? 0) > (tgt.last_sold_at_ms ?? 0)
+      ? src.last_sold_date_ist
+      : tgt.last_sold_date_ist;
+  const nextSupplierId = tgt.preferred_supplier_party_id ?? src.preferred_supplier_party_id;
+  const nextPurchasePrice =
+    tgt.last_purchase_price_paise > 0 ? tgt.last_purchase_price_paise : src.last_purchase_price_paise;
+
+  const mergeAnalyticsStmts = await buildSkuMergeAnalyticsStatements({
+    db: params.db,
+    shopId: params.shopId,
+    sourceItemId: src.id,
+    targetItemId: tgt.id,
+    targetDisplayName: tgt.canonical_name,
+    nowMs,
+  });
 
   await params.db.batch([
     params.db
@@ -669,10 +715,26 @@ export async function mergeInventorySkus(params: {
              current_qty_milli = ?2,
              track_quantity = ?3,
              usage_frequency = usage_frequency + ?4,
+             last_purchase_price_paise = ?8,
+             last_sold_at_ms = ?9,
+             last_sold_date_ist = ?10,
+             preferred_supplier_party_id = ?11,
              updated_at_ms = ?5
          WHERE shop_id = ?6 AND id = ?7`
       )
-      .bind(JSON.stringify(mergedAliases), nextQty, nextTrack, src.usage_frequency, nowMs, params.shopId, tgt.id),
+      .bind(
+        JSON.stringify(mergedAliases),
+        nextQty,
+        nextTrack,
+        src.usage_frequency,
+        nowMs,
+        params.shopId,
+        tgt.id,
+        nextPurchasePrice,
+        nextLastSoldMs,
+        nextLastSoldDate,
+        nextSupplierId
+      ),
     params.db
       .prepare(
         `UPDATE inventory_items
@@ -713,6 +775,7 @@ export async function mergeInventorySkus(params: {
         JSON.stringify({ targetId: tgt.id, targetName: tgt.canonical_name, nextQty }),
         nowMs
       ),
+    ...mergeAnalyticsStmts,
   ]);
 
   const row = await params.db
@@ -725,4 +788,87 @@ export async function mergeInventorySkus(params: {
     .bind(params.shopId, tgt.id)
     .first<InvRow>();
   return mapInventoryRow(row!);
+}
+
+export async function updateInventoryItemCost(params: {
+  db: D1Database;
+  shopId: string;
+  sessionId: string;
+  inventoryItemId: string;
+  purchaseUnitPricePaise: number;
+  sellingUnitPricePaise?: number;
+  referenceDateIst: string;
+}): Promise<InventoryItemDto> {
+  const existing = await params.db
+    .prepare(
+      `SELECT id, last_purchase_price_paise, selling_price_paise
+       FROM inventory_items
+       WHERE shop_id = ?1 AND id = ?2 AND is_archived = 0
+       LIMIT 1`
+    )
+    .bind(params.shopId, params.inventoryItemId)
+    .first<{ id: string; last_purchase_price_paise: number; selling_price_paise: number }>();
+
+  if (!existing) {
+    throw new Error('ENTITY_NOT_FOUND');
+  }
+
+  const nowMs = Date.now();
+  const backfillStmts = await build7DayCostBackfillStatements({
+    db: params.db,
+    shopId: params.shopId,
+    inventoryItemId: existing.id,
+    purchaseUnitPricePaise: params.purchaseUnitPricePaise,
+    referenceDateIst: params.referenceDateIst,
+    nowMs,
+  });
+
+  await params.db.batch([
+    params.db
+      .prepare(
+        `UPDATE inventory_items
+         SET last_purchase_price_paise = ?1,
+             selling_price_paise = CASE WHEN ?2 > 0 THEN ?2 ELSE selling_price_paise END,
+             updated_at_ms = ?3
+         WHERE shop_id = ?4 AND id = ?5`
+      )
+      .bind(
+        params.purchaseUnitPricePaise,
+        params.sellingUnitPricePaise ?? 0,
+        nowMs,
+        params.shopId,
+        existing.id
+      ),
+    params.db
+      .prepare(
+        `INSERT INTO audit_logs (
+          id, shop_id, actor_session_id, action_type, entity_type, entity_id,
+          before_snapshot_json, after_snapshot_json, created_at_ms
+        ) VALUES (?1, ?2, ?3, 'STOCK_IN_APPROVED', 'INVENTORY_ITEM', ?4, ?5, ?6, ?7)`
+      )
+      .bind(
+        generateUlid(nowMs),
+        params.shopId,
+        params.sessionId,
+        existing.id,
+        JSON.stringify({ lastPurchasePricePaise: existing.last_purchase_price_paise }),
+        JSON.stringify({
+          event: 'SKU_COST_UPDATED',
+          lastPurchasePricePaise: params.purchaseUnitPricePaise,
+        }),
+        nowMs
+      ),
+    ...backfillStmts,
+  ]);
+
+  const updated = await params.db
+    .prepare(
+      `SELECT id, canonical_name, normalized_key, phonetic_code, aliases_json, unit_label,
+              selling_price_paise, last_purchase_price_paise, gst_rate_bps, track_quantity,
+              current_qty_milli, low_stock_threshold_milli, shelf_photo_r2_key, usage_frequency
+       FROM inventory_items WHERE shop_id = ?1 AND id = ?2`
+    )
+    .bind(params.shopId, existing.id)
+    .first<InvRow>();
+  return mapInventoryRow(updated!);
 }

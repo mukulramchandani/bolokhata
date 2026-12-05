@@ -1,6 +1,6 @@
 // src/client/components/inventory/InventoryScreen.tsx
 import React, { useRef, useState } from 'react';
-import { Package, Camera, Merge, AlertTriangle, X } from 'lucide-react';
+import { Package, Camera, Merge, AlertTriangle, X, Flame } from 'lucide-react';
 import { BoloKhataMicEmblem } from '../layout/BoloKhataLogo';
 import { formatInr, formatQtyMilli } from '@shared/currency';
 import { getCurrentIstDate } from '@shared/istDate';
@@ -102,15 +102,23 @@ export const InventoryScreen: React.FC = () => {
           onClick={() => shelfInputRef.current?.click()}
           className="flex-1 min-h-[46px] px-3 rounded-xl bg-[#0A5C36] text-white font-bold text-xs flex items-center justify-center gap-1.5"
         >
-          <Camera className="w-4 h-4" />
-          <span>Walk &amp; Talk Shelf Audit</span>
+          <Camera className="w-4 h-4 shrink-0" />
+          <span className="truncate">Shelf Audit</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => appStore.openAnalyticsInsights({ focus: 'TOP_SELLERS', range: '30D' })}
+          className="min-h-[46px] px-3 rounded-xl bg-[#FFF4ED] border border-[#EA580C]/40 text-[#C2410C] font-extrabold text-xs flex items-center gap-1 shrink-0"
+        >
+          <Flame className="w-4 h-4 shrink-0" />
+          <span>Tez / Dead</span>
         </button>
         <button
           type="button"
           onClick={() => setShowMerge(true)}
-          className="min-h-[46px] px-3 rounded-xl bg-white border border-[#C9C4B8] font-bold text-xs flex items-center gap-1"
+          className="min-h-[46px] px-3 rounded-xl bg-white border border-[#C9C4B8] font-bold text-xs flex items-center gap-1 shrink-0"
         >
-          <Merge className="w-4 h-4" />
+          <Merge className="w-4 h-4 shrink-0" />
           <span>Merge</span>
         </button>
       </div>

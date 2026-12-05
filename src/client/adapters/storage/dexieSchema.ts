@@ -47,6 +47,12 @@ export interface OutboundQueueRecord {
   clarificationDraft?: Record<string, unknown>;
 }
 
+export interface AnalyticsCacheRecord {
+  cacheKey: string; // Primary Key e.g. 'overview:7D', 'items:30D:FAST_QTY', 'reorder:14', 'aging:30D'
+  payloadJson: string;
+  updatedAtMs: number;
+}
+
 export class BoloKhataDexieDB extends Dexie {
   shopProfile!: Table<ShopProfileDto, string>;
   parties!: Table<PartySummaryDto, string>;
@@ -56,6 +62,7 @@ export class BoloKhataDexieDB extends Dexie {
   pendingStaging!: Table<StockStagingDto, string>;
   todayGalla!: Table<GallaSummaryDto, string>;
   outboundQueue!: Table<OutboundQueueRecord, string>;
+  analyticsCache!: Table<AnalyticsCacheRecord, string>;
 
   constructor() {
     super('bolokhata_pwa_v1');
@@ -68,6 +75,9 @@ export class BoloKhataDexieDB extends Dexie {
       pendingStaging: 'id, status, createdAtMs',
       todayGalla: 'businessDateIst',
       outboundQueue: 'idempotencyKey, [shopId+status], createdAtMs, nextRetryAtMs',
+    });
+    this.version(2).stores({
+      analyticsCache: 'cacheKey, updatedAtMs',
     });
   }
 }

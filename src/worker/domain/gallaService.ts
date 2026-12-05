@@ -10,6 +10,7 @@ import type {
   ShopProfileDto,
 } from '@shared/contracts';
 import { getTransactionCardById, listShopParties } from './ledgerService';
+import { buildExpenseDeltaRollupStatement } from './analyticsRollupService';
 
 export async function resolveEffectiveGallaDate(db: D1Database, shopId: string): Promise<{
   effectiveDateIst: string;
@@ -366,28 +367,36 @@ export async function createExpense(params: {
   const id = generateUlid(nowMs);
   const undoExpiresAtMs = nowMs + (params.undoGraceMs ?? 10_000);
 
-  await params.db
-    .prepare(
-      `INSERT INTO expenses (
-        id, shop_id, idempotency_key, category, description, amount_paise,
-        payment_mode, business_date_ist, voice_turn_id, status, undo_expires_at_ms,
-        created_at_ms, updated_at_ms
-      ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'COMMITTED', ?10, ?11, ?11)`
-    )
-    .bind(
-      id,
-      params.shopId,
-      params.idempotencyKey,
-      params.category,
-      params.description.trim(),
-      params.amountPaise,
-      params.paymentMode,
-      params.businessDateIst,
-      params.voiceTurnId ?? null,
-      undoExpiresAtMs,
-      nowMs
-    )
-    .run();
+  await params.db.batch([
+    params.db
+      .prepare(
+        `INSERT INTO expenses (
+          id, shop_id, idempotency_key, category, description, amount_paise,
+          payment_mode, business_date_ist, voice_turn_id, status, undo_expires_at_ms,
+          created_at_ms, updated_at_ms
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'COMMITTED', ?10, ?11, ?11)`
+      )
+      .bind(
+        id,
+        params.shopId,
+        params.idempotencyKey,
+        params.category,
+        params.description.trim(),
+        params.amountPaise,
+        params.paymentMode,
+        params.businessDateIst,
+        params.voiceTurnId ?? null,
+        undoExpiresAtMs,
+        nowMs
+      ),
+    buildExpenseDeltaRollupStatement({
+      db: params.db,
+      shopId: params.shopId,
+      businessDateIst: params.businessDateIst,
+      deltaPaise: params.amountPaise,
+      nowMs,
+    }),
+  ]);
 
   return {
     expense: {
@@ -431,14 +440,35 @@ export async function undoExpense(params: {
     }>();
 
   if (!row) throw new Error('ENTITY_NOT_FOUND');
+  if (row.status === 'UNDONE') {
+    return {
+      id: row.id,
+      category: row.category,
+      description: row.description,
+      amountPaise: row.amount_paise,
+      paymentMode: row.payment_mode,
+      businessDateIst: row.business_date_ist,
+      status: 'UNDONE',
+      undoExpiresAtMs: row.undo_expires_at_ms,
+      createdAtMs: row.created_at_ms,
+    };
+  }
   if (params.enforceWindow && nowMs > row.undo_expires_at_ms + 5_000) {
     throw new Error('UNDO_WINDOW_EXPIRED');
   }
 
-  await params.db
-    .prepare(`UPDATE expenses SET status = 'UNDONE', updated_at_ms = ?1 WHERE shop_id = ?2 AND id = ?3`)
-    .bind(nowMs, params.shopId, row.id)
-    .run();
+  await params.db.batch([
+    params.db
+      .prepare(`UPDATE expenses SET status = 'UNDONE', updated_at_ms = ?1 WHERE shop_id = ?2 AND id = ?3`)
+      .bind(nowMs, params.shopId, row.id),
+    buildExpenseDeltaRollupStatement({
+      db: params.db,
+      shopId: params.shopId,
+      businessDateIst: row.business_date_ist,
+      deltaPaise: -row.amount_paise,
+      nowMs,
+    }),
+  ]);
 
   return {
     id: row.id,

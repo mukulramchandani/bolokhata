@@ -10,8 +10,11 @@ import {
   buildWhatsAppUdhaarReminder,
 } from '@shared/whatsappTemplates';
 import {
+  AnalyticsRangeSchema,
   TRADE_VERTICAL_CONFIG,
   TradeCategorySchema,
+  type AnalyticsFocus,
+  type AnalyticsRange,
   type ClarificationChip,
   type ShopProfileDto,
   type SupportedLocale,
@@ -55,6 +58,12 @@ import {
   upsertWalkTalkStock,
 } from './inventoryService';
 import { computeLiveGallaSummary, createExpense, reconcileGalla, undoExpense } from './gallaService';
+import {
+  getPartiesAgingAnalytics,
+  getReorderDraftGroups,
+  getStoreAnalyticsItems,
+  getStoreAnalyticsOverview,
+} from './analyticsQueryService';
 
 export type VoiceTurnMeta = z.infer<typeof VoiceTurnMetaSchema>;
 
@@ -116,6 +125,7 @@ function normalizeItemsAndAudit(
   items: Array<{
     inventoryItemId?: string | null;
     itemName: string;
+    itemKind?: 'PRODUCT' | 'SPARE_PART' | 'LABOR_CHARGE';
     qtyMilli: number;
     unitLabel: string;
     unitPricePaise: number;
@@ -130,6 +140,7 @@ function normalizeItemsAndAudit(
     return {
       inventoryItemId: it.matched_sku_id ?? null,
       name: it.name,
+      itemKind: it.item_kind ?? 'PRODUCT',
       qtyMilli,
       unitLabel,
       unitPricePaise,
@@ -157,6 +168,7 @@ function normalizeItemsAndAudit(
   const items = audit.normalizedLines.map((al, idx) => ({
     inventoryItemId: normalized[idx]?.inventoryItemId ?? null,
     itemName: al.name,
+    itemKind: normalized[idx]?.itemKind ?? 'PRODUCT',
     qtyMilli: al.qtyMilli,
     unitLabel: normalized[idx]?.unitLabel ?? 'pcs',
     unitPricePaise: al.unitPricePaise,
@@ -185,6 +197,51 @@ function buildNoiseRetryReply(locale: SupportedLocale): string {
     default:
       return 'Shoor zyada hai, phone paas laakar phir se boliye.';
   }
+}
+
+function clampSpokenWords(text: string, maxWords: number = 14): string {
+  const words = text.trim().split(/\s+/).filter(Boolean);
+  if (words.length <= maxWords) return words.join(' ');
+  return `${words.slice(0, maxWords).join(' ')}.`;
+}
+
+function localizedRangeLabel(range: AnalyticsRange, locale: SupportedLocale): string {
+  if (locale === 'en-IN') {
+    if (range === 'TODAY') return 'Today';
+    if (range === '7D') return 'Last 7 days';
+    if (range === 'MONTH') return 'This month';
+    return 'Last 30 days';
+  }
+  if (range === 'TODAY') return 'Aaj';
+  if (range === '7D') return '7 din';
+  if (range === 'MONTH') return 'Is mahine';
+  return '30 din';
+}
+
+function localizedFocusSpeech(params: {
+  locale: SupportedLocale;
+  focus: AnalyticsFocus;
+  range: AnalyticsRange;
+  hi: string;
+  en: string;
+  kn?: string;
+  ta?: string;
+  mr?: string;
+  gu?: string;
+}): string {
+  const raw =
+    params.locale === 'en-IN'
+      ? params.en
+      : params.locale === 'kn-IN'
+        ? params.kn ?? params.hi
+        : params.locale === 'ta-IN'
+          ? params.ta ?? params.hi
+          : params.locale === 'mr-IN'
+            ? params.mr ?? params.hi
+            : params.locale === 'gu-IN'
+              ? params.gu ?? params.hi
+              : params.hi;
+  return clampSpokenWords(raw, 14);
 }
 
 export class VoiceTurnOrchestrator {
@@ -707,6 +764,7 @@ export class VoiceTurnOrchestrator {
     let updatedShopProfile: ShopProfileDto | undefined;
     let dueReminders: VoiceTurnResponseDto['dueReminders'];
     let stockQueryItems: VoiceTurnResponseDto['stockQueryItems'];
+    let analyticsHighlightCard: VoiceTurnResponseDto['analyticsHighlightCard'];
     let undoToken: VoiceTurnResponseDto['undoToken'];
     let whatsappReadyAction: VoiceTurnResponseDto['whatsappReadyAction'];
     let spokenReply = replyText;
@@ -1236,6 +1294,380 @@ export class VoiceTurnOrchestrator {
         break;
       }
 
+      case 'QUERY_STORE_ANALYTICS': {
+        gateOutcome = 'QUERY_ANSWERED';
+        const focus: AnalyticsFocus = extraction.analytics_query?.focus ?? 'SALES_TREND';
+        const parsedRange = AnalyticsRangeSchema.safeParse(extraction.analytics_query?.time_range);
+        const defaultRange: AnalyticsRange =
+          focus === 'TOP_SELLERS' || focus === 'SLOW_DEAD_STOCK' || focus === 'AGING_UDHAAR'
+            ? '30D'
+            : focus === 'SALES_TREND' || focus === 'JOB_PERFORMANCE'
+              ? '7D'
+              : 'TODAY';
+        const range: AnalyticsRange = parsedRange.success ? parsedRange.data : defaultRange;
+        const locale = extraction.detected_locale || shop.preferredLocale;
+        const rLabel = localizedRangeLabel(range, locale);
+
+        if (focus === 'TOP_SELLERS') {
+          const items = await getStoreAnalyticsItems({
+            db: this.deps.db,
+            shopId: shop.id,
+            range,
+            lens: 'FAST_QTY',
+            referenceDateIst: meta.businessDateIst,
+          });
+          const top = items[0];
+          const second = items[1];
+          if (top) {
+            const topQty = `${formatQtyMilli(top.qtySoldMilli)} ${top.unitLabel}`;
+            const topRev = formatInr(top.revenuePaise);
+            analyticsHighlightCard = {
+              focus,
+              range,
+              title: `${rLabel} Sabse Tez Item`,
+              metricPrimary: `${top.displayName} • ${topQty} (${topRev})`,
+              metricSecondary: second
+                ? `#2 ${second.displayName} (${formatInr(second.revenuePaise)})`
+                : `${top.txOccurrences} bills`,
+              deepLinkTab: 'GALLA_INSIGHTS',
+            };
+            spokenReply = localizedFocusSpeech({
+              locale,
+              focus,
+              range,
+              hi: `${rLabel} sabse zyada ${top.displayName} bika, ${topQty} aur ${topRev}.`,
+              en: `Top seller is ${top.displayName}, ${topQty} for ${topRev}.`,
+              kn: `${top.displayName} ಅತಿ ಹೆಚ್ಚು ಮಾರಾಟವಾಗಿದೆ, ${topQty}, ${topRev}.`,
+              ta: `அதிகம் விற்றது ${top.displayName}, ${topQty}, ${topRev}.`,
+              mr: `सर्वाधिक ${top.displayName} विकले गेले, ${topQty}, ${topRev}.`,
+              gu: `સૌથી વધુ ${top.displayName} વેચાયું, ${topQty}, ${topRev}.`,
+            });
+          } else {
+            analyticsHighlightCard = {
+              focus,
+              range,
+              title: `${rLabel} Sabse Tez Item`,
+              metricPrimary: 'Abhi koi item bikri nahi hui',
+              metricSecondary: 'Bill bolte hi top items dikhenge',
+              deepLinkTab: 'GALLA_INSIGHTS',
+            };
+            spokenReply = localizedFocusSpeech({
+              locale,
+              focus,
+              range,
+              hi: `${rLabel} abhi koi item bikri darj nahi hui.`,
+              en: 'No item sales recorded in this period yet.',
+            });
+          }
+          break;
+        }
+
+        if (focus === 'PROFIT_MUNAFA') {
+          const overview = await getStoreAnalyticsOverview({
+            db: this.deps.db,
+            shop,
+            range,
+            referenceDateIst: meta.businessDateIst,
+          });
+          const ms = overview.marginSummary;
+          if (ms.costedRevenuePaise > 0) {
+            const pctStr = `${(ms.verifiedMarginBps / 100).toFixed(1).replace(/\.0$/, '')}%`;
+            analyticsHighlightCard = {
+              focus,
+              range,
+              title: `${rLabel} Verify Munafa`,
+              metricPrimary: `${formatInr(ms.verifiedGrossProfitPaise)} (${pctStr})`,
+              metricSecondary:
+                ms.coveragePct < 100 && ms.topUncostedItems[0]
+                  ? `${ms.coveragePct}% par • ${ms.topUncostedItems[0].canonicalName} ka bhav daalein`
+                  : `${ms.coveragePct}% bikri par khareed bhav darj`,
+              deepLinkTab: 'GALLA_INSIGHTS',
+            };
+            spokenReply = localizedFocusSpeech({
+              locale,
+              focus,
+              range,
+              hi: `${rLabel} verify munafa ${formatInr(ms.verifiedGrossProfitPaise)} (${pctStr}) raha.`,
+              en: `Verified profit is ${formatInr(ms.verifiedGrossProfitPaise)} at ${pctStr} margin.`,
+              kn: `ದೃಢಪಟ್ಟ ಲಾಭ ${formatInr(ms.verifiedGrossProfitPaise)}, ಶೇ ${pctStr}.`,
+              ta: `உறுதிப்படுத்தப்பட்ட லாபம் ${formatInr(ms.verifiedGrossProfitPaise)} (${pctStr}).`,
+              mr: `खात्रीचा नफा ${formatInr(ms.verifiedGrossProfitPaise)} (${pctStr}) झाला.`,
+              gu: `ચોક્કસ નફો ${formatInr(ms.verifiedGrossProfitPaise)} (${pctStr}) થયો.`,
+            });
+          } else {
+            analyticsHighlightCard = {
+              focus,
+              range,
+              title: `${rLabel} Verify Munafa`,
+              metricPrimary: 'Khareed bhav daalein',
+              metricSecondary: `${overview.salesSummary.billCount} bills • ${formatInr(overview.salesSummary.grossSalesPaise)} bikri`,
+              deepLinkTab: 'GALLA_INSIGHTS',
+            };
+            spokenReply = localizedFocusSpeech({
+              locale,
+              focus,
+              range,
+              hi: 'Purchase bhav daalein tab sahi munafa dikhega.',
+              en: 'Add purchase cost on items to see profit margin.',
+            });
+          }
+          break;
+        }
+
+        if (focus === 'REORDER_NEEDED') {
+          const groups = await getReorderDraftGroups({
+            db: this.deps.db,
+            shop,
+            coverDaysTarget: 14,
+            referenceDateIst: meta.businessDateIst,
+          });
+          const flatCount = groups.reduce((acc, g) => acc + g.items.length, 0);
+          const topGroup = groups[0];
+          const topItem = topGroup?.items[0];
+          if (flatCount > 0 && topGroup && topItem) {
+            analyticsHighlightCard = {
+              focus,
+              range,
+              title: 'Mangwana Zaroori Maal',
+              metricPrimary: `${flatCount} items mangwane ke liye`,
+              metricSecondary: `Sabse zaroori: ${topItem.canonicalName} (+${formatQtyMilli(topItem.suggestedOrderQtyMilli)} ${topItem.unitLabel})`,
+              deepLinkTab: 'GALLA_INSIGHTS',
+              reorderWhatsappAction: {
+                buttonLabel: `WhatsApp ${topGroup.supplierName}`,
+                messageBody: topGroup.whatsappOrderMessage,
+                supplierPhoneE164: topGroup.supplierPhoneE164,
+              },
+            };
+            whatsappReadyAction = {
+              buttonLabel: `WhatsApp ${topGroup.supplierName}`,
+              recipientPhoneE164: topGroup.supplierPhoneE164 ?? undefined,
+              messageBody: topGroup.whatsappOrderMessage,
+            };
+            spokenReply = localizedFocusSpeech({
+              locale,
+              focus,
+              range,
+              hi: `${flatCount} item khatam ho rahe hain, ${topItem.canonicalName} mangwayein.`,
+              en: `${flatCount} items need reorder, starting with ${topItem.canonicalName}.`,
+              kn: `${flatCount} ವಸ್ತುಗಳು ಕಡಿಮೆಯಿವೆ, ${topItem.canonicalName} ಆರ್ಡರ್ ಮಾಡಿ.`,
+              ta: `${flatCount} பொருள் குறைந்துள்ளது, ${topItem.canonicalName} ஆர்டர் செய்யுங்கள்.`,
+              mr: `${flatCount} वस्तू संपत आल्या आहेत, ${topItem.canonicalName} मागवा.`,
+              gu: `${flatCount} વસ્તુ ખૂટે છે, ${topItem.canonicalName} મંગાવો.`,
+            });
+          } else {
+            analyticsHighlightCard = {
+              focus,
+              range,
+              title: 'Mangwana Zaroori Maal',
+              metricPrimary: 'Sab stock paryapt hai',
+              metricSecondary: 'Agle 14 din tak reorder ki zaroorat nahi',
+              deepLinkTab: 'GALLA_INSIGHTS',
+            };
+            spokenReply = localizedFocusSpeech({
+              locale,
+              focus,
+              range,
+              hi: 'Sabhi stock items abhi paryapt maatra mein hain.',
+              en: 'All tracked inventory items are well stocked right now.',
+            });
+          }
+          break;
+        }
+
+        if (focus === 'SLOW_DEAD_STOCK') {
+          const items = await getStoreAnalyticsItems({
+            db: this.deps.db,
+            shopId: shop.id,
+            range,
+            lens: 'SLOW_DEAD',
+            referenceDateIst: meta.businessDateIst,
+          });
+          const stuck = items.filter(
+            (i) => i.stuckCapitalPaise > 0 && (i.daysSinceLastSale == null || i.daysSinceLastSale >= 15)
+          );
+          const totalStuckPaise = stuck.reduce((acc, i) => acc + i.stuckCapitalPaise, 0);
+          const topStuck = stuck[0];
+          if (stuck.length > 0 && topStuck) {
+            analyticsHighlightCard = {
+              focus,
+              range,
+              title: 'Fasa / Dheema Maal',
+              metricPrimary: `${formatInr(totalStuckPaise)} fasa (${stuck.length} items)`,
+              metricSecondary: `${topStuck.displayName}: ${formatInr(topStuck.stuckCapitalPaise)}`,
+              deepLinkTab: 'GALLA_INSIGHTS',
+            };
+            spokenReply = localizedFocusSpeech({
+              locale,
+              focus,
+              range,
+              hi: `${stuck.length} item mein ${formatInr(totalStuckPaise)} fasa hai, jaise ${topStuck.displayName}.`,
+              en: `${formatInr(totalStuckPaise)} tied in ${stuck.length} slow items like ${topStuck.displayName}.`,
+              kn: `${stuck.length} ವಸ್ತುಗಳಲ್ಲಿ ${formatInr(totalStuckPaise)} ಬಾಕಿ ನಿಂತಿದೆ.`,
+              ta: `${stuck.length} மெதுவான பொருட்களில் ${formatInr(totalStuckPaise)} முடங்கியுள்ளது.`,
+              mr: `${stuck.length} वस्तूंमध्ये ${formatInr(totalStuckPaise)} अडकले आहेत.`,
+              gu: `${stuck.length} ધીમી વસ્તુમાં ${formatInr(totalStuckPaise)} રોકાયેલા છે.`,
+            });
+          } else {
+            analyticsHighlightCard = {
+              focus,
+              range,
+              title: 'Fasa / Dheema Maal',
+              metricPrimary: 'Koi dead stock nahi',
+              metricSecondary: 'Saara maal regular ghoom raha hai',
+              deepLinkTab: 'GALLA_INSIGHTS',
+            };
+            spokenReply = localizedFocusSpeech({
+              locale,
+              focus,
+              range,
+              hi: 'Abhi koi purana maal fasa hua nahi hai.',
+              en: 'No dead stock capital is tied up right now.',
+            });
+          }
+          break;
+        }
+
+        if (focus === 'JOB_PERFORMANCE') {
+          const overview = await getStoreAnalyticsOverview({
+            db: this.deps.db,
+            shop,
+            range,
+            referenceDateIst: meta.businessDateIst,
+          });
+          const jc = overview.serviceJobSummary;
+          if (jc && (jc.jobsOpened > 0 || jc.jobsDelivered > 0 || jc.unclaimedReadyCount > 0)) {
+            const onTimePct = jc.onTimeDeliveryPct ?? 100;
+            analyticsHighlightCard = {
+              focus,
+              range,
+              title: `${rLabel} Repair & Job Cards`,
+              metricPrimary: `${jc.jobsDelivered}/${jc.jobsOpened} kaam poora (${onTimePct}% on-time)`,
+              metricSecondary: `Labor ${formatInr(jc.laborRevenuePaise)} • Ready baki ${jc.unclaimedReadyCount}`,
+              deepLinkTab: 'GALLA_INSIGHTS',
+            };
+            spokenReply = localizedFocusSpeech({
+              locale,
+              focus,
+              range,
+              hi: `${rLabel} ${jc.jobsDelivered} kaam deliver hue, ${onTimePct}% samay par.`,
+              en: `${jc.jobsDelivered} jobs delivered, ${onTimePct} percent on time.`,
+              kn: `${jc.jobsDelivered} ಕೆಲಸ ಪೂರ್ಣಗೊಂಡಿವೆ, ಶೇ ${onTimePct} ಸಮಯಕ್ಕೆ ಸರಿಯಾಗಿ.`,
+              ta: `${jc.jobsDelivered} வேலை முடிந்தது, ${onTimePct}% நேரத்திற்கு.`,
+              mr: `${jc.jobsDelivered} कामे पूर्ण झाली, ${onTimePct}% वेळेवर.`,
+              gu: `${jc.jobsDelivered} કામ પૂરા થયા, ${onTimePct}% સમયસર.`,
+            });
+          } else {
+            analyticsHighlightCard = {
+              focus,
+              range,
+              title: `${rLabel} Repair & Job Cards`,
+              metricPrimary: 'Koi job card activity nahi',
+              metricSecondary: 'Naya repair card bol kar kholein',
+              deepLinkTab: 'GALLA_INSIGHTS',
+            };
+            spokenReply = localizedFocusSpeech({
+              locale,
+              focus,
+              range,
+              hi: `${rLabel} koi service job card record nahi hai.`,
+              en: 'No service job card activity in this period.',
+            });
+          }
+          break;
+        }
+
+        if (focus === 'AGING_UDHAAR') {
+          const aging = await getPartiesAgingAnalytics({
+            db: this.deps.db,
+            shop,
+            range,
+            referenceDateIst: meta.businessDateIst,
+          });
+          const ab = aging.agingBuckets;
+          const totalDue =
+            ab.fresh0To7DaysPaise + ab.aging8To30DaysPaise + ab.stuckOver30DaysPaise;
+          const topOverdue = aging.oldestOverdueParties[0];
+          if (topOverdue) {
+            analyticsHighlightCard = {
+              focus,
+              range,
+              title: 'Atka Udhaar (Aging)',
+              metricPrimary: `30+ din: ${formatInr(ab.stuckOver30DaysPaise)} (${ab.stuckPartiesCount} log)`,
+              metricSecondary: `Kul udhaar ${formatInr(totalDue)} • Top: ${topOverdue.fullLabel}`,
+              deepLinkTab: 'GALLA_INSIGHTS',
+            };
+            whatsappReadyAction = {
+              buttonLabel: `Remind ${topOverdue.fullLabel}`,
+              recipientPhoneE164: topOverdue.phoneE164 ?? undefined,
+              messageBody: topOverdue.whatsappReminderBody,
+            };
+            spokenReply = localizedFocusSpeech({
+              locale,
+              focus,
+              range,
+              hi: `30 din se zyada ${formatInr(ab.stuckOver30DaysPaise)} baaki, sabse purana ${topOverdue.fullLabel}.`,
+              en: `${formatInr(ab.stuckOver30DaysPaise)} overdue over 30 days, led by ${topOverdue.fullLabel}.`,
+              kn: `30 ದಿನ ಮೀರಿದ ಬಾಕಿ ${formatInr(ab.stuckOver30DaysPaise)}, ${topOverdue.fullLabel} ಪ್ರಮುಖ.`,
+              ta: `30 நாள் கடந்த பாக்கி ${formatInr(ab.stuckOver30DaysPaise)}, ${topOverdue.fullLabel}.`,
+              mr: `30 दिवसांपेक्षा जुनी उधारी ${formatInr(ab.stuckOver30DaysPaise)}, ${topOverdue.fullLabel}.`,
+              gu: `30 દિવસથી વધુ ઉધાર ${formatInr(ab.stuckOver30DaysPaise)}, ${topOverdue.fullLabel}.`,
+            });
+          } else {
+            analyticsHighlightCard = {
+              focus,
+              range,
+              title: 'Atka Udhaar (Aging)',
+              metricPrimary: `Kul baaki ${formatInr(totalDue)}`,
+              metricSecondary: '30+ din purana koi udhaar nahi hai',
+              deepLinkTab: 'GALLA_INSIGHTS',
+            };
+            spokenReply = localizedFocusSpeech({
+              locale,
+              focus,
+              range,
+              hi: `Kul udhaar ${formatInr(totalDue)} hai, 30 din purana koi nahi.`,
+              en: `Total credit is ${formatInr(totalDue)}, none over 30 days.`,
+            });
+          }
+          break;
+        }
+
+        // Default / SALES_TREND
+        const overview = await getStoreAnalyticsOverview({
+          db: this.deps.db,
+          shop,
+          range,
+          referenceDateIst: meta.businessDateIst,
+        });
+        const ss = overview.salesSummary;
+        const growthTag =
+          ss.growthPctPoints == null
+            ? ''
+            : ss.growthPctPoints >= 0
+              ? ` • +${ss.growthPctPoints}% pichhle se`
+              : ` • ${ss.growthPctPoints}% pichhle se`;
+        analyticsHighlightCard = {
+          focus: 'SALES_TREND',
+          range,
+          title: `${rLabel} Bikri & Hisaab`,
+          metricPrimary: `${formatInr(ss.grossSalesPaise)} (${ss.billCount} bills)`,
+          metricSecondary: `Cash+UPI ${formatInr(ss.cashInPaise + ss.upiInPaise)}${growthTag}`,
+          deepLinkTab: 'GALLA_INSIGHTS',
+        };
+        spokenReply = localizedFocusSpeech({
+          locale,
+          focus: 'SALES_TREND',
+          range,
+          hi: `${rLabel} kul bikri ${formatInr(ss.grossSalesPaise)} aur ${ss.billCount} bill bane.`,
+          en: `${rLabel} sales hit ${formatInr(ss.grossSalesPaise)} across ${ss.billCount} bills.`,
+          kn: `${rLabel} ಒಟ್ಟು ಮಾರಾಟ ${formatInr(ss.grossSalesPaise)}, ${ss.billCount} ಬಿಲ್.`,
+          ta: `${rLabel} மொத்த விற்பனை ${formatInr(ss.grossSalesPaise)}, ${ss.billCount} பில்.`,
+          mr: `${rLabel} एकूण विक्री ${formatInr(ss.grossSalesPaise)}, ${ss.billCount} बिले.`,
+          gu: `${rLabel} કુલ વેચાણ ${formatInr(ss.grossSalesPaise)}, ${ss.billCount} બિલ.`,
+        });
+        break;
+      }
+
       case 'LIST_DUE_REMINDERS': {
         gateOutcome = 'QUERY_ANSWERED';
         const due = parties.filter(
@@ -1397,6 +1829,7 @@ export class VoiceTurnOrchestrator {
         updatedShopProfile,
         dueReminders,
         stockQueryItems,
+        analyticsHighlightCard,
         undoToken,
         whatsappReadyAction,
       },

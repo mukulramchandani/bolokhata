@@ -110,7 +110,7 @@ export const AppShell: React.FC<Props> = ({ children }) => {
         <button
           type="button"
           onClick={() => appStore.setState({ activeTab: 'GALLA', focusedPartyId: null })}
-          className="bg-white rounded-[14px] p-2.5 shadow-card text-left min-h-[72px]"
+          className="bg-white rounded-[14px] p-2.5 shadow-card border border-[#E6E1D5] text-left min-h-[74px] active:scale-[0.98] transition-transform"
         >
           <div className="text-[10px] font-bold uppercase tracking-wide text-[#3D474D]">
             AAJ GALA+UPI
@@ -123,7 +123,7 @@ export const AppShell: React.FC<Props> = ({ children }) => {
         <button
           type="button"
           onClick={() => appStore.setState({ activeTab: 'KHATA', focusedPartyId: null })}
-          className="bg-white rounded-[14px] p-2.5 shadow-card text-left min-h-[72px]"
+          className="bg-white rounded-[14px] p-2.5 shadow-card border border-[#E6E1D5] text-left min-h-[74px] active:scale-[0.98] transition-transform"
         >
           <div className="text-[10px] font-bold uppercase tracking-wide text-[#3D474D]">
             LENA UDHAAR
@@ -136,7 +136,7 @@ export const AppShell: React.FC<Props> = ({ children }) => {
         <button
           type="button"
           onClick={() => appStore.setState({ activeTab: 'SECONDARY', focusedPartyId: null })}
-          className="bg-white rounded-[14px] p-2.5 shadow-card text-left min-h-[72px]"
+          className="bg-white rounded-[14px] p-2.5 shadow-card border border-[#E6E1D5] text-left min-h-[74px] active:scale-[0.98] transition-transform"
         >
           <div className="text-[10px] font-bold uppercase tracking-wide text-[#3D474D]">
             {isServiceTrade ? 'OPEN KAAM' : 'LOW STOCK'}

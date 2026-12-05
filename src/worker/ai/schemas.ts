@@ -35,6 +35,7 @@ export const VOICE_EXTRACTION_JSON_SCHEMA = {
         'LOG_EXPENSE',
         'RECONCILE_GALLA',
         'QUERY_SUMMARY',
+        'QUERY_STORE_ANALYTICS',
         'LIST_DUE_REMINDERS',
         'CORRECT_LAST',
         'UNDO_LAST',
@@ -133,6 +134,28 @@ export const VOICE_EXTRACTION_JSON_SCHEMA = {
         counted_cash_inr: { type: 'NUMBER' },
       },
     },
+    analytics_query: {
+      type: 'OBJECT',
+      nullable: true,
+      properties: {
+        focus: {
+          type: 'STRING',
+          enum: [
+            'TOP_SELLERS',
+            'PROFIT_MUNAFA',
+            'REORDER_NEEDED',
+            'SLOW_DEAD_STOCK',
+            'SALES_TREND',
+            'JOB_PERFORMANCE',
+            'AGING_UDHAAR',
+          ],
+        },
+        time_range: {
+          type: 'STRING',
+          enum: ['TODAY', '7D', '30D', 'MONTH'],
+        },
+      },
+    },
     correction_patch: {
       type: 'OBJECT',
       nullable: true,
@@ -225,6 +248,7 @@ export const VoiceExtractionResultSchema = z.object({
     'LOG_EXPENSE',
     'RECONCILE_GALLA',
     'QUERY_SUMMARY',
+    'QUERY_STORE_ANALYTICS',
     'LIST_DUE_REMINDERS',
     'CORRECT_LAST',
     'UNDO_LAST',
@@ -309,6 +333,23 @@ export const VoiceExtractionResultSchema = z.object({
     .object({
       check_kind: z.enum(['OPENING_CASH', 'CLOSING_COUNT']),
       counted_cash_inr: z.number().min(0),
+    })
+    .nullable()
+    .optional(),
+  analytics_query: z
+    .object({
+      focus: z
+        .enum([
+          'TOP_SELLERS',
+          'PROFIT_MUNAFA',
+          'REORDER_NEEDED',
+          'SLOW_DEAD_STOCK',
+          'SALES_TREND',
+          'JOB_PERFORMANCE',
+          'AGING_UDHAAR',
+        ])
+        .default('SALES_TREND'),
+      time_range: z.enum(['TODAY', '7D', '30D', 'MONTH']).default('7D'),
     })
     .nullable()
     .optional(),

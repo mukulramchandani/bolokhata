@@ -3,6 +3,8 @@
 
 import { useSyncExternalStore } from 'react';
 import type {
+  AnalyticsFocus,
+  AnalyticsRange,
   ApiErrorEnvelope,
   ApiSuccessEnvelope,
   BootstrapDto,
@@ -22,6 +24,7 @@ import { getCurrentIstDate } from '@shared/istDate';
 import type { OutboundQueueRecord } from '../adapters/storage/dexieSchema';
 
 export type AppTab = 'HOME' | 'SECONDARY' | 'KHATA' | 'GALLA' | 'SETTINGS';
+export type GallaSubTab = 'GALLA' | 'INSIGHTS' | 'STOCK';
 
 export interface ToastNotice {
   id: string;
@@ -54,6 +57,9 @@ export interface EntityUndoWindow {
 export interface AppState {
   authStatus: 'CHECKING' | 'UNAUTHENTICATED' | 'AUTHENTICATED';
   activeTab: AppTab;
+  gallaSubTab: GallaSubTab;
+  analyticsRange: AnalyticsRange;
+  analyticsFocus: AnalyticsFocus | null;
   focusedPartyId: string | null;
   focusedJobCardId: string | null;
   shop: ShopProfileDto | null;
@@ -76,11 +82,16 @@ export interface AppState {
   activeQrModalUri: { upiUri: string; amountPaise: number; label: string } | null;
   optimisticVoiceTurns: OptimisticVoiceTurn[];
   undoWindowsByEntityId: Record<string, EntityUndoWindow>;
+  latestAnalyticsHighlight: NonNullable<VoiceTurnResponseDto['analyticsHighlightCard']> | null;
+  latestAnalyticsHighlightTranscript: string | null;
 }
 
 const initialState: AppState = {
   authStatus: 'CHECKING',
   activeTab: 'HOME',
+  gallaSubTab: 'GALLA',
+  analyticsRange: '7D',
+  analyticsFocus: null,
   focusedPartyId: null,
   focusedJobCardId: null,
   shop: null,
@@ -103,6 +114,8 @@ const initialState: AppState = {
   activeQrModalUri: null,
   optimisticVoiceTurns: [],
   undoWindowsByEntityId: {},
+  latestAnalyticsHighlight: null,
+  latestAnalyticsHighlightTranscript: null,
 };
 
 let state: AppState = initialState;
@@ -264,6 +277,30 @@ export const appStore = {
       todayGalla: nextGalla,
       firstBillSavedOnce: nextFirstSaved,
       undoWindowsByEntityId: nextUndoWindows,
+      latestAnalyticsHighlight: out.analyticsHighlightCard ?? state.latestAnalyticsHighlight,
+      latestAnalyticsHighlightTranscript: out.analyticsHighlightCard
+        ? (out.transcript ?? null)
+        : state.latestAnalyticsHighlightTranscript,
+    };
+    emit();
+  },
+  openAnalyticsInsights(options?: { focus?: AnalyticsFocus | null; range?: AnalyticsRange }): void {
+    state = {
+      ...state,
+      activeTab: 'GALLA',
+      gallaSubTab: 'INSIGHTS',
+      focusedPartyId: null,
+      analyticsFocus: options?.focus ?? null,
+      analyticsRange: options?.range ?? state.analyticsRange,
+    };
+    emit();
+  },
+  clearLatestAnalyticsHighlight(): void {
+    if (!state.latestAnalyticsHighlight) return;
+    state = {
+      ...state,
+      latestAnalyticsHighlight: null,
+      latestAnalyticsHighlightTranscript: null,
     };
     emit();
   },

@@ -1,6 +1,6 @@
 // src/worker/routes/inventory.ts
 import { Hono } from 'hono';
-import { ApproveStockInReqSchema, MergeSkuReqSchema } from '@shared/contracts';
+import { ApproveStockInReqSchema, MergeSkuReqSchema, QuickSetItemCostReqSchema } from '@shared/contracts';
 import { generateUlid } from '@shared/ulid';
 import { getCurrentIstDate } from '@shared/istDate';
 import type { HonoAppEnv } from '../env';
@@ -9,6 +9,7 @@ import {
   approveStockInStaging,
   listInventoryAndStaging,
   mergeInventorySkus,
+  updateInventoryItemCost,
   upsertWalkTalkStock,
 } from '../domain/inventoryService';
 import { validateImageMagicBytes } from './snap';
@@ -199,5 +200,28 @@ inventoryRoutes.post('/merge', async (c) => {
     requestId: c.get('requestId'),
     serverTimeMs: Date.now(),
     data: merged,
+  });
+});
+
+inventoryRoutes.patch('/:id/cost', async (c) => {
+  const auth = c.get('auth')!;
+  const inventoryItemId = c.req.param('id');
+  const body = QuickSetItemCostReqSchema.parse(await c.req.json());
+
+  const updated = await updateInventoryItemCost({
+    db: c.env.DB,
+    shopId: auth.shop.id,
+    sessionId: auth.sessionId,
+    inventoryItemId,
+    purchaseUnitPricePaise: body.purchaseUnitPricePaise,
+    sellingUnitPricePaise: body.sellingUnitPricePaise,
+    referenceDateIst: getCurrentIstDate(),
+  });
+
+  return c.json({
+    ok: true,
+    requestId: c.get('requestId'),
+    serverTimeMs: Date.now(),
+    data: updated,
   });
 });

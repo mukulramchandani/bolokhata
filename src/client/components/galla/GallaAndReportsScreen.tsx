@@ -1,16 +1,18 @@
 // src/client/components/galla/GallaAndReportsScreen.tsx
 import React, { useState } from 'react';
-import { Calculator, FileSpreadsheet, AlertTriangle, CheckCircle2, Plus, X } from 'lucide-react';
+import { Calculator, FileSpreadsheet, AlertTriangle, CheckCircle2, Plus, X, TrendingUp, Package } from 'lucide-react';
 import type { CaExportPackDto, GallaSummaryDto } from '@shared/contracts';
 import { formatInr, formatInrSigned, rupeesToPaise } from '@shared/currency';
 import { generateUlid } from '@shared/ulid';
 import { getCurrentIstDate } from '@shared/istDate';
 import { usePlatform } from '../../adapters/PlatformProvider';
 import { apiFetchJson, appStore, fetchAndHydrateBootstrap, useAppState } from '../../state/appStore';
+import { StoreAnalyticsView } from '../analytics/StoreAnalyticsView';
+import { InventoryScreen } from '../inventory/InventoryScreen';
 
 export const GallaAndReportsScreen: React.FC = () => {
   const { printBridge, localStore } = usePlatform();
-  const { todayGalla } = useAppState();
+  const { shop, todayGalla, gallaSubTab } = useAppState();
   const [countedInr, setCountedInr] = useState('');
   const [checkKind, setCheckKind] = useState<'CLOSING_COUNT' | 'OPENING_CASH'>('CLOSING_COUNT');
   const [showExpenseModal, setShowExpenseModal] = useState(false);
@@ -21,6 +23,8 @@ export const GallaAndReportsScreen: React.FC = () => {
 
   const galla = todayGalla;
   const effectiveDate = galla?.businessDateIst ?? getCurrentIstDate();
+  const showSpareStockTab = Boolean(shop?.primaryVerticalMode === 'SERVICE_JOB_CARDS' && shop?.enableInventory);
+  const activeSubTab = !showSpareStockTab && gallaSubTab === 'STOCK' ? 'GALLA' : gallaSubTab;
 
   const handleReconcile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -100,6 +104,58 @@ export const GallaAndReportsScreen: React.FC = () => {
 
   return (
     <div className="space-y-3.5">
+      {/* Sticky Sub-View Toggle */}
+      <div
+        className={`sticky top-[52px] z-10 p-1 rounded-2xl bg-[#EAE5D9] border border-[#D7D1C3] grid gap-1 ${
+          showSpareStockTab ? 'grid-cols-3' : 'grid-cols-2'
+        }`}
+      >
+        <button
+          type="button"
+          onClick={() => appStore.setState({ gallaSubTab: 'GALLA' })}
+          className={`min-h-[42px] px-2 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 transition-colors ${
+            activeSubTab === 'GALLA'
+              ? 'bg-white text-[#044B2D] shadow-xs'
+              : 'text-[#3D474D]'
+          }`}
+        >
+          <Calculator className="w-3.5 h-3.5 shrink-0" />
+          <span className="truncate">Aaj Ka Galla</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => appStore.setState({ gallaSubTab: 'INSIGHTS' })}
+          className={`min-h-[42px] px-2 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 transition-colors ${
+            activeSubTab === 'INSIGHTS'
+              ? 'bg-white text-[#C2410C] shadow-xs'
+              : 'text-[#3D474D]'
+          }`}
+        >
+          <TrendingUp className="w-3.5 h-3.5 shrink-0" />
+          <span className="truncate">Bikri Insights</span>
+        </button>
+        {showSpareStockTab && (
+          <button
+            type="button"
+            onClick={() => appStore.setState({ gallaSubTab: 'STOCK' })}
+            className={`min-h-[42px] px-2 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 transition-colors ${
+              activeSubTab === 'STOCK'
+                ? 'bg-white text-[#044B2D] shadow-xs'
+                : 'text-[#3D474D]'
+            }`}
+          >
+            <Package className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">Spare Stock</span>
+          </button>
+        )}
+      </div>
+
+      {activeSubTab === 'INSIGHTS' ? (
+        <StoreAnalyticsView />
+      ) : activeSubTab === 'STOCK' ? (
+        <InventoryScreen />
+      ) : (
+        <>
       {galla?.isLateNightCarryover && (
         <div className="p-3 rounded-xl bg-[#FFF2E0] border border-[#B85600] text-[#7A3700] text-xs font-bold">
           Kal raat ({galla.businessDateIst}) ka galla check open hai — closing check usi din par save hoga.
@@ -271,6 +327,8 @@ export const GallaAndReportsScreen: React.FC = () => {
           ))}
         </div>
       </section>
+        </>
+      )}
 
       {showExpenseModal && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-end justify-center">

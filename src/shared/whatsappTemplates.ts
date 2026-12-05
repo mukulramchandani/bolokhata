@@ -139,3 +139,36 @@ export function buildWhatsAppJobReadyMessage(p: JobReadyMessageParams): string {
       return `नमस्ते ${p.customerName} जी,\n*${p.shopName}* (${p.jobCode}): आपका *${p.subjectDescription}* काम रेडी हो गया है! ✅\n${lineSummary}\nकुल: ${totalStr} | एडवांस जमा: ${advStr}\n*बाकी पेमेंट: ${balStr}*${payLink}\nकृपया पिकअप कर लें 🙏`;
   }
 }
+
+export interface SupplierReorderMessageParams {
+  locale: SupportedLocale;
+  shopName: string;
+  supplierName: string;
+  items: Array<{
+    canonicalName: string;
+    orderQtyMilli: number;
+    unitLabel: string;
+  }>;
+}
+
+export function buildSupplierReorderWhatsappMessage(p: SupplierReorderMessageParams): string {
+  const lines = p.items
+    .map((it) => `• ${it.canonicalName}: ${formatQtyMilli(it.orderQtyMilli)} ${it.unitLabel}`)
+    .join('\n');
+
+  switch (p.locale) {
+    case 'kn-IN':
+      return `ನಮಸ್ಕಾರ ${p.supplierName} ಅವರೆ 🙏\n*${p.shopName}* ನಿಂದ ಹೊಸ ಸ್ಟಾಕ್ ಆರ್ಡರ್:\n${lines}\nದಯವಿಟ್ಟು ಲಭ್ಯತೆ ಮತ್ತು ರೇಟ್ ತಿಳಿಸಿ. ಧನ್ಯವಾದಗಳು!`;
+    case 'ta-IN':
+      return `வணக்கம் ${p.supplierName} 🙏\n*${p.shopName}* கடையின் புதிய ஆர்டர்:\n${lines}\nதயவுசெய்து இருப்பு மற்றும் விலை விவரம் அனுப்பவும். நன்றி!`;
+    case 'mr-IN':
+      return `नमस्कार ${p.supplierName} 🙏\n*${p.shopName}* कडून नवीन स्टॉक ऑर्डर:\n${lines}\nकृपया माल व रेट कळवावे ही विनंती. धन्यवाद!`;
+    case 'gu-IN':
+      return `નમસ્તે ${p.supplierName} 🙏\n*${p.shopName}* તરફથી નવો સ્ટોક ઓર્ડર:\n${lines}\nકૃપા કરીને ઉપલબ્ધતા અને ભાવ જણાવશો. આભાર!`;
+    case 'en-IN':
+      return `Namaste ${p.supplierName} 🙏\nStock reorder from *${p.shopName}*:\n${lines}\nPlease confirm availability and rate. Thank you!`;
+    case 'hi-IN':
+    default:
+      return `नमस्ते ${p.supplierName} जी 🙏\n*${p.shopName}* से नया माल ऑर्डर करना है:\n${lines}\nकृपया स्टॉक और रेट कन्फर्म कर दें। धन्यवाद!`;
+  }
+}

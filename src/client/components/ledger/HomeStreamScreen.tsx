@@ -1,6 +1,6 @@
 // src/client/components/ledger/HomeStreamScreen.tsx
 import React, { useEffect, useState } from 'react';
-import { Plus, Sparkles, RefreshCw, Trash2, AlertCircle, X, Loader2 } from 'lucide-react';
+import { Plus, Sparkles, RefreshCw, Trash2, AlertCircle, X, Loader2, TrendingUp } from 'lucide-react';
 import type { ClarificationChip, TransactionCardDto, VoiceTurnResponseDto } from '@shared/contracts';
 import { formatInr } from '@shared/currency';
 import { formatIstTimeLabel, getCurrentIstDate } from '@shared/istDate';
@@ -19,6 +19,7 @@ import { DeferredPwaInstallBanner } from '../onboarding/DeferredPwaInstallBanner
 import { BoloKhataMicEmblem } from '../layout/BoloKhataLogo';
 import { ClarificationSheet } from '../voice/ClarificationSheet';
 import { UndoCountdownBar } from '../voice/UndoCountdownBar';
+import { AnalyticsVoiceHighlightCard } from '../voice/AnalyticsVoiceHighlightCard';
 
 interface Props {
   onOpenManualEntry: (tx?: TransactionCardDto) => void;
@@ -34,6 +35,8 @@ export const HomeStreamScreen: React.FC<Props> = ({ onOpenManualEntry }) => {
     outboundQueue,
     optimisticVoiceTurns,
     undoWindowsByEntityId,
+    latestAnalyticsHighlight,
+    latestAnalyticsHighlightTranscript,
   } = useAppState();
   const [proofModalUrl, setProofModalUrl] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -175,18 +178,37 @@ export const HomeStreamScreen: React.FC<Props> = ({ onOpenManualEntry }) => {
         </div>
       ))}
 
-      <div className="flex items-center justify-between pt-1">
-        <h2 className="text-xs font-extrabold uppercase tracking-wider text-[#3D474D]">
+      {/* Voice Analytics Highlight Card */}
+      {latestAnalyticsHighlight && (
+        <AnalyticsVoiceHighlightCard
+          card={latestAnalyticsHighlight}
+          transcript={latestAnalyticsHighlightTranscript}
+          onDismiss={() => appStore.clearLatestAnalyticsHighlight()}
+        />
+      )}
+
+      <div className="flex items-center justify-between pt-1 gap-2">
+        <h2 className="text-xs font-extrabold uppercase tracking-wider text-[#3D474D] truncate">
           TODAY&apos;S STREAM ({todayTransactions.length + todayExpenses.length})
         </h2>
-        <button
-          type="button"
-          onClick={() => onOpenManualEntry()}
-          className="px-3 py-1.5 rounded-lg bg-[#EFECE4] border border-[#C9C4B8] text-xs font-bold flex items-center gap-1"
-        >
-          <Plus className="w-3.5 h-3.5" />
-          <span>Manual Entry</span>
-        </button>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => appStore.openAnalyticsInsights({ focus: 'SALES_TREND', range: '7D' })}
+            className="px-2.5 py-1.5 rounded-lg bg-[#FFF4ED] border border-[#EA580C]/35 text-[#C2410C] text-xs font-extrabold flex items-center gap-1"
+          >
+            <TrendingUp className="w-3.5 h-3.5" />
+            <span>Insights</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onOpenManualEntry()}
+            className="px-2.5 py-1.5 rounded-lg bg-[#EFECE4] border border-[#C9C4B8] text-xs font-bold flex items-center gap-1"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Manual</span>
+          </button>
+        </div>
       </div>
 
       {/* Optimistic Parallel Processing / Per-Bill Clarification Cards */}
