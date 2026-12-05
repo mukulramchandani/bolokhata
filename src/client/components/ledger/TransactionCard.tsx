@@ -7,6 +7,7 @@ import { formatIstTimeLabel } from '@shared/istDate';
 import { buildUpiUri, buildWhatsAppBillMessage } from '@shared/whatsappTemplates';
 import { usePlatform } from '../../adapters/PlatformProvider';
 import { appStore } from '../../state/appStore';
+import { UndoCountdownBar } from '../voice/UndoCountdownBar';
 
 interface Props {
   tx: TransactionCardDto;
@@ -14,6 +15,10 @@ interface Props {
   partyPhoneE164?: string | null;
   onEditTx: (tx: TransactionCardDto) => void;
   onViewProof?: (photoUrl: string) => void;
+  undoRemainingMs?: number;
+  undoTotalMs?: number;
+  undoBusy?: boolean;
+  onUndoTx?: () => void;
 }
 
 export const TransactionCard: React.FC<Props> = ({
@@ -22,6 +27,10 @@ export const TransactionCard: React.FC<Props> = ({
   partyPhoneE164,
   onEditTx,
   onViewProof,
+  undoRemainingMs,
+  undoTotalMs,
+  undoBusy,
+  onUndoTx,
 }) => {
   const { shareBridge, printBridge } = usePlatform();
 
@@ -103,8 +112,14 @@ export const TransactionCard: React.FC<Props> = ({
     });
   };
 
+  const showUndo = typeof undoRemainingMs === 'number' && undoRemainingMs > 0 && Boolean(onUndoTx);
+
   return (
-    <article className="bg-white rounded-[14px] p-3.5 shadow-card space-y-2.5">
+    <article
+      className={`bg-white rounded-[14px] p-3.5 shadow-card space-y-2.5 ${
+        showUndo ? 'border-l-4 border-l-[#066E43]' : ''
+      }`}
+    >
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <div className="flex items-center gap-1.5 flex-wrap">
@@ -200,6 +215,18 @@ export const TransactionCard: React.FC<Props> = ({
           <span>Edit</span>
         </button>
       </div>
+
+      {showUndo && onUndoTx && (
+        <UndoCountdownBar
+          compact
+          label={tx.partyName || 'Bill'}
+          remainingMs={undoRemainingMs!}
+          totalMs={undoTotalMs ?? 10_000}
+          busy={undoBusy}
+          onUndo={onUndoTx}
+          onEdit={() => onEditTx(tx)}
+        />
+      )}
     </article>
   );
 };

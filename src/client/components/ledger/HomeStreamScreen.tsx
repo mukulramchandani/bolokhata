@@ -1,21 +1,55 @@
 // src/client/components/ledger/HomeStreamScreen.tsx
-import React, { useState } from 'react';
-import { Plus, Sparkles, RefreshCw, Trash2, AlertCircle, X } from 'lucide-react';
-import type { TransactionCardDto } from '@shared/contracts';
+import React, { useEffect, useState } from 'react';
+import { Plus, Sparkles, RefreshCw, Trash2, AlertCircle, X, Loader2 } from 'lucide-react';
+import type { ClarificationChip, TransactionCardDto, VoiceTurnResponseDto } from '@shared/contracts';
 import { formatInr } from '@shared/currency';
+import { formatIstTimeLabel, getCurrentIstDate } from '@shared/istDate';
+import { generateUlid } from '@shared/ulid';
 import { usePlatform } from '../../adapters/PlatformProvider';
-import { useAppState } from '../../state/appStore';
+import { Earcons } from '../../adapters/media/earconsAndHaptics';
+import {
+  apiFetchJson,
+  appStore,
+  fetchAndHydrateBootstrap,
+  useAppState,
+  type OptimisticVoiceTurn,
+} from '../../state/appStore';
 import { TransactionCard } from './TransactionCard';
 import { DeferredPwaInstallBanner } from '../onboarding/DeferredPwaInstallBanner';
+import { BoloKhataMicEmblem } from '../layout/BoloKhataLogo';
+import { ClarificationSheet } from '../voice/ClarificationSheet';
+import { UndoCountdownBar } from '../voice/UndoCountdownBar';
 
 interface Props {
   onOpenManualEntry: (tx?: TransactionCardDto) => void;
 }
 
 export const HomeStreamScreen: React.FC<Props> = ({ onOpenManualEntry }) => {
-  const { syncCoordinator } = usePlatform();
-  const { shop, parties, todayTransactions, todayExpenses, outboundQueue } = useAppState();
+  const { syncCoordinator, audioRecorder, localStore } = usePlatform();
+  const {
+    shop,
+    parties,
+    todayTransactions,
+    todayExpenses,
+    outboundQueue,
+    optimisticVoiceTurns,
+    undoWindowsByEntityId,
+  } = useAppState();
   const [proofModalUrl, setProofModalUrl] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [undoBusyIds, setUndoBusyIds] = useState<Record<string, boolean>>({});
+
+  const hasActiveUndo = Object.keys(undoWindowsByEntityId).length > 0;
+  useEffect(() => {
+    if (!hasActiveUndo) return;
+    setNowMs(Date.now());
+    const timer = window.setInterval(() => {
+      const now = Date.now();
+      setNowMs(now);
+      appStore.pruneExpiredUndoWindows(now);
+    }, 250);
+    return () => window.clearInterval(timer);
+  }, [hasActiveUndo]);
 
   if (!shop) return null;
 
@@ -24,14 +58,75 @@ export const HomeStreamScreen: React.FC<Props> = ({ onOpenManualEntry }) => {
     (q) => q.status === 'NEEDS_USER_CLARIFICATION' || q.status === 'DEAD_LETTER'
   );
 
+  const handleUndoEntity = async (entityType: 'TRANSACTION' | 'EXPENSE', entityId: string) => {
+    if (undoBusyIds[entityId]) return;
+    setUndoBusyIds((prev) => ({ ...prev, [entityId]: true }));
+    Earcons.undoTapped();
+    try {
+      const path =
+        entityType === 'EXPENSE'
+          ? `/api/expenses/${encodeURIComponent(entityId)}/undo`
+          : `/api/transactions/${encodeURIComponent(entityId)}/undo`;
+      await apiFetchJson(path, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason: '10s_bar_undo' }),
+      });
+      appStore.removeCommittedEntityLocally(entityType, entityId);
+      appStore.showToast('AMBER', 'Pichhla bill undo kar diya gaya.');
+      void fetchAndHydrateBootstrap((d) => localStore.hydrateFromBootstrap(d)).catch(() => undefined);
+    } catch (err) {
+      appStore.clearUndoWindow(entityId);
+      appStore.showToast('CRIMSON', err instanceof Error ? err.message : 'Undo failed');
+      void fetchAndHydrateBootstrap((d) => localStore.hydrateFromBootstrap(d)).catch(() => undefined);
+    } finally {
+      setUndoBusyIds((prev) => {
+        const next = { ...prev };
+        delete next[entityId];
+        return next;
+      });
+    }
+  };
+
+  const handleClarifyTurn = async (turn: OptimisticVoiceTurn, chip: ClarificationChip) => {
+    if (!turn.voiceTurnId || turn.busyClarifying) return;
+    appStore.updateOptimisticVoiceTurn(turn.idempotencyKey, { busyClarifying: true });
+    try {
+      const res = await apiFetchJson<VoiceTurnResponseDto>('/api/voice/clarify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          idempotencyKey: generateUlid(),
+          pendingTurnId: turn.voiceTurnId,
+          chosenField: String(chip.patchPayload.field || 'payment_mode'),
+          value: String(chip.patchPayload.value || ''),
+          businessDateIst: getCurrentIstDate(),
+        }),
+      });
+      Earcons.committed();
+      appStore.applyVoiceTurnResolved(turn.idempotencyKey, res.data);
+      void fetchAndHydrateBootstrap((d) => localStore.hydrateFromBootstrap(d)).catch(() => undefined);
+      void audioRecorder.playTtsPayload(res.data.tts);
+    } catch (err) {
+      appStore.updateOptimisticVoiceTurn(turn.idempotencyKey, {
+        status: 'ERROR',
+        busyClarifying: false,
+        errorMessage: err instanceof Error ? err.message : 'Clarify error',
+      });
+    }
+  };
+
+  const totalCount =
+    todayTransactions.length + todayExpenses.length + optimisticVoiceTurns.length;
+
   return (
     <div className="space-y-3">
       <DeferredPwaInstallBanner />
 
       {/* Guided First Magic Moment Prompt */}
-      {todayTransactions.length === 0 && todayExpenses.length === 0 && (
-        <div className="bg-white rounded-[14px] p-4 shadow-card border-l-4 border-l-[#0A5C36] space-y-2">
-          <div className="flex items-center gap-2 text-[#044B2D] font-bold text-base">
+      {totalCount === 0 && (
+        <div className="bg-white rounded-[14px] p-4 shadow-card border-l-4 border-l-[#EA580C] space-y-2">
+          <div className="flex items-center gap-2 text-[#C2410C] font-bold text-base">
             <Sparkles className="w-5 h-5" />
             <span>Pehla Bill Bolkar Dekhein!</span>
           </div>
@@ -94,36 +189,142 @@ export const HomeStreamScreen: React.FC<Props> = ({ onOpenManualEntry }) => {
         </button>
       </div>
 
+      {/* Optimistic Parallel Processing / Per-Bill Clarification Cards */}
+      {optimisticVoiceTurns.length > 0 && (
+        <div className="space-y-2.5">
+          {optimisticVoiceTurns.map((turn) => {
+            if (turn.status === 'NEEDS_CLARIFICATION' && turn.chips) {
+              return (
+                <ClarificationSheet
+                  key={turn.idempotencyKey}
+                  embedded
+                  transcript={turn.transcript}
+                  question={turn.question || 'Confirm karein:'}
+                  chips={turn.chips}
+                  busy={Boolean(turn.busyClarifying)}
+                  onSelectChip={(chip) => void handleClarifyTurn(turn, chip)}
+                  onDismiss={() => appStore.removeOptimisticVoiceTurn(turn.idempotencyKey)}
+                />
+              );
+            }
+
+            if (turn.status === 'ERROR') {
+              return (
+                <div
+                  key={turn.idempotencyKey}
+                  className="bg-[#FEECEC] rounded-[14px] p-3 shadow-card border-l-4 border-l-[#B91C1C] flex items-start justify-between gap-2"
+                >
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex items-center gap-1.5 text-[#7F1D1D] font-bold text-sm">
+                      <AlertCircle className="w-4 h-4 shrink-0" />
+                      <span>Bill add nahi ho paya</span>
+                    </div>
+                    {turn.transcript && (
+                      <div className="text-xs text-[#7F1D1D]/80 italic truncate">
+                        &ldquo;{turn.transcript}&rdquo;
+                      </div>
+                    )}
+                    <div className="text-xs font-semibold text-[#7F1D1D]">
+                      {turn.errorMessage || 'Dobara bolein ya Manual Entry karein.'}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => appStore.removeOptimisticVoiceTurn(turn.idempotencyKey)}
+                    aria-label="Dismiss failed voice turn"
+                    className="p-1 text-[#7F1D1D]"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              );
+            }
+
+            return (
+              <div
+                key={turn.idempotencyKey}
+                className="bg-white rounded-[14px] p-3.5 shadow-card border-l-4 border-l-[#EA580C] flex items-center justify-between gap-3"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-10 h-10 rounded-full bg-gradient-to-br from-[#F97316] to-[#C2410C] flex items-center justify-center shrink-0 animate-pulse">
+                    <BoloKhataMicEmblem size={24} rupeeColor="#EA580C" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 font-bold text-sm text-[#111618]">
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-[#EA580C] shrink-0" />
+                      <span className="truncate">{turn.label}</span>
+                    </div>
+                    <div className="text-xs text-[#3D474D]">
+                      {formatIstTimeLabel(turn.createdAtMs)} • Agla bill turant bol sakte hain
+                    </div>
+                  </div>
+                </div>
+                <span className="px-2 py-1 rounded-full bg-orange-50 text-[#C2410C] text-[11px] font-bold shrink-0 border border-orange-200">
+                  Processing
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
       {/* Transactions Feed */}
       <div className="space-y-2.5">
-        {todayTransactions.map((tx) => (
-          <TransactionCard
-            key={tx.id}
-            tx={tx}
-            shop={shop}
-            partyPhoneE164={tx.partyId ? partyPhoneById.get(tx.partyId) : null}
-            onEditTx={(t) => onOpenManualEntry(t)}
-            onViewProof={(url) => setProofModalUrl(url)}
-          />
-        ))}
+        {todayTransactions.map((tx) => {
+          const undoWin = undoWindowsByEntityId[tx.id];
+          const undoRemainingMs =
+            undoWin && undoWin.expiresAtMs > nowMs ? undoWin.expiresAtMs - nowMs : undefined;
+          return (
+            <TransactionCard
+              key={tx.id}
+              tx={tx}
+              shop={shop}
+              partyPhoneE164={tx.partyId ? partyPhoneById.get(tx.partyId) : null}
+              onEditTx={(t) => onOpenManualEntry(t)}
+              onViewProof={(url) => setProofModalUrl(url)}
+              undoRemainingMs={undoRemainingMs}
+              undoTotalMs={undoWin?.totalMs}
+              undoBusy={Boolean(undoBusyIds[tx.id])}
+              onUndoTx={() => void handleUndoEntity('TRANSACTION', tx.id)}
+            />
+          );
+        })}
 
         {/* Today's Spoken/Manual Expenses */}
-        {todayExpenses.map((exp) => (
-          <div
-            key={exp.id}
-            className="bg-white rounded-[14px] p-3 shadow-card flex items-center justify-between gap-2 border-l-4 border-l-[#B91C1C]"
-          >
-            <div>
-              <div className="text-sm font-bold text-[#111618]">{exp.description}</div>
-              <div className="text-xs text-[#3D474D]">
-                Kharcha • {exp.paymentMode}
+        {todayExpenses.map((exp) => {
+          const undoWin = undoWindowsByEntityId[exp.id];
+          const undoRemainingMs =
+            undoWin && undoWin.expiresAtMs > nowMs ? undoWin.expiresAtMs - nowMs : undefined;
+          return (
+            <div
+              key={exp.id}
+              className="bg-white rounded-[14px] p-3 shadow-card space-y-2 border-l-4 border-l-[#B91C1C]"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="text-sm font-bold text-[#111618]">{exp.description}</div>
+                  <div className="text-xs text-[#3D474D]">
+                    Kharcha • {exp.paymentMode}
+                  </div>
+                </div>
+                <div className="text-base font-extrabold tabular-inr text-[#B91C1C]">
+                  -{formatInr(exp.amountPaise)}
+                </div>
               </div>
+              {undoRemainingMs !== undefined && undoRemainingMs > 0 && (
+                <UndoCountdownBar
+                  compact
+                  label={exp.description}
+                  remainingMs={undoRemainingMs}
+                  totalMs={undoWin?.totalMs ?? 10_000}
+                  busy={Boolean(undoBusyIds[exp.id])}
+                  onUndo={() => void handleUndoEntity('EXPENSE', exp.id)}
+                  onEdit={() => appStore.setState({ activeTab: 'GALLA' })}
+                />
+              )}
             </div>
-            <div className="text-base font-extrabold tabular-inr text-[#B91C1C]">
-              -{formatInr(exp.amountPaise)}
-            </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
 
       {/* Proof Image Lightbox */}

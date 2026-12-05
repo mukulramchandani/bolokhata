@@ -54,6 +54,8 @@ export class WebMediaRecorderAdapter implements IAudioRecorder {
   private speechDetected = false;
   private silenceStartMs: number | null = null;
   private autoStopFired = false;
+  private activeTtsSource: AudioBufferSourceNode | null = null;
+  private activeTtsResolve: (() => void) | null = null;
 
   unlockAudioSync(): void {
     unlockSharedAudioContextSync();
@@ -220,10 +222,36 @@ export class WebMediaRecorderAdapter implements IAudioRecorder {
     this.chunks = [];
   }
 
+  stopTtsPlayback(): void {
+    if (this.activeTtsSource) {
+      try {
+        this.activeTtsSource.onended = null;
+        this.activeTtsSource.stop();
+        this.activeTtsSource.disconnect();
+      } catch {
+        // ignore stop errors on already-ended source
+      }
+      this.activeTtsSource = null;
+    }
+    if (this.activeTtsResolve) {
+      const done = this.activeTtsResolve;
+      this.activeTtsResolve = null;
+      done();
+    }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore speechSynthesis cancel errors
+      }
+    }
+  }
+
   async playTtsPayload(tts: TtsResponsePayload): Promise<'BUFFER' | 'WEBSPEECH' | 'SUPPRESSED'> {
     if (tts.mode === 'SUPPRESSED_OFFLINE_REPLAY') {
       return 'SUPPRESSED';
     }
+    this.stopTtsPlayback();
 
     if (tts.mode === 'INLINE_AUDIO_B64' && tts.audioBase64) {
       try {
@@ -235,13 +263,21 @@ export class WebMediaRecorderAdapter implements IAudioRecorder {
         const decoded = await ctx.decodeAudioData(arrayBuf);
         await new Promise<void>((resolve) => {
           const src = ctx.createBufferSource();
+          this.activeTtsSource = src;
+          this.activeTtsResolve = resolve;
           src.buffer = decoded;
           src.connect(ctx.destination);
-          src.onended = () => resolve();
+          src.onended = () => {
+            if (this.activeTtsSource === src) this.activeTtsSource = null;
+            if (this.activeTtsResolve === resolve) this.activeTtsResolve = null;
+            resolve();
+          };
           src.start(0);
         });
         return 'BUFFER';
       } catch {
+        this.activeTtsSource = null;
+        this.activeTtsResolve = null;
         // Fallback to WebSpeech below if browser decode fails
       }
     }
@@ -251,15 +287,21 @@ export class WebMediaRecorderAdapter implements IAudioRecorder {
       try {
         window.speechSynthesis.cancel();
         await new Promise<void>((resolve) => {
+          this.activeTtsResolve = resolve;
+          const finish = () => {
+            if (this.activeTtsResolve === resolve) this.activeTtsResolve = null;
+            resolve();
+          };
           const utter = new SpeechSynthesisUtterance(tts.spokenText);
           utter.lang = tts.locale;
           utter.rate = 1.02;
-          utter.onend = () => resolve();
-          utter.onerror = () => resolve();
+          utter.onend = finish;
+          utter.onerror = finish;
           window.speechSynthesis.speak(utter);
-          setTimeout(resolve, 4500);
+          setTimeout(finish, 4500);
         });
       } catch {
+        this.activeTtsResolve = null;
         // Ignore TTS failure silently
       }
     }

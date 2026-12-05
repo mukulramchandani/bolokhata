@@ -32,6 +32,7 @@ export interface IAudioRecorder {
   stopRecording(): Promise<RecordedAudioClip>;
   cancelRecording(): Promise<void>;
   playTtsPayload(tts: TtsResponsePayload): Promise<'BUFFER' | 'WEBSPEECH' | 'SUPPRESSED'>;
+  stopTtsPlayback(): void;
 }
 
 export interface ScannedUpiStandee {

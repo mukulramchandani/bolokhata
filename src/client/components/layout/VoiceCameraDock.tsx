@@ -1,39 +1,45 @@
 // src/client/components/layout/VoiceCameraDock.tsx
-import React, { useEffect, useReducer, useRef } from 'react';
+import React, { useEffect, useReducer, useRef, useState } from 'react';
 import { Camera, Loader2, Square, Volume2 } from 'lucide-react';
-import { BoloKhataMicEmblem } from './BoloKhataLogo';
-import type { ClarificationChip, VoiceTurnResponseDto } from '@shared/contracts';
+import type { VoiceTurnResponseDto } from '@shared/contracts';
 import { generateUlid } from '@shared/ulid';
 import { getCurrentIstDate, formatIstTimeLabel } from '@shared/istDate';
 import { usePlatform } from '../../adapters/PlatformProvider';
+import type { RecordedAudioClip } from '../../adapters/interfaces';
 import { Earcons } from '../../adapters/media/earconsAndHaptics';
 import { transitionVoiceOrb } from '../../state/voiceOrbMachine';
 import { apiFetchJson, appStore, fetchAndHydrateBootstrap, useAppState } from '../../state/appStore';
-import { ClarificationSheet } from '../voice/ClarificationSheet';
-import { UndoCountdownBar } from '../voice/UndoCountdownBar';
+import { BoloKhataMicEmblem } from './BoloKhataLogo';
 
 interface Props {
   onOpenCameraSnap: () => void;
   onEditEntity: (entityType: 'TRANSACTION' | 'JOB_CARD' | 'EXPENSE', entityId: string) => void;
 }
 
-export const VoiceCameraDock: React.FC<Props> = ({ onOpenCameraSnap, onEditEntity }) => {
+export const VoiceCameraDock: React.FC<Props> = ({ onOpenCameraSnap }) => {
   const { audioRecorder, localStore, syncCoordinator } = usePlatform();
   const appState = useAppState();
   const [orbState, dispatch] = useReducer(transitionVoiceOrb, { phase: 'IDLE' });
+  const [speakingBanner, setSpeakingBanner] = useState<string | null>(null);
   const isListeningRef = useRef(false);
+  const isStartingRef = useRef(false);
+  const stopAfterStartRef = useRef(false);
+  const isStoppingRef = useRef(false);
   const pointerDownAtRef = useRef(0);
 
-  // 10-second Undo countdown timer
   useEffect(() => {
-    if (orbState.phase !== 'UNDO_COUNTDOWN_10S') return;
-    const timer = window.setInterval(() => {
-      dispatch({ type: 'TICK_UNDO', deltaMs: 250 });
-    }, 250);
-    return () => window.clearInterval(timer);
-  }, [orbState.phase]);
+    return () => {
+      audioRecorder.stopTtsPlayback();
+    };
+  }, [audioRecorder]);
 
-  const activeScreenContext = (): 'ONBOARDING' | 'HOME' | 'JOB_CARDS' | 'PARTY_DETAIL' | 'INVENTORY' | 'GALLA' => {
+  const activeScreenContext = ():
+    | 'ONBOARDING'
+    | 'HOME'
+    | 'JOB_CARDS'
+    | 'PARTY_DETAIL'
+    | 'INVENTORY'
+    | 'GALLA' => {
     if (appState.focusedPartyId) return 'PARTY_DETAIL';
     if (appState.activeTab === 'GALLA') return 'GALLA';
     if (appState.activeTab === 'SECONDARY') {
@@ -42,60 +48,26 @@ export const VoiceCameraDock: React.FC<Props> = ({ onOpenCameraSnap, onEditEntit
     return 'HOME';
   };
 
-  const submitAudioClip = async () => {
-    if (!isListeningRef.current) return;
-    isListeningRef.current = false;
-
-    const clip = await audioRecorder.stopRecording();
-    if (clip.discardedAsShortTap) {
-      dispatch({ type: 'ACCIDENTAL_SHORT_TAP' });
-      appStore.showToast('AMBER', 'Mic daba kar boliye ya ek tap karke bolne ke baad rukiye.');
-      return;
-    }
-
-    const shop = appState.shop;
-    if (!shop) {
-      dispatch({ type: 'DISMISS' });
-      return;
-    }
-
-    const idempotencyKey = generateUlid();
-    const businessDateIst = getCurrentIstDate();
-    const recordedAtMs = Date.now();
-
-    if (!appState.isOnline) {
-      Earcons.offlineQueued();
-      await syncCoordinator.enqueueAndTryFlush({
-        idempotencyKey,
-        shopId: shop.id,
-        opType: 'VOICE_TURN',
-        businessDateIst,
-        createdAtMs: recordedAtMs,
-        audioBlob: clip.blob,
-        audioMimeType: clip.mimeType,
-        audioDurationMs: clip.durationMs,
-        audioSnrDb: clip.snrDb,
-        jsonPayload: {
-          activeScreenContext: activeScreenContext(),
-          focusedPartyId: appState.focusedPartyId,
-          focusedJobCardId: appState.focusedJobCardId,
-        },
-        optimisticLabel: `Voice (${(clip.durationMs / 1000).toFixed(1)}s) — ${formatIstTimeLabel(recordedAtMs)}`,
-        status: 'PENDING',
-        retryCount: 0,
-        nextRetryAtMs: recordedAtMs,
-      });
-      dispatch({
-        type: 'QUEUED_OFFLINE',
-        idempotencyKey,
-        pendingCount: appState.outboundQueue.length + 1,
-      });
-      appStore.showToast('AMBER', 'Offline save ho gaya — network aate hi sync hoga.');
-      return;
-    }
-
-    Earcons.thinking();
-    dispatch({ type: 'START_THINKING', idempotencyKey, durationMs: clip.durationMs });
+  const processVoiceTurnInBackground = async (params: {
+    idempotencyKey: string;
+    shopId: string;
+    clip: RecordedAudioClip;
+    businessDateIst: string;
+    recordedAtMs: number;
+    screenContext: 'ONBOARDING' | 'HOME' | 'JOB_CARDS' | 'PARTY_DETAIL' | 'INVENTORY' | 'GALLA';
+    focusedPartyId: string | null;
+    focusedJobCardId: string | null;
+  }): Promise<void> => {
+    const {
+      idempotencyKey,
+      shopId,
+      clip,
+      businessDateIst,
+      recordedAtMs,
+      screenContext,
+      focusedPartyId,
+      focusedJobCardId,
+    } = params;
 
     try {
       const fd = new FormData();
@@ -108,9 +80,9 @@ export const VoiceCameraDock: React.FC<Props> = ({ onOpenCameraSnap, onEditEntit
           clientRecordedAtMs: recordedAtMs,
           audioDurationMs: clip.durationMs,
           audioSnrDb: clip.snrDb,
-          activeScreenContext: activeScreenContext(),
-          focusedPartyId: appState.focusedPartyId,
-          focusedJobCardId: appState.focusedJobCardId,
+          activeScreenContext: screenContext,
+          focusedPartyId,
+          focusedJobCardId,
           offlineReplayed: false,
         })
       );
@@ -124,33 +96,40 @@ export const VoiceCameraDock: React.FC<Props> = ({ onOpenCameraSnap, onEditEntit
       const out = res.data;
       if (out.gateOutcome === 'CLARIFICATION_ASKED') Earcons.clarification();
       else if (out.gateOutcome === 'STAGED_FOR_VERIFY') Earcons.verifyStaging();
+      else if (out.gateOutcome === 'NOISE_RETRY') Earcons.clarification();
       else Earcons.committed();
 
-      if (out.committedTransaction || out.updatedJobCard) {
-        appStore.setState({ firstBillSavedOnce: true });
-      }
-      if (out.stagedStockIn) {
-        appStore.setState({ verifyStagingSheetId: out.stagedStockIn.id });
-      }
-      if (out.whatsappReadyAction) {
-        appStore.showToast('EMERALD', `${out.tts.spokenText}`);
+      if (out.gateOutcome === 'NOISE_RETRY') {
+        appStore.updateOptimisticVoiceTurn(idempotencyKey, {
+          status: 'ERROR',
+          transcript: out.transcript || undefined,
+          errorMessage: out.tts.spokenText || 'Shoor zyada tha — dobara bolein.',
+        });
+      } else {
+        appStore.applyVoiceTurnResolved(idempotencyKey, out);
       }
 
-      dispatch({ type: 'API_RESOLVED', response: out });
+      if (out.whatsappReadyAction) {
+        appStore.showToast('EMERALD', out.tts.spokenText);
+      }
+
       void fetchAndHydrateBootstrap((d) => localStore.hydrateFromBootstrap(d)).catch(() => undefined);
 
-      if (out.tts.mode !== 'SUPPRESSED_OFFLINE_REPLAY') {
+      // Play spoken reply only when user has not started recording the next bill
+      if (out.tts.mode !== 'SUPPRESSED_OFFLINE_REPLAY' && !isListeningRef.current) {
+        setSpeakingBanner(out.tts.spokenText);
         await audioRecorder.playTtsPayload(out.tts);
-        dispatch({ type: 'TTS_ENDED' });
+        setSpeakingBanner((prev) => (prev === out.tts.spokenText ? null : prev));
       }
     } catch (err) {
       const errWithStatus = err as { status?: number; message?: string };
-      // Only queue on network/5xx failures, not 4xx quota/validation errors
+      // Queue on network/5xx failure so no spoken bill is lost
       if (!errWithStatus.status || errWithStatus.status >= 500) {
+        appStore.removeOptimisticVoiceTurn(idempotencyKey);
         Earcons.offlineQueued();
         await syncCoordinator.enqueueAndTryFlush({
           idempotencyKey,
-          shopId: shop.id,
+          shopId,
           opType: 'VOICE_TURN',
           businessDateIst,
           createdAtMs: recordedAtMs,
@@ -159,38 +138,123 @@ export const VoiceCameraDock: React.FC<Props> = ({ onOpenCameraSnap, onEditEntit
           audioDurationMs: clip.durationMs,
           audioSnrDb: clip.snrDb,
           jsonPayload: {
-            activeScreenContext: activeScreenContext(),
-            focusedPartyId: appState.focusedPartyId,
-            focusedJobCardId: appState.focusedJobCardId,
+            activeScreenContext: screenContext,
+            focusedPartyId,
+            focusedJobCardId,
           },
           optimisticLabel: `Voice (${(clip.durationMs / 1000).toFixed(1)}s) — ${formatIstTimeLabel(recordedAtMs)}`,
           status: 'PENDING',
           retryCount: 0,
           nextRetryAtMs: recordedAtMs + 2000,
         });
-        dispatch({ type: 'DISMISS' });
         appStore.showToast('AMBER', 'Network slow hai — bill queue mein surakshit hai.');
       } else {
-        dispatch({ type: 'DISMISS' });
-        appStore.showToast('CRIMSON', errWithStatus.message || 'Voice turn error');
+        appStore.updateOptimisticVoiceTurn(idempotencyKey, {
+          status: 'ERROR',
+          errorMessage: errWithStatus.message || 'Voice bill error — dobara bolein.',
+        });
       }
     }
   };
 
+  const submitAudioClip = async () => {
+    if (!isListeningRef.current || isStoppingRef.current) return;
+    isListeningRef.current = false;
+    isStoppingRef.current = true;
+
+    let clip: RecordedAudioClip;
+    try {
+      clip = await audioRecorder.stopRecording();
+    } finally {
+      isStoppingRef.current = false;
+      dispatch({ type: 'DISMISS' });
+    }
+
+    if (clip.discardedAsShortTap) {
+      appStore.showToast('AMBER', 'Mic daba kar boliye ya ek tap karke bolne ke baad rukiye.');
+      return;
+    }
+
+    const current = appStore.getState();
+    const shop = current.shop;
+    if (!shop) return;
+
+    const idempotencyKey = generateUlid();
+    const businessDateIst = getCurrentIstDate();
+    const recordedAtMs = Date.now();
+    const screenCtx = activeScreenContext();
+
+    if (!current.isOnline) {
+      Earcons.offlineQueued();
+      await syncCoordinator.enqueueAndTryFlush({
+        idempotencyKey,
+        shopId: shop.id,
+        opType: 'VOICE_TURN',
+        businessDateIst,
+        createdAtMs: recordedAtMs,
+        audioBlob: clip.blob,
+        audioMimeType: clip.mimeType,
+        audioDurationMs: clip.durationMs,
+        audioSnrDb: clip.snrDb,
+        jsonPayload: {
+          activeScreenContext: screenCtx,
+          focusedPartyId: current.focusedPartyId,
+          focusedJobCardId: current.focusedJobCardId,
+        },
+        optimisticLabel: `Voice (${(clip.durationMs / 1000).toFixed(1)}s) — ${formatIstTimeLabel(recordedAtMs)}`,
+        status: 'PENDING',
+        retryCount: 0,
+        nextRetryAtMs: recordedAtMs,
+      });
+      appStore.showToast('AMBER', 'Offline save ho gaya — network aate hi sync hoga.');
+      return;
+    }
+
+    // Show optimistic card immediately in Today's Stream and leave mic ready for the next bill!
+    Earcons.thinking();
+    appStore.addOptimisticVoiceTurn({
+      idempotencyKey,
+      createdAtMs: recordedAtMs,
+      durationMs: clip.durationMs,
+      status: 'PROCESSING',
+      label: `Bill (${(clip.durationMs / 1000).toFixed(1)}s) process ho raha hai...`,
+    });
+
+    void processVoiceTurnInBackground({
+      idempotencyKey,
+      shopId: shop.id,
+      clip,
+      businessDateIst,
+      recordedAtMs,
+      screenContext: screenCtx,
+      focusedPartyId: current.focusedPartyId,
+      focusedJobCardId: current.focusedJobCardId,
+    });
+  };
+
   const handleMicPointerDown = async (e: React.PointerEvent<HTMLButtonElement>) => {
     e.preventDefault();
-    // Synchronous Safari/Chrome AudioContext unlock inside user gesture BEFORE any await!
     audioRecorder.unlockAudioSync();
+    audioRecorder.stopTtsPlayback();
+    setSpeakingBanner(null);
 
+    if (isStartingRef.current) {
+      if (orbState.phase === 'LISTENING' && orbState.mode === 'TAP_TOGGLE') {
+        stopAfterStartRef.current = true;
+      }
+      return;
+    }
     if (orbState.phase === 'LISTENING' && orbState.mode === 'TAP_TOGGLE') {
       await submitAudioClip();
       return;
     }
-    if (orbState.phase === 'THINKING') return;
+    if (isListeningRef.current || isStoppingRef.current) return;
 
     const nowMs = Date.now();
     pointerDownAtRef.current = nowMs;
     isListeningRef.current = true;
+    isStartingRef.current = true;
+    stopAfterStartRef.current = false;
     Earcons.listening();
     dispatch({ type: 'POINTER_DOWN', nowMs });
 
@@ -203,7 +267,14 @@ export const VoiceCameraDock: React.FC<Props> = ({ onOpenCameraSnap, onEditEntit
           void submitAudioClip();
         },
       });
+      isStartingRef.current = false;
+      if (stopAfterStartRef.current) {
+        stopAfterStartRef.current = false;
+        await submitAudioClip();
+      }
     } catch {
+      isStartingRef.current = false;
+      stopAfterStartRef.current = false;
       isListeningRef.current = false;
       dispatch({ type: 'DISMISS' });
       appStore.showToast('CRIMSON', 'Microphone permission chalu karein.');
@@ -216,57 +287,11 @@ export const VoiceCameraDock: React.FC<Props> = ({ onOpenCameraSnap, onEditEntit
     dispatch({ type: 'POINTER_UP', nowMs: Date.now() });
 
     if (heldMs >= 450 && orbState.mode === 'HOLD') {
-      await submitAudioClip();
-    }
-  };
-
-  const handleSelectChip = async (chip: ClarificationChip) => {
-    if (orbState.phase !== 'CLARIFICATION_CHIPS') return;
-    const turnId = orbState.turnId;
-    dispatch({ type: 'CHIP_SELECTED', chip });
-
-    try {
-      const res = await apiFetchJson<VoiceTurnResponseDto>('/api/voice/clarify', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          idempotencyKey: generateUlid(),
-          pendingTurnId: turnId,
-          chosenField: String(chip.patchPayload.field || 'payment_mode'),
-          value: String(chip.patchPayload.value || ''),
-          businessDateIst: getCurrentIstDate(),
-        }),
-      });
-      Earcons.committed();
-      dispatch({ type: 'API_RESOLVED', response: res.data });
-      void fetchAndHydrateBootstrap((d) => localStore.hydrateFromBootstrap(d)).catch(() => undefined);
-      await audioRecorder.playTtsPayload(res.data.tts);
-      dispatch({ type: 'TTS_ENDED' });
-    } catch (err) {
-      dispatch({ type: 'DISMISS' });
-      appStore.showToast('CRIMSON', err instanceof Error ? err.message : 'Clarify error');
-    }
-  };
-
-  const handleUndo = async () => {
-    if (orbState.phase !== 'UNDO_COUNTDOWN_10S') return;
-    const { entityType, entityId } = orbState;
-    Earcons.undoTapped();
-    dispatch({ type: 'UNDO_TAPPED' });
-    try {
-      const path =
-        entityType === 'EXPENSE'
-          ? `/api/expenses/${encodeURIComponent(entityId)}/undo`
-          : `/api/transactions/${encodeURIComponent(entityId)}/undo`;
-      await apiFetchJson(path, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ reason: '10s_bar_undo' }),
-      });
-      appStore.showToast('AMBER', 'Pichhla bill undo kar diya gaya.');
-      void fetchAndHydrateBootstrap((d) => localStore.hydrateFromBootstrap(d)).catch(() => undefined);
-    } catch (err) {
-      appStore.showToast('CRIMSON', err instanceof Error ? err.message : 'Undo failed');
+      if (isStartingRef.current) {
+        stopAfterStartRef.current = true;
+      } else {
+        await submitAudioClip();
+      }
     }
   };
 
@@ -275,43 +300,48 @@ export const VoiceCameraDock: React.FC<Props> = ({ onOpenCameraSnap, onEditEntit
       ? 1 + Math.max(0.05, Math.min(0.45, (orbState.rmsDb + 55) / 75))
       : 1;
 
+  const processingCount = appState.optimisticVoiceTurns.filter(
+    (t) => t.status === 'PROCESSING'
+  ).length;
+  const needsClarifyCount = appState.optimisticVoiceTurns.filter(
+    (t) => t.status === 'NEEDS_CLARIFICATION'
+  ).length;
+
   return (
     <div className="no-print pointer-events-none fixed bottom-[60px] left-0 right-0 z-30 max-w-md mx-auto">
       <div className="pointer-events-auto">
-        {orbState.phase === 'CLARIFICATION_CHIPS' && (
-          <ClarificationSheet
-            question={orbState.question}
-            chips={orbState.chips}
-            onSelectChip={(chip) => void handleSelectChip(chip)}
-            onDismiss={() => dispatch({ type: 'DISMISS' })}
-          />
+        {appState.activeTab !== 'HOME' && (processingCount > 0 || needsClarifyCount > 0) && (
+          <button
+            type="button"
+            onClick={() =>
+              appStore.setState({
+                activeTab: 'HOME',
+                focusedPartyId: null,
+                focusedJobCardId: null,
+              })
+            }
+            className="mx-auto mb-2 px-3.5 py-1.5 rounded-full bg-[#111618] text-white text-xs font-bold shadow-lg flex items-center gap-2"
+          >
+            {processingCount > 0 && <Loader2 className="w-3.5 h-3.5 animate-spin text-[#F97316]" />}
+            <span>
+              {needsClarifyCount > 0
+                ? `${needsClarifyCount} bill confirmation chahiye • Aaj dekhein`
+                : `${processingCount} bill process ho raha hai • Aaj dekhein`}
+            </span>
+          </button>
         )}
 
-        {orbState.phase === 'UNDO_COUNTDOWN_10S' && (
-          <UndoCountdownBar
-            label={orbState.label}
-            remainingMs={orbState.remainingMs}
-            totalMs={orbState.totalMs}
-            onUndo={() => void handleUndo()}
-            onEdit={() => {
-              const { entityType, entityId } = orbState;
-              dispatch({ type: 'DISMISS' });
-              onEditEntity(entityType, entityId);
-            }}
-          />
-        )}
-
-        {orbState.phase === 'SPEAKING' && (
+        {speakingBanner && orbState.phase !== 'LISTENING' && (
           <div className="mx-3 mb-2 px-3.5 py-2.5 rounded-[14px] bg-[#066E43] text-white shadow-lg flex items-center gap-2 text-sm font-bold">
             <Volume2 className="w-4 h-4 shrink-0 animate-pulse" />
-            <span>{orbState.spokenText}</span>
+            <span>{speakingBanner}</span>
           </div>
         )}
 
         {orbState.phase === 'LISTENING' && (
-          <div className="mx-auto w-fit mb-2 px-3.5 py-1 rounded-full bg-[#D9480F] text-white text-xs font-bold shadow">
+          <div className="mx-auto w-fit mb-2 px-3.5 py-1 rounded-full bg-[#DC2626] text-white text-xs font-bold shadow">
             {orbState.mode === 'HOLD'
-              ? 'Bolte rahiye — chhodne par save hoga'
+              ? 'Bolte rahiye — chhodne par turant bill queue hoga'
               : 'Sun rahe hain — rokne ke liye tap karein'}
           </div>
         )}
@@ -340,21 +370,23 @@ export const VoiceCameraDock: React.FC<Props> = ({ onOpenCameraSnap, onEditEntit
             type="button"
             onPointerDown={(e) => void handleMicPointerDown(e)}
             onPointerUp={() => void handleMicPointerUp()}
+            onPointerCancel={() => void handleMicPointerUp()}
             aria-label="Bolo Voice Button"
             className={`relative w-[68px] h-[68px] rounded-full text-white flex flex-col items-center justify-center shadow-lg ring-4 ring-white transition-colors select-none touch-none ${
               orbState.phase === 'LISTENING'
                 ? 'bg-[#DC2626]'
-                : orbState.phase === 'THINKING'
-                  ? 'bg-[#D97706]'
-                  : 'bg-gradient-to-br from-[#F97316] to-[#C2410C] animate-orb-idle'
+                : 'bg-gradient-to-br from-[#F97316] to-[#C2410C] animate-orb-idle'
             }`}
           >
-            {orbState.phase === 'THINKING' ? (
-              <Loader2 className="w-7 h-7 animate-spin" />
-            ) : orbState.phase === 'LISTENING' ? (
+            {orbState.phase === 'LISTENING' ? (
               <Square className="w-6 h-6 fill-current" />
             ) : (
               <BoloKhataMicEmblem size={42} rupeeColor="#EA580C" />
+            )}
+            {processingCount > 0 && orbState.phase !== 'LISTENING' && (
+              <span className="absolute -top-1 -right-1 min-w-[20px] h-5 px-1 rounded-full bg-[#111618] text-white text-[11px] font-extrabold flex items-center justify-center border-2 border-white">
+                {processingCount}
+              </span>
             )}
           </button>
         </div>

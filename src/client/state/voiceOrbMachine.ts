@@ -138,25 +138,9 @@ export function transitionVoiceOrb(state: VoiceOrbState, event: VoiceOrbEvent): 
       return { phase: 'IDLE' };
     }
 
-    case 'TTS_ENDED': {
+    case 'TTS_ENDED':
       if (state.phase !== 'SPEAKING') return state;
-      const r = state.pendingResponse;
-      if (r.undoToken) {
-        return {
-          phase: 'UNDO_COUNTDOWN_10S',
-          entityType: r.undoToken.entityType,
-          entityId: r.undoToken.entityId,
-          remainingMs: Math.max(2000, r.undoToken.expiresAtMs - Date.now()),
-          totalMs: 10_000,
-          label: r.committedTransaction
-            ? `${r.committedTransaction.partyName || 'Bill'}`
-            : r.createdExpense
-              ? r.createdExpense.description
-              : 'Entry',
-        };
-      }
       return { phase: 'IDLE' };
-    }
 
     case 'TICK_UNDO': {
       if (state.phase !== 'UNDO_COUNTDOWN_10S') return state;
