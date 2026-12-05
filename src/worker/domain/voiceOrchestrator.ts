@@ -19,6 +19,7 @@ import {
   type ShopProfileDto,
   type SupportedLocale,
   type TradeCategory,
+  type TtsResponsePayload,
   type VoiceTurnMetaSchema,
   type VoiceTurnResponseDto,
 } from '@shared/contracts';
@@ -422,13 +423,16 @@ export class VoiceTurnOrchestrator {
       const suppressTtsAudio = params.meta.offlineReplayed && ageMs > 20_000;
 
       // 3. Noise retry fast exit (zero ledger mutations)
+      const shouldDeferTts = Boolean(params.meta.deferTts && !suppressTtsAudio);
       if (extraction.acoustic_quality === 'UNINTELLIGIBLE' || extraction.intent === 'NOISE_RETRY') {
         const reply = buildNoiseRetryReply(extraction.detected_locale);
-        const ttsRes = await this.deps.tts.synthesize({
-          text: reply,
-          locale: extraction.detected_locale,
-          suppressAudio: suppressTtsAudio,
-        });
+        const ttsRes = shouldDeferTts
+          ? this.buildDeferredTtsPayload(reply, extraction.detected_locale)
+          : await this.deps.tts.synthesize({
+              text: reply,
+              locale: extraction.detected_locale,
+              suppressAudio: suppressTtsAudio,
+            });
         await this.persistVoiceTurn({
           id: voiceTurnId,
           shopId: shop.id,
@@ -532,6 +536,23 @@ export class VoiceTurnOrchestrator {
     }
   }
 
+  private buildDeferredTtsPayload(
+    text: string,
+    locale: SupportedLocale
+  ): { payload: TtsResponsePayload; latencyMs: number } {
+    const words = (text || 'Ho gaya!').trim().split(/\s+/).filter(Boolean);
+    const spokenText = words.length <= 15 ? words.join(' ') : words.slice(0, 15).join(' ');
+    return {
+      payload: {
+        mode: 'CLIENT_SPEECH_SYNTHESIS',
+        provider: 'client-webspeech',
+        locale,
+        spokenText,
+      },
+      latencyMs: 0,
+    };
+  }
+
   private buildClarificationChipsFromExtraction(
     extraction: VoiceExtractionResult
   ): [ClarificationChip, ClarificationChip] {
@@ -590,11 +611,14 @@ export class VoiceTurnOrchestrator {
     businessDateIst: string;
     extraDraftFields?: Record<string, unknown>;
   }): Promise<{ response: VoiceTurnResponseDto; deduplicated: boolean; ttsChars: number }> {
-    const ttsRes = await this.deps.tts.synthesize({
-      text: params.question,
-      locale: params.extraction.detected_locale,
-      suppressAudio: params.suppressTtsAudio,
-    });
+    const shouldDeferTts = Boolean(params.meta.deferTts && !params.suppressTtsAudio);
+    const ttsRes = shouldDeferTts
+      ? this.buildDeferredTtsPayload(params.question, params.extraction.detected_locale)
+      : await this.deps.tts.synthesize({
+          text: params.question,
+          locale: params.extraction.detected_locale,
+          suppressAudio: params.suppressTtsAudio,
+        });
 
     const pendingDraft = {
       extraction: params.extraction,
@@ -1782,11 +1806,14 @@ export class VoiceTurnOrchestrator {
         break;
     }
 
-    const ttsRes = await this.deps.tts.synthesize({
-      text: spokenReply,
-      locale: extraction.detected_locale,
-      suppressAudio: params.suppressTtsAudio,
-    });
+    const shouldDeferTts = Boolean(meta.deferTts && !params.suppressTtsAudio);
+    const ttsRes = shouldDeferTts
+      ? this.buildDeferredTtsPayload(spokenReply, extraction.detected_locale)
+      : await this.deps.tts.synthesize({
+          text: spokenReply,
+          locale: extraction.detected_locale,
+          suppressAudio: params.suppressTtsAudio,
+        });
 
     await this.persistVoiceTurn({
       id: voiceTurnId,

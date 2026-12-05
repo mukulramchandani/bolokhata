@@ -292,6 +292,12 @@ export const VoiceTurnMetaSchema = z.object({
   focusedJobCardId: UlidSchema.nullable().optional(),
   pendingClarificationTurnId: UlidSchema.nullable().optional(),
   offlineReplayed: z.boolean().default(false),
+  deferTts: z.boolean().optional(),
+});
+
+export const SynthesizeTtsReqSchema = z.object({
+  text: z.string().trim().min(1).max(300),
+  locale: LocaleSchema.default('hi-IN'),
 });
 
 export const ClarifyReplyReqSchema = z.object({

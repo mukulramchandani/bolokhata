@@ -55,13 +55,15 @@ export class GeminiMultimodalAdapter implements IMultimodalExtractor {
     systemInstruction: string,
     responseSchema: Record<string, unknown>,
     timeoutMs: number,
-    thinkingLevel: 'minimal' | 'low' = 'minimal'
+    thinkingLevel: 'minimal' | 'low' = 'minimal',
+    maxOutputTokens: number = 900
   ): Promise<string> {
     const body = JSON.stringify({
       systemInstruction: { parts: [{ text: systemInstruction }] },
       contents,
       generationConfig: {
         temperature: 0.1,
+        maxOutputTokens,
         responseMimeType: 'application/json',
         responseSchema,
         thinkingConfig: { thinkingLevel },
@@ -152,7 +154,8 @@ export class GeminiMultimodalAdapter implements IMultimodalExtractor {
       VOICE_SYSTEM_PROMPT,
       VOICE_EXTRACTION_JSON_SCHEMA as unknown as Record<string, unknown>,
       20_000,
-      'minimal'
+      'minimal',
+      900
     );
 
     const parsed = VoiceExtractionResultSchema.parse(JSON.parse(rawJson));
@@ -195,7 +198,8 @@ export class GeminiMultimodalAdapter implements IMultimodalExtractor {
       VOICE_SYSTEM_PROMPT,
       VOICE_EXTRACTION_JSON_SCHEMA as unknown as Record<string, unknown>,
       14_000,
-      'minimal'
+      'minimal',
+      600
     );
 
     const parsed = VoiceExtractionResultSchema.parse(JSON.parse(rawJson));
@@ -249,7 +253,8 @@ export class GeminiMultimodalAdapter implements IMultimodalExtractor {
       SNAP_SYSTEM_PROMPT,
       SNAP_EXTRACTION_JSON_SCHEMA as unknown as Record<string, unknown>,
       22_000,
-      'low'
+      'low',
+      1400
     );
 
     const parsed = SnapExtractionResultSchema.parse(JSON.parse(rawJson));

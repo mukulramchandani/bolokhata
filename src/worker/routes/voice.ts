@@ -1,9 +1,14 @@
 // src/worker/routes/voice.ts
 import { Hono } from 'hono';
-import { ClarifyReplyReqSchema, VoiceTurnMetaSchema } from '@shared/contracts';
+import {
+  ClarifyReplyReqSchema,
+  SynthesizeTtsReqSchema,
+  VoiceTurnMetaSchema,
+} from '@shared/contracts';
 import type { HonoAppEnv } from '../env';
 import { sessionAuthMiddleware } from '../middleware/sessionAuth';
 import { enforceAndIncrementQuota, recordQuotaUsage } from '../middleware/quotaGuard';
+import { getGcpAccessToken } from '../ai/gcpAuth';
 import { GeminiMultimodalAdapter } from '../ai/geminiAdapter';
 import { SarvamSaarasAsrAdapter } from '../ai/sarvamAsrAdapter';
 import { GcpChirp2AsrAdapter } from '../ai/gcpChirpAsrAdapter';
@@ -39,7 +44,16 @@ voiceRoutes.use('*', sessionAuthMiddleware);
 
 voiceRoutes.post('/turn', async (c) => {
   const auth = c.get('auth')!;
-  const quotaCheck = await enforceAndIncrementQuota(c, auth.shop.id, auth.shop.isGuest, 'VOICE');
+
+  // Run quota lookup, multipart body parse, and cold WIF token warm-up concurrently
+  const [quotaCheck, formData] = await Promise.all([
+    enforceAndIncrementQuota(c, auth.shop.id, auth.shop.isGuest, 'VOICE'),
+    c.req.formData(),
+    c.env.GCP_VERTEX_SERVICE_ACCOUNT_JSON && !c.env.GEMINI_API_KEY
+      ? getGcpAccessToken(c.env.GCP_VERTEX_SERVICE_ACCOUNT_JSON).catch(() => null)
+      : Promise.resolve(null),
+  ]);
+
   if (!quotaCheck.allowed) {
     return c.json(
       {
@@ -59,7 +73,6 @@ voiceRoutes.post('/turn', async (c) => {
     );
   }
 
-  const formData = await c.req.formData();
   const audioPart = formData.get('audio');
   const metaPart = formData.get('meta');
   const intakeImagePart = formData.get('intakeImage');
@@ -117,7 +130,12 @@ voiceRoutes.post('/turn', async (c) => {
   });
 
   if (!deduplicated) {
-    await recordQuotaUsage(c.env.DB, auth.shop.id, 'VOICE', ttsChars);
+    const quotaPromise = recordQuotaUsage(c.env.DB, auth.shop.id, 'VOICE', ttsChars);
+    try {
+      c.executionCtx.waitUntil(quotaPromise);
+    } catch {
+      await quotaPromise;
+    }
   }
 
   return c.json({
@@ -126,6 +144,27 @@ voiceRoutes.post('/turn', async (c) => {
     serverTimeMs: Date.now(),
     deduplicated,
     data: response,
+  });
+});
+
+voiceRoutes.post('/tts', async (c) => {
+  const body = SynthesizeTtsReqSchema.parse(await c.req.json());
+  const tts = new ResilientTtsChain({
+    gcpSpeechServiceAccountJson: c.env.GCP_SPEECH_SERVICE_ACCOUNT_JSON,
+    gcpTtsApiKey: c.env.GCP_TTS_API_KEY,
+    sarvamApiKey: c.env.SARVAM_API_KEY,
+    geminiApiKey: c.env.GEMINI_API_KEY,
+  });
+  const out = await tts.synthesize({
+    text: body.text,
+    locale: body.locale,
+    suppressAudio: false,
+  });
+  return c.json({
+    ok: true,
+    requestId: c.get('requestId'),
+    serverTimeMs: Date.now(),
+    data: out.payload,
   });
 });
 

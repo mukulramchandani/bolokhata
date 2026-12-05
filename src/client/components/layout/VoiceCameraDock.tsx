@@ -1,7 +1,7 @@
 // src/client/components/layout/VoiceCameraDock.tsx
 import React, { useEffect, useReducer, useRef, useState } from 'react';
 import { Camera, Loader2, Square, Volume2 } from 'lucide-react';
-import type { VoiceTurnResponseDto } from '@shared/contracts';
+import type { TtsResponsePayload, VoiceTurnResponseDto } from '@shared/contracts';
 import { generateUlid } from '@shared/ulid';
 import { getCurrentIstDate, formatIstTimeLabel } from '@shared/istDate';
 import { usePlatform } from '../../adapters/PlatformProvider';
@@ -84,6 +84,7 @@ export const VoiceCameraDock: React.FC<Props> = ({ onOpenCameraSnap }) => {
           focusedPartyId,
           focusedJobCardId,
           offlineReplayed: false,
+          deferTts: true,
         })
       );
 
@@ -115,10 +116,30 @@ export const VoiceCameraDock: React.FC<Props> = ({ onOpenCameraSnap }) => {
 
       void fetchAndHydrateBootstrap((d) => localStore.hydrateFromBootstrap(d)).catch(() => undefined);
 
-      // Play spoken reply only when user has not started recording the next bill
+      // Play spoken reply asynchronously (fetching natural Chirp 3 HD TTS after commit so bill card appears ~600ms faster)
       if (out.tts.mode !== 'SUPPRESSED_OFFLINE_REPLAY' && !isListeningRef.current) {
         setSpeakingBanner(out.tts.spokenText);
-        await audioRecorder.playTtsPayload(out.tts);
+        let ttsToPlay = out.tts;
+        if (ttsToPlay.mode === 'CLIENT_SPEECH_SYNTHESIS' && navigator.onLine && ttsToPlay.spokenText) {
+          try {
+            const ttsRes = await apiFetchJson<TtsResponsePayload>('/api/voice/tts', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                text: ttsToPlay.spokenText,
+                locale: ttsToPlay.locale,
+              }),
+            });
+            if (!isListeningRef.current) {
+              ttsToPlay = ttsRes.data;
+            }
+          } catch {
+            // Seamlessly fall back to instant local browser WebSpeech playback
+          }
+        }
+        if (!isListeningRef.current) {
+          await audioRecorder.playTtsPayload(ttsToPlay);
+        }
         setSpeakingBanner((prev) => (prev === out.tts.spokenText ? null : prev));
       }
     } catch (err) {

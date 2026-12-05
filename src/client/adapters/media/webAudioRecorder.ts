@@ -50,6 +50,7 @@ export class WebMediaRecorderAdapter implements IAudioRecorder {
   private sourceNode: MediaStreamAudioSourceNode | null = null;
   private analyserNode: AnalyserNode | null = null;
   private noiseSamples: number[] = [];
+  private allRmsSamples: number[] = [];
   private speechPeakDb = -70;
   private speechDetected = false;
   private silenceStartMs: number | null = null;
@@ -79,6 +80,7 @@ export class WebMediaRecorderAdapter implements IAudioRecorder {
     const mimeType = negotiateVoiceMimeType();
     this.chunks = [];
     this.noiseSamples = [];
+    this.allRmsSamples = [];
     this.speechPeakDb = -70;
     this.speechDetected = false;
     this.silenceStartMs = null;
@@ -111,13 +113,16 @@ export class WebMediaRecorderAdapter implements IAudioRecorder {
       const db = computeRmsDecibels(buf);
       const elapsed = Date.now() - this.startedAtMs;
 
+      if (this.allRmsSamples.length < 300) {
+        this.allRmsSamples.push(db);
+      }
       if (elapsed <= 320) {
         this.noiseSamples.push(db);
       }
 
       const noiseFloor =
         this.noiseSamples.length > 0
-          ? this.noiseSamples.reduce((a, b) => a + b, 0) / this.noiseSamples.length
+          ? Math.min(...this.noiseSamples)
           : -52;
       const speechThresh = Math.min(-18, noiseFloor + 9);
 
@@ -175,10 +180,15 @@ export class WebMediaRecorderAdapter implements IAudioRecorder {
 
   async stopRecording(): Promise<RecordedAudioClip> {
     const durationMs = Math.max(0, Date.now() - this.startedAtMs);
-    const noiseFloor =
-      this.noiseSamples.length > 0
-        ? this.noiseSamples.reduce((a, b) => a + b, 0) / this.noiseSamples.length
-        : -50;
+    let noiseFloor = -50;
+    if (this.allRmsSamples.length > 0) {
+      // Use the 20th-percentile quietest frames so immediate speech at <320ms doesn't inflate noise floor
+      const sorted = [...this.allRmsSamples].sort((a, b) => a - b);
+      const p20Idx = Math.min(sorted.length - 1, Math.floor(sorted.length * 0.2));
+      noiseFloor = sorted[p20Idx] ?? -50;
+    } else if (this.noiseSamples.length > 0) {
+      noiseFloor = this.noiseSamples.reduce((a, b) => a + b, 0) / this.noiseSamples.length;
+    }
     const snrDb = Math.max(-10, Math.min(45, this.speechPeakDb - noiseFloor));
 
     const recorder = this.mediaRecorder;

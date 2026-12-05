@@ -665,5 +665,53 @@ describe('BoloKhata V1.0 End-to-End Edge Worker + D1 + R2 Integration', () => {
     });
     expect(resolved.gateOutcome).toBe('COMMITTED');
     expect(resolved.committedTransaction?.totalAmountPaise).toBe(55000);
+
+    // Verify deferTts skips blocking server TTS during /api/voice/turn and /api/voice/tts synthesizes on demand
+    let ttsCalled = 0;
+    const trackingTts: ITtsProvider = {
+      async synthesize(args) {
+        ttsCalled += 1;
+        return mockTts.synthesize(args);
+      },
+    };
+    const fastOrch = new VoiceTurnOrchestrator({
+      db: typedEnv.DB,
+      mediaBucket: typedEnv.MEDIA_BUCKET,
+      extractor: mockExtractor,
+      primaryAsr: mockAsr,
+      fallbackAsr: mockFallbackAsr,
+      tts: trackingTts,
+    });
+    const deferredOut = await fastOrch.processVoiceTurn({
+      auth: {
+        sessionId: generateUlid(),
+        sessionState: 'GUEST_ACTIVE',
+        clientIpHash: 'hash',
+        userAgentShort: 'vitest',
+        shop: { ...shopProfile, voicePipelineFlag: 'SINGLE_HOP_GEMINI' },
+      },
+      meta: {
+        idempotencyKey: generateUlid(),
+        businessDateIst: todayIst,
+        clientRecordedAtMs: Date.now(),
+        audioDurationMs: 2200,
+        audioSnrDb: 18,
+        activeScreenContext: 'HOME',
+        offlineReplayed: false,
+        deferTts: true,
+      },
+      audioBytes: new Uint8Array([1, 2, 3, 4]).buffer,
+      audioMimeType: 'audio/webm',
+    });
+    expect(ttsCalled).toBe(0);
+    expect(deferredOut.response.tts.mode).toBe('CLIENT_SPEECH_SYNTHESIS');
+
+    const ttsApiRes = await apiJson<{ mode: string; spokenText: string }>('/api/voice/tts', {
+      method: 'POST',
+      cookie: extractSessionCookie(g.res),
+      body: { text: deferredOut.response.tts.spokenText, locale: 'hi-IN' },
+    });
+    expect(ttsApiRes.status).toBe(200);
+    expect(ttsApiRes.json.data.spokenText).toBeTruthy();
   });
 });

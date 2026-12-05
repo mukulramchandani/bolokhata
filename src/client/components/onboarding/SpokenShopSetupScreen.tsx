@@ -6,6 +6,7 @@ import {
   TRADE_VERTICAL_CONFIG,
   type ShopProfileDto,
   type TradeCategory,
+  type TtsResponsePayload,
   type VoiceTurnResponseDto,
 } from '@shared/contracts';
 import { generateUlid } from '@shared/ulid';
@@ -74,13 +75,32 @@ export const SpokenShopSetupScreen: React.FC<Props> = ({ shop }) => {
           audioSnrDb: clip.snrDb,
           activeScreenContext: 'ONBOARDING',
           offlineReplayed: false,
+          deferTts: true,
         })
       );
       const res = await apiFetchJson<VoiceTurnResponseDto>('/api/voice/turn', {
         method: 'POST',
         body: fd,
       });
-      await audioRecorder.playTtsPayload(res.data.tts);
+      void (async () => {
+        let ttsToPlay = res.data.tts;
+        if (ttsToPlay.mode === 'CLIENT_SPEECH_SYNTHESIS' && navigator.onLine && ttsToPlay.spokenText) {
+          try {
+            const ttsRes = await apiFetchJson<TtsResponsePayload>('/api/voice/tts', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                text: ttsToPlay.spokenText,
+                locale: ttsToPlay.locale,
+              }),
+            });
+            ttsToPlay = ttsRes.data;
+          } catch {
+            // Fall back to instant WebSpeech
+          }
+        }
+        await audioRecorder.playTtsPayload(ttsToPlay).catch(() => undefined);
+      })();
       if (res.data.updatedShopProfile) {
         setShopName(res.data.updatedShopProfile.shopName);
         setTradeCategory(res.data.updatedShopProfile.tradeCategory);
