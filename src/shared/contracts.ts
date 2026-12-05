@@ -346,6 +346,19 @@ export interface VoiceTurnResponseDto {
     messageBody: string;
     upiUri?: string;
   };
+  analyticsHighlightCard?: {
+    focus: AnalyticsFocus;
+    range: AnalyticsRange;
+    title: string;
+    metricPrimary: string;
+    metricSecondary?: string;
+    deepLinkTab: 'GALLA_INSIGHTS';
+    reorderWhatsappAction?: {
+      buttonLabel: string;
+      messageBody: string;
+      supplierPhoneE164?: string | null;
+    };
+  };
 }
 
 // Transaction, Job Card, Party, Inventory & Snap Contracts
@@ -362,6 +375,7 @@ export const LineItemInputSchema = z.object({
   unitLabel: z.string().trim().min(1).max(16).default('pcs'),
   unitPricePaise: z.number().int().min(0),
   gstRateBps: GstRateBpsSchema.default(0),
+  itemKind: z.enum(['PRODUCT', 'SPARE_PART', 'LABOR_CHARGE']).default('PRODUCT'),
 });
 
 export const ManualTransactionReqSchema = z.object({
@@ -558,6 +572,9 @@ export interface TransactionItemDto {
   sgstPaise: number;
   igstPaise: number;
   lineTotalPaise: number;
+  itemKind?: 'PRODUCT' | 'SPARE_PART' | 'LABOR_CHARGE';
+  unitCostSnapshotPaise?: number;
+  costKnown?: boolean;
 }
 
 export interface TransactionCardDto {
@@ -605,6 +622,7 @@ export interface JobCardDto {
   intakePhotoUrl: string | null;
   items: Array<{
     id: string;
+    inventoryItemId?: string | null;
     description: string;
     qtyMilli: number;
     unitLabel: string;
@@ -754,4 +772,152 @@ export interface CaExportPackDto {
   purchaseRegister: TransactionCardDto[];
   expenses: ExpenseDto[];
   partyUdhaar: PartySummaryDto[];
+}
+
+// Store Analytics Contracts (Delta 5 / Delta 6)
+export const AnalyticsRangeSchema = z.enum(['TODAY', '7D', '30D', 'MONTH']);
+export type AnalyticsRange = z.infer<typeof AnalyticsRangeSchema>;
+
+export const AnalyticsFocusSchema = z.enum([
+  'TOP_SELLERS',
+  'PROFIT_MUNAFA',
+  'REORDER_NEEDED',
+  'SLOW_DEAD_STOCK',
+  'SALES_TREND',
+  'JOB_PERFORMANCE',
+  'AGING_UDHAAR',
+]);
+export type AnalyticsFocus = z.infer<typeof AnalyticsFocusSchema>;
+
+export const ItemAnalyticsLensSchema = z.enum([
+  'FAST_QTY',
+  'FAST_REVENUE',
+  'BEST_MARGIN',
+  'SLOW_DEAD',
+]);
+export type ItemAnalyticsLens = z.infer<typeof ItemAnalyticsLensSchema>;
+
+export const QuickSetItemCostReqSchema = z.object({
+  purchaseUnitPricePaise: z.number().int().positive(),
+  sellingUnitPricePaise: z.number().int().positive().optional(),
+});
+
+export interface StoreAnalyticsOverviewDto {
+  range: AnalyticsRange;
+  fromDateIst: string;
+  toDateIst: string;
+  salesSummary: {
+    grossSalesPaise: number;
+    prevPeriodGrossSalesPaise: number;
+    growthPctPoints: number | null;
+    billCount: number;
+    cashInPaise: number;
+    upiInPaise: number;
+    newUdhaarPaise: number;
+    udhaarRecoveredPaise: number;
+    expensesPaise: number;
+    netCashSurplusPaise: number;
+  };
+  marginSummary: {
+    verifiedGrossProfitPaise: number;
+    verifiedMarginBps: number;
+    costedRevenuePaise: number;
+    uncostedRevenuePaise: number;
+    coveragePct: number;
+    topUncostedItems: Array<{
+      inventoryItemId: string;
+      canonicalName: string;
+      unitLabel: string;
+      sellingPricePaise: number;
+      periodRevenuePaise: number;
+    }>;
+  };
+  stockHealthSnapshot: {
+    fastMoversAtRiskCount: number;
+    lowOrOutCount: number;
+    deadStockItemCount: number;
+    deadStockCapitalPaise: number;
+  };
+  serviceJobSummary: {
+    jobsOpened: number;
+    jobsDelivered: number;
+    onTimeDeliveryPct: number | null;
+    laborRevenuePaise: number;
+    partsRevenuePaise: number;
+    unclaimedReadyCount: number;
+    unclaimedReadyBalancePaise: number;
+  } | null;
+  rushBuckets: {
+    morningBills: number;
+    afternoonBills: number;
+    eveningBills: number;
+    peakWindowLabel: 'SUBAH' | 'DOPAHAR' | 'SHAAM';
+  };
+  dailyTrend: Array<{
+    dateIst: string;
+    shortLabel: string;
+    grossSalesPaise: number;
+    realizedCashUpiPaise: number;
+    udhaarPaise: number;
+  }>;
+}
+
+export interface ItemVelocityMetricDto {
+  itemKey: string;
+  inventoryItemId: string | null;
+  displayName: string;
+  itemKind: 'PRODUCT' | 'SPARE_PART' | 'LABOR_CHARGE';
+  unitLabel: string;
+  qtySoldMilli: number;
+  txOccurrences: number;
+  revenuePaise: number;
+  verifiedProfitPaise: number | null;
+  marginBps: number | null;
+  costKnown: boolean;
+  currentQtyMilli: number | null;
+  avgDailyVelocityMilli: number;
+  daysOfCover: number | null;
+  daysSinceLastSale: number | null;
+  stuckCapitalPaise: number;
+}
+
+export interface ReorderDraftGroupDto {
+  supplierPartyId: string | null;
+  supplierName: string;
+  supplierPhoneE164: string | null;
+  estimatedOrderCostPaise: number;
+  whatsappOrderMessage: string;
+  items: Array<{
+    inventoryItemId: string;
+    canonicalName: string;
+    unitLabel: string;
+    currentQtyMilli: number;
+    suggestedOrderQtyMilli: number;
+    daysOfCover: number | null;
+    lastPurchasePricePaise: number;
+  }>;
+}
+
+export interface PartiesAgingAnalyticsDto {
+  agingBuckets: {
+    fresh0To7DaysPaise: number;
+    aging8To30DaysPaise: number;
+    stuckOver30DaysPaise: number;
+    stuckPartiesCount: number;
+  };
+  oldestOverdueParties: Array<{
+    partyId: string;
+    fullLabel: string;
+    phoneE164: string | null;
+    receivablePaise: number;
+    oldestUnpaidDays: number;
+    whatsappReminderBody: string;
+  }>;
+  topCustomersBySales: Array<{
+    partyId: string;
+    fullLabel: string;
+    periodSalesPaise: number;
+    paidOnTimePct: number;
+    currentReceivablePaise: number;
+  }>;
 }

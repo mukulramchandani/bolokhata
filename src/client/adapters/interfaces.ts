@@ -64,6 +64,8 @@ export interface ILocalStore {
     patch: Partial<OutboundQueueRecord>
   ): Promise<void>;
   deleteOutboundItem(idempotencyKey: string): Promise<void>;
+  getAnalyticsCache<T>(cacheKey: string): Promise<T | null>;
+  putAnalyticsCache<T>(cacheKey: string, payload: T): Promise<void>;
   clearAllShopData(): Promise<void>;
 }
 

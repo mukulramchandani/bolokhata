@@ -159,6 +159,28 @@ export class DexieIndexedDbAdapter implements ILocalStore {
     await dexieDb.outboundQueue.delete(idempotencyKey);
   }
 
+  async getAnalyticsCache<T>(cacheKey: string): Promise<T | null> {
+    try {
+      const row = await dexieDb.analyticsCache.get(cacheKey);
+      if (!row) return null;
+      return JSON.parse(row.payloadJson) as T;
+    } catch {
+      return null;
+    }
+  }
+
+  async putAnalyticsCache<T>(cacheKey: string, payload: T): Promise<void> {
+    try {
+      await dexieDb.analyticsCache.put({
+        cacheKey,
+        payloadJson: JSON.stringify(payload),
+        updatedAtMs: Date.now(),
+      });
+    } catch {
+      // ignore IndexedDB cache quota errors
+    }
+  }
+
   async clearAllShopData(): Promise<void> {
     await Promise.all([
       dexieDb.shopProfile.clear(),
@@ -169,6 +191,7 @@ export class DexieIndexedDbAdapter implements ILocalStore {
       dexieDb.pendingStaging.clear(),
       dexieDb.todayGalla.clear(),
       dexieDb.outboundQueue.clear(),
+      dexieDb.analyticsCache.clear(),
     ]);
     try {
       localStorage.removeItem(META_STORAGE_KEY);

@@ -73,7 +73,6 @@ const RootRouter: React.FC = () => {
   const appState = useAppState();
   const [bypassInAppRescue, setBypassInAppRescue] = useState(false);
   const [showSnapModal, setShowSnapModal] = useState(false);
-  const [gallaSubTab, setGallaSubTab] = useState<'GALLA' | 'STOCK'>('GALLA');
   const [manualModalTx, setManualModalTx] = useState<{ open: boolean; tx: TransactionCardDto | null }>({
     open: false,
     tx: null,
@@ -184,38 +183,7 @@ const RootRouter: React.FC = () => {
             />
           ))}
 
-        {appState.activeTab === 'GALLA' &&
-          (isServiceTrade && shop.enableInventory ? (
-            <div className="space-y-3">
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setGallaSubTab('GALLA')}
-                  className={`py-2 rounded-xl text-xs font-bold border ${
-                    gallaSubTab === 'GALLA'
-                      ? 'bg-[#0A5C36] text-white border-[#0A5C36]'
-                      : 'bg-white border-[#C9C4B8] text-[#3D474D]'
-                  }`}
-                >
-                  Galla &amp; CA Export
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setGallaSubTab('STOCK')}
-                  className={`py-2 rounded-xl text-xs font-bold border ${
-                    gallaSubTab === 'STOCK'
-                      ? 'bg-[#0A5C36] text-white border-[#0A5C36]'
-                      : 'bg-white border-[#C9C4B8] text-[#3D474D]'
-                  }`}
-                >
-                  Spare Parts Stock
-                </button>
-              </div>
-              {gallaSubTab === 'GALLA' ? <GallaAndReportsScreen /> : <InventoryScreen />}
-            </div>
-          ) : (
-            <GallaAndReportsScreen />
-          ))}
+        {appState.activeTab === 'GALLA' && <GallaAndReportsScreen />}
 
         {appState.activeTab === 'SETTINGS' && <SettingsPrivacyScreen />}
       </AppShell>

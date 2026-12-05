@@ -8,6 +8,7 @@ import { buildUpiUri, buildWhatsAppJobReadyMessage } from '@shared/whatsappTempl
 import type { JobCardDto, ShopProfileDto, TransactionCardDto } from '@shared/contracts';
 import { resolveInventorySku, type InventoryCandidate } from './guardrails';
 import { commitTransaction, findOrCreateParty } from './ledgerService';
+import { buildJobDeliveredRollupStatement, buildJobOpenedRollupStatement } from './analyticsRollupService';
 
 interface JobRow {
   id: string;
@@ -17,6 +18,7 @@ interface JobRow {
   subject_description: string;
   work_instructions: string;
   status: 'OPEN' | 'IN_PROGRESS' | 'READY' | 'DELIVERED' | 'CANCELLED';
+  promised_at_ms?: number | null;
   promised_date_ist: string | null;
   promised_label: string | null;
   initial_estimate_paise: number;
@@ -32,6 +34,7 @@ interface JobRow {
 
 interface JobItemRow {
   id: string;
+  inventory_item_id: string | null;
   description: string;
   qty_milli: number;
   unit_label: string;
@@ -48,7 +51,7 @@ export async function getJobCardById(
   const row = await db
     .prepare(
       `SELECT jc.id, jc.job_code, jc.party_id, jc.customer_snapshot_name, jc.subject_description,
-              jc.work_instructions, jc.status, jc.promised_date_ist, jc.promised_label,
+              jc.work_instructions, jc.status, jc.promised_at_ms, jc.promised_date_ist, jc.promised_label,
               jc.initial_estimate_paise, jc.parts_labor_running_paise, jc.effective_total_paise,
               jc.advance_paid_paise, jc.balance_due_paise, jc.intake_photo_r2_key,
               jc.updated_at_ms, jc.created_at_ms, p.phone_e164 AS customer_phone_e164
@@ -63,7 +66,7 @@ export async function getJobCardById(
 
   const itemsRes = await db
     .prepare(
-      `SELECT id, description, qty_milli, unit_label, unit_price_paise, line_total_paise, item_kind
+      `SELECT id, inventory_item_id, description, qty_milli, unit_label, unit_price_paise, line_total_paise, item_kind
        FROM job_card_items
        WHERE shop_id = ?1 AND job_card_id = ?2 AND is_removed = 0
        ORDER BY created_at_ms ASC`
@@ -89,6 +92,7 @@ export async function getJobCardById(
     intakePhotoUrl: row.intake_photo_r2_key ? `/api/media/${row.intake_photo_r2_key}` : null,
     items: (itemsRes.results ?? []).map((it) => ({
       id: it.id,
+      inventoryItemId: it.inventory_item_id,
       description: it.description,
       qtyMilli: it.qty_milli,
       unitLabel: it.unit_label,
@@ -280,6 +284,15 @@ export async function createJobCard(params: {
         JSON.stringify({ status: 'OPEN', jobCode, effectiveTotal, advancePaid }),
         nowMs
       )
+  );
+
+  statements.push(
+    buildJobOpenedRollupStatement({
+      db: params.db,
+      shopId: params.shop.id,
+      businessDateIst: params.businessDateIst,
+      nowMs,
+    })
   );
 
   await params.db.batch(statements);
@@ -599,10 +612,12 @@ export async function settleJobCard(params: {
       partyId: card.partyId,
       partyName: card.customerName,
       items: card.items.map((it) => ({
+        inventoryItemId: it.inventoryItemId ?? null,
         itemName: it.description,
         qtyMilli: it.qtyMilli,
         unitLabel: it.unitLabel,
         unitPricePaise: it.unitPricePaise,
+        itemKind: it.itemKind === 'SPARE_PART' ? ('SPARE_PART' as const) : ('LABOR_CHARGE' as const),
       })),
       totalAmountPaise: card.effectiveTotalPaise,
       paymentLegs: allLegs,
@@ -611,6 +626,16 @@ export async function settleJobCard(params: {
     });
     committedTx = res.transaction;
   }
+
+  const jobTiming = await params.db
+    .prepare(`SELECT promised_at_ms, promised_date_ist FROM job_cards WHERE shop_id = ?1 AND id = ?2 LIMIT 1`)
+    .bind(params.shop.id, card.id)
+    .first<{ promised_at_ms: number | null; promised_date_ist: string | null }>();
+  const deliveredOnTime = jobTiming?.promised_at_ms
+    ? nowMs <= jobTiming.promised_at_ms
+    : jobTiming?.promised_date_ist
+      ? params.businessDateIst <= jobTiming.promised_date_ist
+      : true;
 
   await params.db.batch([
     params.db
@@ -637,6 +662,13 @@ export async function settleJobCard(params: {
         JSON.stringify({ status: 'DELIVERED', settledTransactionId: committedTx?.id ?? null }),
         nowMs
       ),
+    buildJobDeliveredRollupStatement({
+      db: params.db,
+      shopId: params.shop.id,
+      businessDateIst: params.businessDateIst,
+      deliveredOnTime,
+      nowMs,
+    }),
   ]);
 
   const updated = (await getJobCardById(params.db, params.shop.id, card.id))!;

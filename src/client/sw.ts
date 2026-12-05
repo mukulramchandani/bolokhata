@@ -40,6 +40,7 @@ registerRoute(
     request.method === 'GET' &&
     (READ_API_PATHS.has(url.pathname) ||
       url.pathname.startsWith('/api/parties/') ||
+      url.pathname.startsWith('/api/analytics/') ||
       url.pathname.startsWith('/api/transactions')),
   new NetworkFirst({
     cacheName: 'bk-api-read-v1',

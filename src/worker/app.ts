@@ -16,6 +16,7 @@ import { jobCardRoutes } from './routes/jobCards';
 import { inventoryRoutes } from './routes/inventory';
 import { expenseRoutes, exportRoutes, gallaRoutes } from './routes/expensesAndGalla';
 import { mediaRoutes, privacyRoutes } from './routes/mediaAndPrivacy';
+import { analyticsRoutes } from './routes/analytics';
 
 export function createWorkerApp(): Hono<HonoAppEnv> {
   const app = new Hono<HonoAppEnv>();
@@ -43,6 +44,7 @@ export function createWorkerApp(): Hono<HonoAppEnv> {
   app.route('/api/inventory', inventoryRoutes);
   app.route('/api/expenses', expenseRoutes);
   app.route('/api/galla', gallaRoutes);
+  app.route('/api/analytics', analyticsRoutes);
   app.route('/api/exports', exportRoutes);
   app.route('/api/media', mediaRoutes);
   app.route('/api/privacy', privacyRoutes);

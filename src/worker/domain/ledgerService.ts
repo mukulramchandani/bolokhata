@@ -17,6 +17,14 @@ import type {
   TransactionItemDto,
 } from '@shared/contracts';
 import { computeIndicPhoneticCode, normalizeLookupKey, resolveInventorySku, resolveShopParty, type InventoryCandidate, type PartyCandidate } from './guardrails';
+import {
+  buildCommitTransactionRollupStatements,
+  buildPatchTransactionRollupStatements,
+  buildUndoTransactionRollupStatements,
+  computeLineCostSnapshot,
+  type ItemKind,
+  type UndoTxItemRow,
+} from './analyticsRollupService';
 
 interface PartyRow {
   id: string;
@@ -182,6 +190,7 @@ export interface CommitTransactionInput {
     unitLabel: string;
     unitPricePaise: number;
     gstRateBps?: GstRateBps;
+    itemKind?: ItemKind;
   }>;
   totalAmountPaise: number;
   discountPaise?: number;
@@ -252,7 +261,8 @@ export async function getTransactionCardById(
     .prepare(
       `SELECT id, line_index, inventory_item_id, item_name, qty_milli, unit_label,
               unit_price_paise, gst_rate_bps, taxable_amount_paise, cgst_paise,
-              sgst_paise, igst_paise, line_total_paise
+              sgst_paise, igst_paise, line_total_paise, item_kind,
+              unit_cost_snapshot_paise, cost_known
        FROM transaction_items
        WHERE shop_id = ?1 AND transaction_id = ?2
        ORDER BY line_index ASC`
@@ -272,6 +282,9 @@ export async function getTransactionCardById(
       sgst_paise: number;
       igst_paise: number;
       line_total_paise: number;
+      item_kind: ItemKind;
+      unit_cost_snapshot_paise: number;
+      cost_known: number;
     }>();
 
   const items: TransactionItemDto[] = (itemsRes.results ?? []).map((it) => ({
@@ -288,6 +301,9 @@ export async function getTransactionCardById(
     sgstPaise: it.sgst_paise,
     igstPaise: it.igst_paise,
     lineTotalPaise: it.line_total_paise,
+    itemKind: it.item_kind,
+    unitCostSnapshotPaise: it.unit_cost_snapshot_paise,
+    costKnown: it.cost_known === 1,
   }));
 
   const itemsSummary =
@@ -374,10 +390,11 @@ export async function commitTransaction(
   const supplyType: SupplyType =
     shopState && partyState && shopState !== partyState ? 'INTER_STATE' : 'INTRA_STATE';
 
-  // Fetch shop inventory for auto-matching & stock deduction
+  // Fetch shop inventory for auto-matching, cost snapshotting & stock deduction
   const invRes = await db
     .prepare(
-      `SELECT id, canonical_name, normalized_key, phonetic_code, aliases_json, unit_label, selling_price_paise, current_qty_milli, gst_rate_bps
+      `SELECT id, canonical_name, normalized_key, phonetic_code, aliases_json, unit_label,
+              selling_price_paise, last_purchase_price_paise, current_qty_milli, gst_rate_bps
        FROM inventory_items
        WHERE shop_id = ?1 AND is_archived = 0`
     )
@@ -390,25 +407,27 @@ export async function commitTransaction(
       aliases_json: string;
       unit_label: string;
       selling_price_paise: number;
+      last_purchase_price_paise: number;
       current_qty_milli: number;
       gst_rate_bps: GstRateBps;
     }>();
 
-  const invCandidates: Array<InventoryCandidate & { gstRateBps: GstRateBps }> = (invRes.results ?? []).map(
-    (r) => ({
-      id: r.id,
-      canonicalName: r.canonical_name,
-      normalizedKey: r.normalized_key,
-      phoneticCode: r.phonetic_code,
-      aliases: JSON.parse(r.aliases_json || '[]') as string[],
-      unitLabel: r.unit_label,
-      sellingPricePaise: r.selling_price_paise,
-      currentQtyMilli: r.current_qty_milli,
-      gstRateBps: r.gst_rate_bps,
-    })
-  );
+  const invCandidates: Array<InventoryCandidate & { gstRateBps: GstRateBps; lastPurchasePricePaise: number }> = (
+    invRes.results ?? []
+  ).map((r) => ({
+    id: r.id,
+    canonicalName: r.canonical_name,
+    normalizedKey: r.normalized_key,
+    phoneticCode: r.phonetic_code,
+    aliases: JSON.parse(r.aliases_json || '[]') as string[],
+    unitLabel: r.unit_label,
+    sellingPricePaise: r.selling_price_paise,
+    lastPurchasePricePaise: r.last_purchase_price_paise,
+    currentQtyMilli: r.current_qty_milli,
+    gstRateBps: r.gst_rate_bps,
+  }));
 
-  // Compute line items + GST breakdown
+  // Compute line items, cost snapshots & GST breakdown
   let subtotalPaise = 0;
   let totalCgstPaise = 0;
   let totalSgstPaise = 0;
@@ -418,6 +437,7 @@ export async function commitTransaction(
     lineIndex: number;
     inventoryItemId: string | null;
     itemName: string;
+    itemKind: ItemKind;
     qtyMilli: number;
     unitLabel: string;
     unitPricePaise: number;
@@ -427,18 +447,24 @@ export async function commitTransaction(
     sgstPaise: number;
     igstPaise: number;
     lineTotalPaise: number;
+    unitCostSnapshotPaise: number;
+    costKnown: 0 | 1;
+    lineCogsPaise: number;
     isNewAutoCatalog: boolean;
   }> = [];
 
   for (let idx = 0; idx < input.items.length; idx++) {
     const raw = input.items[idx]!;
+    const itemKind: ItemKind = raw.itemKind ?? 'PRODUCT';
     const matchedInv =
-      (raw.inventoryItemId ? invCandidates.find((c) => c.id === raw.inventoryItemId) : null) ??
-      resolveInventorySku(raw.itemName, invCandidates);
+      itemKind === 'LABOR_CHARGE'
+        ? null
+        : (raw.inventoryItemId ? invCandidates.find((c) => c.id === raw.inventoryItemId) : null) ??
+          resolveInventorySku(raw.itemName, invCandidates);
 
     let invId = matchedInv?.id ?? null;
     let isNewAutoCatalog = false;
-    if (!invId && (input.txType === 'SALE_BILL' || input.txType === 'SUPPLIER_PURCHASE')) {
+    if (!invId && itemKind !== 'LABOR_CHARGE' && (input.txType === 'SALE_BILL' || input.txType === 'SUPPLIER_PURCHASE')) {
       invId = generateUlid(nowMs);
       isNewAutoCatalog = true;
       invCandidates.push({
@@ -449,6 +475,7 @@ export async function commitTransaction(
         aliases: [],
         unitLabel: raw.unitLabel,
         sellingPricePaise: raw.unitPricePaise,
+        lastPurchasePricePaise: 0,
         currentQtyMilli: 0,
         gstRateBps: raw.gstRateBps ?? input.shop.defaultGstRateBps,
       });
@@ -460,6 +487,11 @@ export async function commitTransaction(
       : 0;
     const gst = computeHalfEvenGstSplit(lineTaxable, rateBps, supplyType);
     const lineTotal = lineTaxable + gst.totalTaxPaise;
+    const costSnap = computeLineCostSnapshot({
+      itemKind,
+      lastPurchasePricePaise: matchedInv?.lastPurchasePricePaise ?? 0,
+      qtyMilli: raw.qtyMilli,
+    });
 
     subtotalPaise += lineTaxable;
     totalCgstPaise += gst.cgstPaise;
@@ -471,6 +503,7 @@ export async function commitTransaction(
       lineIndex: idx,
       inventoryItemId: invId,
       itemName: raw.itemName,
+      itemKind,
       qtyMilli: raw.qtyMilli,
       unitLabel: raw.unitLabel,
       unitPricePaise: raw.unitPricePaise,
@@ -480,6 +513,9 @@ export async function commitTransaction(
       sgstPaise: gst.sgstPaise,
       igstPaise: gst.igstPaise,
       lineTotalPaise: lineTotal,
+      unitCostSnapshotPaise: costSnap.unitCostSnapshotPaise,
+      costKnown: costSnap.costKnown,
+      lineCogsPaise: costSnap.lineCogsPaise,
       isNewAutoCatalog,
     });
   }
@@ -671,8 +707,9 @@ export async function commitTransaction(
           `INSERT INTO transaction_items (
             id, shop_id, transaction_id, line_index, inventory_item_id, item_name,
             qty_milli, unit_label, unit_price_paise, gst_rate_bps, taxable_amount_paise,
-            cgst_paise, sgst_paise, igst_paise, line_total_paise, created_at_ms
-          ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)`
+            cgst_paise, sgst_paise, igst_paise, line_total_paise,
+            item_kind, unit_cost_snapshot_paise, cost_known, created_at_ms
+          ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)`
         )
         .bind(
           item.id,
@@ -690,6 +727,9 @@ export async function commitTransaction(
           item.sgstPaise,
           item.igstPaise,
           item.lineTotalPaise,
+          item.itemKind,
+          item.unitCostSnapshotPaise,
+          item.costKnown,
           nowMs
         )
     );
@@ -799,6 +839,24 @@ export async function commitTransaction(
       )
   );
 
+  // Synchronous daily store & item analytics rollups
+  statements.push(
+    ...buildCommitTransactionRollupStatements({
+      db,
+      shopId: input.shop.id,
+      businessDateIst: input.businessDateIst,
+      txType: input.txType,
+      totalAmountPaise: input.totalAmountPaise,
+      netTaxPaise: totalCgstPaise + totalSgstPaise + totalIgstPaise,
+      cashPaidPaise,
+      upiPaidPaise,
+      udhaarBalancePaise,
+      discountPaise: input.discountPaise ?? 0,
+      items: preparedItems,
+      nowMs,
+    })
+  );
+
   await db.batch(statements);
 
   const created = await getTransactionCardById(db, input.shop.id, txId);
@@ -816,8 +874,9 @@ export async function undoTransaction(params: {
   const nowMs = Date.now();
   const tx = await params.db
     .prepare(
-      `SELECT id, tx_type, party_id, total_amount_paise, cash_paid_paise, upi_paid_paise,
-              udhaar_balance_paise, business_date_ist, status, undo_expires_at_ms
+      `SELECT id, tx_type, party_id, total_amount_paise, discount_paise, cgst_paise, sgst_paise,
+              igst_paise, cash_paid_paise, upi_paid_paise, udhaar_balance_paise,
+              business_date_ist, status, undo_expires_at_ms, created_at_ms
        FROM transactions
        WHERE shop_id = ?1 AND id = ?2
        LIMIT 1`
@@ -828,12 +887,17 @@ export async function undoTransaction(params: {
       tx_type: string;
       party_id: string | null;
       total_amount_paise: number;
+      discount_paise: number;
+      cgst_paise: number;
+      sgst_paise: number;
+      igst_paise: number;
       cash_paid_paise: number;
       upi_paid_paise: number;
       udhaar_balance_paise: number;
       business_date_ist: string;
       status: 'COMMITTED' | 'UNDONE' | 'VOIDED';
       undo_expires_at_ms: number;
+      created_at_ms: number;
     }>();
 
   if (!tx) {
@@ -967,6 +1031,26 @@ export async function undoTransaction(params: {
         JSON.stringify({ status: 'UNDONE' }),
         nowMs
       )
+  );
+
+  const undoItemsRes = await params.db
+    .prepare(
+      `SELECT inventory_item_id, item_name, qty_milli, taxable_amount_paise,
+              item_kind, unit_cost_snapshot_paise, cost_known
+       FROM transaction_items
+       WHERE shop_id = ?1 AND transaction_id = ?2`
+    )
+    .bind(params.shopId, tx.id)
+    .all<UndoTxItemRow>();
+
+  statements.push(
+    ...buildUndoTransactionRollupStatements({
+      db: params.db,
+      shopId: params.shopId,
+      tx,
+      items: undoItemsRes.results ?? [],
+      nowMs,
+    })
   );
 
   await params.db.batch(statements);
@@ -1224,6 +1308,34 @@ export async function patchTransaction(params: {
         }),
         nowMs
       )
+  );
+
+  const itemCountRow = await params.db
+    .prepare(`SELECT COUNT(*) AS cnt FROM transaction_items WHERE shop_id = ?1 AND transaction_id = ?2`)
+    .bind(params.shopId, tx.id)
+    .first<{ cnt: number }>();
+
+  statements.push(
+    ...buildPatchTransactionRollupStatements({
+      db: params.db,
+      shopId: params.shopId,
+      businessDateIst: tx.business_date_ist,
+      txType: tx.tx_type,
+      prev: {
+        totalAmountPaise: tx.total_amount_paise,
+        cashPaidPaise: tx.cash_paid_paise,
+        upiPaidPaise: tx.upi_paid_paise,
+        udhaarBalancePaise: tx.udhaar_balance_paise,
+      },
+      next: {
+        totalAmountPaise: nextTotal,
+        cashPaidPaise: nextCash,
+        upiPaidPaise: nextUpi,
+        udhaarBalancePaise: nextUdhaar,
+      },
+      hasLineItems: (itemCountRow?.cnt ?? 0) > 0,
+      nowMs,
+    })
   );
 
   await params.db.batch(statements);
