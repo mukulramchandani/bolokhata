@@ -21,8 +21,8 @@ npx wrangler whoami
 Used automatically by `npm run dev` (`vite` + Miniflare) and `npm test`:
 - `SESSION_HMAC_SECRET` — 64-char hex secret for session & IP hashing.
 - `TURNSTILE_SECRET_KEY` — Cloudflare Turnstile secret (use `1x0000000000000000000000000000000AA` for always-pass testing).
-- `GEMINI_API_KEY` — Google AI Studio key for Gemini 3 Flash (primary voice & Snap-to-Khata) and Tier-2 TTS fallback (or set `GCP_VERTEX_SERVICE_ACCOUNT_JSON`).
-- `GCP_SPEECH_SERVICE_ACCOUNT_JSON` (or `GCP_TTS_API_KEY`) — Google Cloud TTS (`Chirp 3: HD`) & STT v2 (`Chirp 2`) credentials.
+- `GEMINI_API_KEY` — Google AI Studio key for Gemini 3 Flash (primary voice & Snap-to-Khata) and Tier-2 TTS fallback (or set `GCP_VERTEX_SERVICE_ACCOUNT_JSON` to draw via GCP Vertex AI using either a standard SA JSON or keyless Workload Identity Federation `type: "workload_identity"` config).
+- `GCP_SPEECH_SERVICE_ACCOUNT_JSON` (or `GCP_TTS_API_KEY`) — Google Cloud TTS (`Chirp 3: HD`) & STT v2 (`Chirp 2`) credentials (supports both standard SA JSON and `type: "workload_identity"` OIDC WIF JSON when `constraints/iam.disableServiceAccountKeyCreation` is enforced).
 - `SARVAM_API_KEY` — Sarvam AI Saaras v3 Indic ASR escalation & Bulbul v2 TTS failover.
 - `MSG91_AUTH_KEY`, `MSG91_DLT_TEMPLATE_ID`, `MSG91_WHATSAPP_TEMPLATE_NAME`, `MSG91_WHATSAPP_INTEGRATED_NUMBER` — Production WhatsApp Utility OTP & TRAI DLT SMS delivery (`FIREBASE_WEB_API_KEY` optional standby).
 
