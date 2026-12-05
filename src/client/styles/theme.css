@@ -1,0 +1,103 @@
+/* src/client/styles/theme.css — Tailwind CSS v4 @theme Configuration */
+@import "tailwindcss";
+
+@font-face {
+  font-family: "Inter Variable";
+  src: url("/fonts/inter-latin-tabular.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+@theme {
+  /* Surface & Ink Palette ("Tactile Daylight Counter") */
+  --color-canvas: #F6F4EE;
+  --color-surface: #FFFFFF;
+  --color-surface-subtle: #EFECE4;
+  --color-ink-primary: #111618;
+  --color-ink-secondary: #3D474D;
+  --color-border-strong: #C9C4B8;
+
+  /* Unmistakable Semantic Financial Colors (WCAG AAA Badges) */
+  --color-emerald-solid: #066E43;
+  --color-emerald-tint: #E3F7ED;
+  --color-emerald-ink: #044B2D;
+
+  --color-amber-solid: #B85600;
+  --color-amber-tint: #FFF2E0;
+  --color-amber-ink: #7A3700;
+
+  --color-crimson-solid: #B91C1C;
+  --color-crimson-tint: #FEECEC;
+  --color-crimson-ink: #7F1D1D;
+
+  --color-orb-primary: #0A5C36;
+  --color-orb-listening: #D9480F;
+
+  /* Multi-Script Font Stack */
+  --font-sans: "Inter Variable", "Noto Sans Devanagari", "Noto Sans Kannada",
+               "Noto Sans Tamil", "Noto Sans Gujarati", system-ui, sans-serif;
+
+  /* Daylight Financial Typography Scale */
+  --text-amount-hero: 1.875rem;
+  --text-amount-card: 1.375rem;
+  --text-body-shop: 1.0625rem;
+  --text-chip-action: 1.125rem;
+
+  /* Ergonomic Touch & Elevation Tokens */
+  --spacing-tap-min: 3rem;
+  --spacing-orb: 4.25rem;
+  --spacing-cam-btn: 3.375rem;
+  --radius-card: 0.875rem;
+  --shadow-card: 0 1px 3px rgba(17, 22, 24, 0.08), 0 0 0 1px #D5D0C5;
+  --shadow-dock: 0 -4px 20px rgba(17, 22, 24, 0.12);
+}
+
+@layer base {
+  html, body {
+    background-color: var(--color-canvas);
+    color: var(--color-ink-primary);
+    font-family: var(--font-sans);
+    line-height: 1.5;
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior-y: contain;
+  }
+
+  button, a, input, select, textarea {
+    line-height: 1.45;
+  }
+}
+
+.tabular-inr {
+  font-variant-numeric: tabular-nums lining-nums;
+  letter-spacing: -0.015em;
+}
+
+.shadow-card {
+  box-shadow: var(--shadow-card);
+}
+
+.shadow-dock {
+  box-shadow: var(--shadow-dock);
+}
+
+@keyframes orb-breathe {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.04); }
+}
+
+.animate-orb-idle {
+  animation: orb-breathe 3.2s ease-in-out infinite;
+}
+
+@media print {
+  body {
+    background: #FFFFFF !important;
+    color: #000000 !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .print-only-sheet {
+    display: block !important;
+  }
+}

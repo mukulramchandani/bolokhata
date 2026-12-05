@@ -1,11 +1,31 @@
-# Optional Local Worker Secrets for `wrangler dev --local`
-# BoloKhata boots and runs end-to-end in Prototype Demo Mode even without this file.
+# BoloKhata V1.0 Worker Secrets & Local Configuration
+# Copy this file to .dev.vars for local Wrangler / Vite development
 
-# Optional: Google AI Studio / Gemini API Key for live multimodal audio extraction
-GEMINI_API_KEY=your_gemini_api_key_here
+# 256-bit random hex string for session/IP hashing
+SESSION_HMAC_SECRET=replace-with-64-hex-chars-secret-for-local-dev-only
 
-# Optional: Google Cloud Text-to-Speech API Key for Chirp 3 HD MP3 regional audio
-GCP_TTS_API_KEY=your_gcp_cloud_tts_api_key_here
+# Cloudflare Turnstile Secret Key (use 1x0000000000000000000000000000000AA for always-pass testing)
+TURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA
+VITE_TURNSTILE_SITE_KEY=1x0000000000000000000000000000000AA
 
-# Optional: Set to "true" to force built-in Prototype Demo Engine even if keys are set
-DEMO_MODE=auto
+# Google Gemini 3 Flash (Primary Voice Extraction, Photo+Bolo OCR, Tier-2 TTS)
+GEMINI_API_KEY=
+# Optional Vertex AI Service Account JSON to draw from GCP Credits instead of AI Studio key
+GCP_VERTEX_SERVICE_ACCOUNT_JSON=
+
+# GCP Speech Service Account JSON (Cloud TTS Chirp 3 HD + Cloud STT v2 Chirp 2)
+GCP_SPEECH_SERVICE_ACCOUNT_JSON=
+# Optional GCP API Key fallback for Cloud TTS REST
+GCP_TTS_API_KEY=
+
+# Sarvam AI (Saaras v3 Indic ASR escalation + Bulbul v2 TTS failover)
+SARVAM_API_KEY=
+
+# MSG91 India Prepaid OTP (WhatsApp Utility OTP + TRAI DLT SMS WebOTP)
+MSG91_AUTH_KEY=
+MSG91_DLT_TEMPLATE_ID=
+MSG91_WHATSAPP_TEMPLATE_NAME=bolokhata_otp_v1
+MSG91_WHATSAPP_INTEGRATED_NUMBER=
+
+# Standby Firebase Phone Auth Web API Key
+FIREBASE_WEB_API_KEY=

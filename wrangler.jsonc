@@ -1,22 +1,68 @@
 {
-  "$schema": "./node_modules/wrangler/config-schema.json",
-  "name": "bolokhata",
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "bolokhata-prod",
   "main": "src/worker/index.ts",
-  "compatibility_date": "2026-02-01",
+  "compatibility_date": "2026-11-15",
   "compatibility_flags": ["nodejs_compat"],
-  "build": {
-    "command": "npm run build:client"
-  },
   "assets": {
-    "directory": "./dist",
+    "directory": "./dist/client",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
     "run_worker_first": ["/api/*"]
   },
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1.0
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "bolokhata-d1-prod",
+      "database_id": "REPLACE_WITH_PROD_D1_UUID",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "MEDIA_BUCKET",
+      "bucket_name": "bolokhata-media-prod"
+    }
+  ],
   "vars": {
-    "GEMINI_MODEL": "gemini-3-flash-preview",
-    "GEMINI_TTS_MODEL": "gemini-3.1-flash-tts-preview",
-    "TTS_PRIMARY_PROVIDER": "auto",
-    "DEMO_MODE": "auto"
+    "APP_ENV": "production",
+    "APP_ORIGIN": "https://bolokhata.in",
+    "DEFAULT_VOICE_PIPELINE": "HYBRID_ESCALATION",
+    "OTP_PRIMARY_PROVIDER": "MSG91",
+    "GCP_REGION": "asia-south1",
+    "FREE_MONTHLY_VOICE_LIMIT": "200",
+    "FREE_MONTHLY_SNAP_LIMIT": "50"
+  },
+  "env": {
+    "staging": {
+      "name": "bolokhata-staging",
+      "vars": {
+        "APP_ENV": "staging",
+        "APP_ORIGIN": "https://staging.bolokhata.in",
+        "DEFAULT_VOICE_PIPELINE": "HYBRID_ESCALATION",
+        "OTP_PRIMARY_PROVIDER": "MSG91",
+        "GCP_REGION": "asia-south1",
+        "FREE_MONTHLY_VOICE_LIMIT": "200",
+        "FREE_MONTHLY_SNAP_LIMIT": "50"
+      },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "bolokhata-d1-staging",
+          "database_id": "REPLACE_WITH_STAGING_D1_UUID",
+          "migrations_dir": "migrations"
+        }
+      ],
+      "r2_buckets": [
+        {
+          "binding": "MEDIA_BUCKET",
+          "bucket_name": "bolokhata-media-staging"
+        }
+      ]
+    }
   }
 }
