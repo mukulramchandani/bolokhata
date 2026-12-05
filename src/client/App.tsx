@@ -10,6 +10,7 @@ import { InAppBrowserRescue } from './components/onboarding/InAppBrowserRescue';
 import { AuthAndConsentScreen } from './components/onboarding/AuthAndConsentScreen';
 import { SpokenShopSetupScreen } from './components/onboarding/SpokenShopSetupScreen';
 import { AppShell } from './components/layout/AppShell';
+import { BoloKhataLogo } from './components/layout/BoloKhataLogo';
 import { VoiceCameraDock } from './components/layout/VoiceCameraDock';
 import { HomeStreamScreen } from './components/ledger/HomeStreamScreen';
 import { ManualEntrySheet } from './components/ledger/ManualEntrySheet';
@@ -134,9 +135,7 @@ const RootRouter: React.FC = () => {
   if (appState.authStatus === 'CHECKING') {
     return (
       <div className="min-h-screen bg-[#F6F4EE] flex flex-col items-center justify-center gap-3">
-        <div className="w-14 h-14 rounded-2xl bg-[#0A5C36] text-white font-extrabold text-2xl flex items-center justify-center animate-pulse">
-          ₹
-        </div>
+        <BoloKhataLogo size={56} className="animate-pulse shadow-md rounded-[14px]" />
         <div className="text-sm font-bold text-[#3D474D]">BoloKhata khul raha hai...</div>
       </div>
     );

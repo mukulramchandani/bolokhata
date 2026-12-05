@@ -1,6 +1,7 @@
 // src/client/components/snap/PhotoPlusBoloModal.tsx
 import React, { useReducer, useRef, useState } from 'react';
-import { Camera, Mic, X, Loader2, Upload } from 'lucide-react';
+import { Camera, X, Loader2, Upload } from 'lucide-react';
+import { BoloKhataMicEmblem } from '../layout/BoloKhataLogo';
 import type { SnapAnalyzeResponseDto } from '@shared/contracts';
 import { generateUlid } from '@shared/ulid';
 import { getCurrentIstDate, formatIstTimeLabel } from '@shared/istDate';
@@ -223,7 +224,7 @@ export const PhotoPlusBoloModal: React.FC<Props> = ({ onClose }) => {
                 snapState.phase === 'RECORDING_3S_CONTEXT' ? 'bg-[#D9480F]' : 'bg-[#0A5C36]'
               }`}
             >
-              <Mic className="w-5 h-5" />
+              <BoloKhataMicEmblem size={24} className="text-[#F6F4EE]" />
               <span>
                 {snapState.phase === 'RECORDING_3S_CONTEXT'
                   ? 'Bolte Rahiye... (Chhodne par Scan)'

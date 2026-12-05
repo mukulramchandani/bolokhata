@@ -1,6 +1,7 @@
 // src/client/components/inventory/InventoryScreen.tsx
 import React, { useRef, useState } from 'react';
-import { Package, Camera, Merge, AlertTriangle, X, Mic } from 'lucide-react';
+import { Package, Camera, Merge, AlertTriangle, X } from 'lucide-react';
+import { BoloKhataMicEmblem } from '../layout/BoloKhataLogo';
 import { formatInr, formatQtyMilli } from '@shared/currency';
 import { getCurrentIstDate } from '@shared/istDate';
 import { usePlatform } from '../../adapters/PlatformProvider';
@@ -128,7 +129,7 @@ export const InventoryScreen: React.FC = () => {
                 recordingWalk ? 'bg-[#D9480F]' : 'bg-[#0A5C36]'
               }`}
             >
-              <Mic className="w-4 h-4" />
+              <BoloKhataMicEmblem size={18} className="text-[#F6F4EE]" />
               <span>{recordingWalk ? 'Stop & Upload' : 'Tap to Speak Count'}</span>
             </button>
             <button

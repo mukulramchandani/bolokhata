@@ -1,6 +1,7 @@
 // src/client/components/onboarding/SpokenShopSetupScreen.tsx
 import React, { useRef, useState } from 'react';
-import { Mic, QrCode, Check, Store, ArrowRight } from 'lucide-react';
+import { QrCode, Check, Store, ArrowRight } from 'lucide-react';
+import { BoloKhataLogo, BoloKhataMicEmblem } from '../layout/BoloKhataLogo';
 import {
   TRADE_VERTICAL_CONFIG,
   type ShopProfileDto,
@@ -171,6 +172,10 @@ export const SpokenShopSetupScreen: React.FC<Props> = ({ shop }) => {
     <div className="min-h-screen bg-[#F6F4EE] text-[#111618] px-4 py-6 max-w-md mx-auto flex flex-col justify-between">
       <div className="space-y-5">
         <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <BoloKhataLogo size={32} />
+            <span className="font-bold text-base text-[#111618]">BoloKhata</span>
+          </div>
           <span className="px-3 py-1 rounded-full bg-[#E3F7ED] text-[#044B2D] text-xs font-bold">
             {step === 'VOICE_SHOP' ? 'Step 2 of 3 • Dukaan Setup' : 'Step 3 of 3 • Shop UPI QR'}
           </span>
@@ -193,7 +198,7 @@ export const SpokenShopSetupScreen: React.FC<Props> = ({ shop }) => {
                   listening ? 'bg-[#D9480F] scale-110' : 'bg-[#0A5C36] animate-orb-idle'
                 }`}
               >
-                <Mic className="w-9 h-9" />
+                <BoloKhataMicEmblem size={56} className="text-[#F6F4EE]" />
               </button>
               <div className="text-sm font-bold text-[#111618]">
                 {processing

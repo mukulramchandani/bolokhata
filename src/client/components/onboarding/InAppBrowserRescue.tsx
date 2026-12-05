@@ -2,6 +2,7 @@
 import React, { useState } from 'react';
 import { ExternalLink, Copy, Check, Smartphone } from 'lucide-react';
 import type { InAppBrowserInfo } from '../../utils/inAppBrowserDetector';
+import { BoloKhataLogo } from '../layout/BoloKhataLogo';
 
 interface Props {
   info: InAppBrowserInfo;
@@ -24,9 +25,12 @@ export const InAppBrowserRescue: React.FC<Props> = ({ info, onContinueAnyway }) 
   return (
     <div className="min-h-screen bg-[#F6F4EE] text-[#111618] flex flex-col justify-between p-5 max-w-md mx-auto">
       <div className="pt-6 space-y-5">
-        <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#FFF2E0] text-[#7A3700] font-semibold text-sm border border-[#B85600]/30">
-          <Smartphone className="w-4 h-4" />
-          <span>{info.hostApp ?? 'App'} Browser Detected</span>
+        <div className="flex items-center gap-2.5">
+          <BoloKhataLogo size={36} />
+          <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#FFF2E0] text-[#7A3700] font-semibold text-sm border border-[#B85600]/30">
+            <Smartphone className="w-4 h-4" />
+            <span>{info.hostApp ?? 'App'} Browser Detected</span>
+          </div>
         </div>
 
         <h1 className="text-2xl font-bold leading-snug">

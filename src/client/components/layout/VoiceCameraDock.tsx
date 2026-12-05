@@ -1,6 +1,7 @@
 // src/client/components/layout/VoiceCameraDock.tsx
 import React, { useEffect, useReducer, useRef } from 'react';
-import { Camera, Mic, Loader2, Square, Volume2 } from 'lucide-react';
+import { Camera, Loader2, Square, Volume2 } from 'lucide-react';
+import { BoloKhataMicEmblem } from './BoloKhataLogo';
 import type { ClarificationChip, VoiceTurnResponseDto } from '@shared/contracts';
 import { generateUlid } from '@shared/ulid';
 import { getCurrentIstDate, formatIstTimeLabel } from '@shared/istDate';
@@ -353,10 +354,7 @@ export const VoiceCameraDock: React.FC<Props> = ({ onOpenCameraSnap, onEditEntit
             ) : orbState.phase === 'LISTENING' ? (
               <Square className="w-6 h-6 fill-current" />
             ) : (
-              <>
-                <Mic className="w-7 h-7" />
-                <span className="text-[10px] font-bold leading-none mt-0.5">BOLO</span>
-              </>
+              <BoloKhataMicEmblem size={48} className="text-[#F6F4EE]" />
             )}
           </button>
         </div>

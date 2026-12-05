@@ -9,6 +9,7 @@ import {
 } from '@shared/contracts';
 import { apiFetchJson, appStore, fetchAndHydrateBootstrap } from '../../state/appStore';
 import { usePlatform } from '../../adapters/PlatformProvider';
+import { BoloKhataLogo } from '../layout/BoloKhataLogo';
 import { TurnstileWidget } from './TurnstileWidget';
 
 const LANGUAGE_TILES: Array<{ locale: SupportedLocale; nativeName: string; subLabel: string }> = [
@@ -179,9 +180,7 @@ export const AuthAndConsentScreen: React.FC = () => {
               Boliye, Hisaab Likhiye
             </h1>
           </div>
-          <div className="w-11 h-11 rounded-full bg-[#0A5C36] text-white flex items-center justify-center font-bold text-lg">
-            ₹
-          </div>
+          <BoloKhataLogo size={46} className="shadow-sm rounded-xl" />
         </div>
 
         {/* Visual Language Tile Grid */}

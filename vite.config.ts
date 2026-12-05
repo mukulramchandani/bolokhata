@@ -59,7 +59,7 @@ export default defineConfig({
       injectRegister: false,
       injectManifest: {
         globDirectory: distClient,
-        globPatterns: ['**/*.{js,css,html,png,svg,woff2,webmanifest}'],
+        globPatterns: ['**/*.{js,css,html,png,svg,ico,woff2,webmanifest}'],
         maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
       },
       devOptions: {

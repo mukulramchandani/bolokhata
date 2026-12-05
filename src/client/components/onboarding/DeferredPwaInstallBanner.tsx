@@ -2,6 +2,7 @@
 import React, { useEffect, useState } from 'react';
 import { Download, Share, PlusSquare, X } from 'lucide-react';
 import { appStore, useAppState } from '../../state/appStore';
+import { BoloKhataLogo } from '../layout/BoloKhataLogo';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -48,8 +49,10 @@ export const DeferredPwaInstallBanner: React.FC = () => {
 
   return (
     <div className="mx-3 mt-2 p-3 rounded-[14px] bg-[#E3F7ED] border border-[#066E43]/40 text-[#044B2D] shadow-sm flex items-start justify-between gap-2">
-      <div className="space-y-1 text-sm">
-        <div className="font-bold">Phone Home Screen par BoloKhata lagayein</div>
+      <div className="flex items-start gap-2.5">
+        <BoloKhataLogo size={32} className="mt-0.5" />
+        <div className="space-y-1 text-sm">
+          <div className="font-bold">Phone Home Screen par BoloKhata lagayein</div>
         {deferredPrompt ? (
           <button
             type="button"
@@ -75,6 +78,7 @@ export const DeferredPwaInstallBanner: React.FC = () => {
             </div>
           </div>
         )}
+        </div>
       </div>
       <button
         type="button"

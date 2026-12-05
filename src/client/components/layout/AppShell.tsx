@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { formatInr } from '@shared/currency';
 import { appStore, useAppState, type AppTab } from '../../state/appStore';
+import { BoloKhataLogo } from './BoloKhataLogo';
 
 interface Props {
   children: React.ReactNode;
@@ -62,9 +63,7 @@ export const AppShell: React.FC<Props> = ({ children }) => {
       {/* 48px Header */}
       <header className="no-print sticky top-0 z-20 h-12 px-3 bg-white border-b border-[#C9C4B8] flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
-          <span className="px-2 py-0.5 rounded-md bg-[#0A5C36] text-white text-xs font-extrabold shrink-0">
-            BK
-          </span>
+          <BoloKhataLogo size={28} />
           <span className="font-bold text-base truncate">{shop?.shopName ?? 'BoloKhata'}</span>
         </div>
 
