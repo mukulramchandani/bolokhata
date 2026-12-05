@@ -153,8 +153,8 @@ export const JobCardDetailSheet: React.FC<Props> = ({ job, onClose, onUpdated })
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/50 flex items-end justify-center">
-      <div className="w-full max-w-md bg-white rounded-t-2xl p-4 max-h-[90vh] overflow-y-auto space-y-3.5">
+    <div className="fixed inset-0 z-50 bg-black/50 flex items-end md:items-center justify-center md:p-6">
+      <div className="w-full max-w-md md:max-w-2xl bg-white rounded-t-2xl md:rounded-2xl md:shadow-2xl p-4 md:p-6 max-h-[90vh] overflow-y-auto space-y-3.5">
         <div className="flex items-start justify-between gap-2">
           <div>
             <span className="text-xs font-extrabold px-2 py-0.5 rounded bg-[#EFECE4]">

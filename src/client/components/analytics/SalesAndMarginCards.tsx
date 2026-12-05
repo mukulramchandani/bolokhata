@@ -64,9 +64,9 @@ export const SalesAndMarginCards: React.FC<Props> = ({
       : null;
 
   return (
-    <div className="space-y-3.5">
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 lg:gap-5 lg:items-start">
       {/* CARD A: Bikri Aur Paisa (Sales & Realization Hero) */}
-      <section className="bg-white rounded-2xl p-4 shadow-card border border-[#E6E1D5] space-y-3.5">
+      <section className="lg:col-span-7 bg-white rounded-2xl p-4 lg:p-5 shadow-card border border-[#E6E1D5] space-y-3.5">
         <div className="flex items-start justify-between gap-2">
           <div>
             <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#3D474D]">
@@ -279,7 +279,7 @@ export const SalesAndMarginCards: React.FC<Props> = ({
       </section>
 
       {/* CARD B: Verify Munafa & Cost Coverage */}
-      <section className="bg-white rounded-2xl p-4 shadow-card border border-[#E6E1D5] space-y-3">
+      <section className="lg:col-span-5 bg-white rounded-2xl p-4 lg:p-5 shadow-card border border-[#E6E1D5] space-y-3">
         <div className="flex items-start justify-between gap-2">
           <div>
             <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#044B2D] flex items-center gap-1">

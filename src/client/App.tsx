@@ -13,6 +13,7 @@ import { SpokenShopSetupScreen } from './components/onboarding/SpokenShopSetupSc
 import { AppShell } from './components/layout/AppShell';
 import { BoloKhataLogo } from './components/layout/BoloKhataLogo';
 import { VoiceCameraDock } from './components/layout/VoiceCameraDock';
+import { VoiceCaptureProvider } from './hooks/useVoiceCapture';
 import { HomeStreamScreen } from './components/ledger/HomeStreamScreen';
 import { ManualEntrySheet } from './components/ledger/ManualEntrySheet';
 import { KhataListScreen } from './components/khata/KhataListScreen';
@@ -158,10 +159,14 @@ const RootRouter: React.FC = () => {
     : null;
 
   const isServiceTrade = shop.primaryVerticalMode === 'SERVICE_JOB_CARDS';
+  const effectiveDesktopPartyId = appState.focusedPartyId ?? appState.parties[0]?.id ?? null;
 
   return (
-    <>
-      <AppShell>
+    <VoiceCaptureProvider>
+      <AppShell
+        onOpenCameraSnap={() => setShowSnapModal(true)}
+        onOpenManualEntry={() => setManualModalTx({ open: true, tx: null })}
+      >
         {appState.activeTab === 'HOME' && (
           <HomeStreamScreen
             onOpenManualEntry={(tx) => setManualModalTx({ open: true, tx: tx ?? null })}
@@ -174,18 +179,48 @@ const RootRouter: React.FC = () => {
         {appState.activeTab === 'SECONDARY' &&
           (isServiceTrade ? <JobCardsScreen /> : <InventoryScreen />)}
 
-        {appState.activeTab === 'KHATA' &&
-          (appState.focusedPartyId ? (
-            <PartyDetailScreen
-              partyId={appState.focusedPartyId}
-              onBack={() => appStore.setState({ focusedPartyId: null })}
-              onEditTx={(tx) => setManualModalTx({ open: true, tx })}
-            />
-          ) : (
-            <KhataListScreen
-              onSelectParty={(partyId) => appStore.setState({ focusedPartyId: partyId })}
-            />
-          ))}
+        {appState.activeTab === 'KHATA' && (
+          <>
+            {/* Mobile Drill-Down Stack */}
+            <div className="lg:hidden">
+              {appState.focusedPartyId ? (
+                <PartyDetailScreen
+                  partyId={appState.focusedPartyId}
+                  onBack={() => appStore.setState({ focusedPartyId: null })}
+                  onEditTx={(tx) => setManualModalTx({ open: true, tx })}
+                />
+              ) : (
+                <KhataListScreen
+                  onSelectParty={(partyId) => appStore.setState({ focusedPartyId: partyId })}
+                />
+              )}
+            </div>
+
+            {/* Desktop Master-Detail Split Workspace */}
+            <div className="hidden lg:grid lg:grid-cols-12 lg:gap-6 lg:items-start">
+              <div className="lg:col-span-5 xl:col-span-4">
+                <KhataListScreen
+                  selectedPartyId={effectiveDesktopPartyId}
+                  onSelectParty={(partyId) => appStore.setState({ focusedPartyId: partyId })}
+                />
+              </div>
+              <div className="lg:col-span-7 xl:col-span-8 lg:sticky lg:top-20">
+                {effectiveDesktopPartyId ? (
+                  <PartyDetailScreen
+                    partyId={effectiveDesktopPartyId}
+                    embeddedDesktop
+                    onBack={() => appStore.setState({ focusedPartyId: null })}
+                    onEditTx={(tx) => setManualModalTx({ open: true, tx })}
+                  />
+                ) : (
+                  <div className="bg-white rounded-2xl p-10 shadow-card border border-[#E6E1D5] text-center text-sm font-semibold text-[#3D474D]">
+                    Kisi customer ya supplier ko bayein list se chunein ya + Add tap karein.
+                  </div>
+                )}
+              </div>
+            </div>
+          </>
+        )}
 
         {appState.activeTab === 'GALLA' && <GallaAndReportsScreen />}
 
@@ -224,7 +259,7 @@ const RootRouter: React.FC = () => {
       )}
 
       <DynamicUpiQrModal />
-    </>
+    </VoiceCaptureProvider>
   );
 };
 

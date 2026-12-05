@@ -192,10 +192,10 @@ export const StoreAnalyticsView: React.FC = () => {
   if (!shop) return null;
 
   return (
-    <div className="space-y-3.5">
+    <div className="space-y-3.5 lg:space-y-5">
       {/* Range Filter Bar & Reorder Action */}
-      <div className="bg-white rounded-2xl p-2.5 shadow-card border border-[#E6E1D5] space-y-2">
-        <div className="grid grid-cols-4 gap-1.5">
+      <div className="bg-white rounded-2xl p-2.5 lg:px-4 lg:py-3 shadow-card border border-[#E6E1D5] space-y-2 lg:space-y-0 lg:flex lg:items-center lg:justify-between lg:gap-4">
+        <div className="grid grid-cols-4 gap-1.5 lg:w-[360px] lg:shrink-0">
           {RANGE_OPTIONS.map((opt) => {
             const active = analyticsRange === opt.id;
             return (
@@ -228,7 +228,7 @@ export const StoreAnalyticsView: React.FC = () => {
           </div>
         )}
 
-        <div className="flex items-center justify-between gap-2 pt-0.5 px-0.5">
+        <div className="flex items-center justify-between gap-2 pt-0.5 lg:pt-0 px-0.5 lg:gap-3">
           <div className="flex items-center gap-1.5 text-xs font-bold text-[#3D474D]">
             {showingCached ? (
               <span className="px-2 py-0.5 rounded-full bg-[#FFF2E0] text-[#7A3700] flex items-center gap-1">
@@ -281,31 +281,38 @@ export const StoreAnalyticsView: React.FC = () => {
         </div>
       ) : null}
 
-      {/* Card C: Item Velocity */}
-      <div ref={itemsSectionRef}>
-        <ItemVelocityCard
-          lens={lens}
-          onChangeLens={setLens}
-          items={items}
-          loading={loadingItems}
-          onOpenQuickCost={(target) => setQuickCostTarget(target)}
-          onOpenReorderSheet={openReorderSheet}
-        />
+      {/* Lower Bento Row: Item Velocity (Left) + Service Jobs & Udhaar Aging (Right) */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 lg:gap-5 lg:items-start">
+        {/* Card C: Item Velocity */}
+        <div ref={itemsSectionRef} className={overview?.serviceJobSummary || aging ? 'lg:col-span-7' : 'lg:col-span-12'}>
+          <ItemVelocityCard
+            lens={lens}
+            onChangeLens={setLens}
+            items={items}
+            loading={loadingItems}
+            onOpenQuickCost={(target) => setQuickCostTarget(target)}
+            onOpenReorderSheet={openReorderSheet}
+          />
+        </div>
+
+        {(overview?.serviceJobSummary || aging) && (
+          <div className="lg:col-span-5 space-y-3.5 lg:space-y-5">
+            {/* Card D: Service Jobs (Trade-Adaptive) */}
+            {overview?.serviceJobSummary && (
+              <div ref={jobsSectionRef}>
+                <ServiceJobsAnalyticsCard summary={overview.serviceJobSummary} />
+              </div>
+            )}
+
+            {/* Card E: Udhaar Aging & Top Customers */}
+            {aging && (
+              <div ref={agingSectionRef}>
+                <UdhaarAgingCard aging={aging} />
+              </div>
+            )}
+          </div>
+        )}
       </div>
-
-      {/* Card D: Service Jobs (Trade-Adaptive) */}
-      {overview?.serviceJobSummary && (
-        <div ref={jobsSectionRef}>
-          <ServiceJobsAnalyticsCard summary={overview.serviceJobSummary} />
-        </div>
-      )}
-
-      {/* Card E: Udhaar Aging & Top Customers */}
-      {aging && (
-        <div ref={agingSectionRef}>
-          <UdhaarAgingCard aging={aging} />
-        </div>
-      )}
 
       {quickCostTarget && (
         <QuickCostModal

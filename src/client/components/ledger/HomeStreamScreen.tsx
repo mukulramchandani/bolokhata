@@ -33,6 +33,7 @@ export const HomeStreamScreen: React.FC<Props> = ({ onOpenManualEntry, onOpenCam
     parties,
     todayTransactions,
     todayExpenses,
+    todayGalla,
     outboundQueue,
     optimisticVoiceTurns,
     undoWindowsByEntityId,
@@ -213,8 +214,14 @@ export const HomeStreamScreen: React.FC<Props> = ({ onOpenManualEntry, onOpenCam
   const totalCount =
     todayTransactions.length + todayExpenses.length + optimisticVoiceTurns.length;
 
+  const cashBillsCount = todayTransactions.filter((t) => t.cashPaidPaise > 0).length;
+  const upiBillsCount = todayTransactions.filter((t) => t.upiPaidPaise > 0).length;
+  const udhaarBillsCount = todayTransactions.filter((t) => t.udhaarBalancePaise > 0).length;
+
   return (
-    <div className="space-y-3">
+    <div className="space-y-3 lg:grid lg:grid-cols-12 lg:gap-6 lg:items-start lg:space-y-0">
+      {/* Main Bills Feed Column */}
+      <div className="space-y-3 lg:col-span-8">
       {/* Guided First Magic Moment Prompt */}
       {totalCount === 0 && (
         <div className="bg-white rounded-[14px] p-4 shadow-card border-l-4 border-l-[#EA580C] space-y-2">
@@ -389,7 +396,7 @@ export const HomeStreamScreen: React.FC<Props> = ({ onOpenManualEntry, onOpenCam
       )}
 
       {/* Transactions Feed */}
-      <div className="space-y-2.5">
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-2.5 lg:gap-3.5 items-start">
         {todayTransactions.map((tx) => {
           const undoWin = undoWindowsByEntityId[tx.id];
           const undoRemainingMs =
@@ -445,6 +452,83 @@ export const HomeStreamScreen: React.FC<Props> = ({ onOpenManualEntry, onOpenCam
           );
         })}
       </div>
+      </div>
+
+      {/* Desktop Right Counter Summary Sidebar */}
+      <aside className="hidden lg:block lg:col-span-4 lg:sticky lg:top-20 space-y-4">
+        <section className="bg-white rounded-2xl p-4 shadow-card border border-[#E6E1D5] space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-extrabold text-[#111618]">Aaj Ka Galla Summary</h3>
+            <button
+              type="button"
+              onClick={() =>
+                appStore.setState({ activeTab: 'GALLA', gallaSubTab: 'GALLA', focusedPartyId: null })
+              }
+              className="text-xs font-extrabold text-[#0A5C36] hover:underline cursor-pointer"
+            >
+              Galla Match &rarr;
+            </button>
+          </div>
+
+          <div className="space-y-2 text-sm border-t border-b border-[#EFECE4] py-2.5">
+            <div className="flex justify-between">
+              <span className="text-[#3D474D]">Opening Cash</span>
+              <span className="font-bold tabular-inr">{formatInr(todayGalla?.openingCashPaise ?? 0)}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-[#3D474D]">+ Cash Sales ({cashBillsCount})</span>
+              <span className="font-bold tabular-inr text-[#044B2D]">
+                +{formatInr(todayGalla?.cashSalesInPaise ?? 0)}
+              </span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-[#3D474D]">UPI Jama ({upiBillsCount})</span>
+              <span className="font-bold tabular-inr text-[#0369A1]">
+                {formatInr(todayGalla?.upiTotalInPaise ?? 0)}
+              </span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-[#3D474D]">Naya Udhaar ({udhaarBillsCount})</span>
+              <span className="font-bold tabular-inr text-[#7A3700]">
+                {formatInr(todayGalla?.newUdhaarGivenPaise ?? 0)}
+              </span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-[#3D474D]">- Kharche ({todayExpenses.length})</span>
+              <span className="font-bold tabular-inr text-[#B91C1C]">
+                -{formatInr(todayGalla?.cashExpensesOutPaise ?? 0)}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between pt-0.5">
+            <span className="text-xs font-bold uppercase tracking-wide text-[#3D474D]">
+              Expected Closing Cash
+            </span>
+            <span className="text-xl font-extrabold tabular-inr text-[#044B2D]">
+              {formatInr(todayGalla?.expectedClosingCashPaise ?? 0)}
+            </span>
+          </div>
+        </section>
+
+        <section className="bg-white rounded-2xl p-4 shadow-card border border-[#E6E1D5] space-y-2.5">
+          <div className="flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-[#C2410C]">
+            <Sparkles className="w-4 h-4" />
+            <span>Voice Commands Examples</span>
+          </div>
+          <div className="space-y-1.5 text-xs font-medium text-[#3D474D]">
+            <div className="p-2.5 rounded-xl bg-[#F6F4EE] text-[#111618] font-semibold">
+              &ldquo;Sharma ji ka 450 ka bill — 200 UPI baaki udhaar&rdquo;
+            </div>
+            <div className="p-2.5 rounded-xl bg-[#F6F4EE] text-[#111618] font-semibold">
+              &ldquo;Raju Plumber ne 500 cash jama kar diya&rdquo;
+            </div>
+            <div className="p-2.5 rounded-xl bg-[#F6F4EE] text-[#111618] font-semibold">
+              &ldquo;Chai nashta mein 120 kharcha hua&rdquo;
+            </div>
+          </div>
+        </section>
+      </aside>
 
       {/* Add Mobile Number Modal */}
       {mobileSheetTx && (
@@ -457,7 +541,7 @@ export const HomeStreamScreen: React.FC<Props> = ({ onOpenManualEntry, onOpenCam
       {/* Proof Image Lightbox */}
       {proofModalUrl && (
         <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
-          <div className="relative max-w-md w-full bg-white rounded-2xl overflow-hidden">
+          <div className="relative max-w-md md:max-w-xl w-full bg-white rounded-2xl overflow-hidden shadow-2xl">
             <button
               type="button"
               onClick={() => setProofModalUrl(null)}

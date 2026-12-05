@@ -153,8 +153,8 @@ export const PhotoPlusBoloModal: React.FC<Props> = ({ onClose }) => {
   }
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 flex items-end justify-center">
-      <div className="w-full max-w-md bg-white rounded-t-2xl p-4 space-y-4">
+    <div className="fixed inset-0 z-50 bg-black/60 flex items-end md:items-center justify-center md:p-6">
+      <div className="w-full max-w-md md:max-w-lg bg-white rounded-t-2xl md:rounded-2xl md:shadow-2xl p-4 md:p-6 space-y-4">
         <div className="flex items-center justify-between">
           <h2 className="text-lg font-bold">Snap-to-Khata (Photo + Bolo)</h2>
           <button type="button" onClick={onClose} className="p-1">

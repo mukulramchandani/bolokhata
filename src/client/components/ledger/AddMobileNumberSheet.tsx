@@ -209,8 +209,8 @@ export const AddMobileNumberSheet: React.FC<Props> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/55 flex items-end justify-center">
-      <div className="w-full max-w-md bg-white rounded-t-2xl p-4 pb-6 space-y-3.5 shadow-dock">
+    <div className="fixed inset-0 z-50 bg-black/55 flex items-end md:items-center justify-center md:p-6">
+      <div className="w-full max-w-md md:max-w-lg bg-white rounded-t-2xl md:rounded-2xl md:shadow-2xl p-4 pb-6 md:p-6 space-y-3.5 shadow-dock">
         <div className="flex items-start justify-between gap-2">
           <div>
             <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#C2410C]">

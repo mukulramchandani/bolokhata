@@ -10,9 +10,10 @@ import { apiFetchJson, appStore, fetchAndHydrateBootstrap, useAppState } from '.
 
 interface Props {
   onSelectParty: (partyId: string) => void;
+  selectedPartyId?: string | null;
 }
 
-export const KhataListScreen: React.FC<Props> = ({ onSelectParty }) => {
+export const KhataListScreen: React.FC<Props> = ({ onSelectParty, selectedPartyId }) => {
   const { localStore } = usePlatform();
   const { parties } = useAppState();
   const [filter, setFilter] = useState<'ALL' | 'LENA' | 'DENA' | 'DUE_TODAY'>('ALL');
@@ -161,12 +162,18 @@ export const KhataListScreen: React.FC<Props> = ({ onSelectParty }) => {
         </div>
       ) : (
         <div className="space-y-2">
-          {filtered.map((p) => (
+          {filtered.map((p) => {
+            const isSelectedDesktop = selectedPartyId === p.id;
+            return (
             <button
               key={p.id}
               type="button"
               onClick={() => onSelectParty(p.id)}
-              className="w-full bg-white rounded-[14px] p-3.5 shadow-card text-left flex items-center justify-between gap-2 active:scale-[0.99]"
+              className={`w-full bg-white rounded-[14px] p-3.5 shadow-card text-left flex items-center justify-between gap-2 active:scale-[0.99] transition-colors cursor-pointer ${
+                isSelectedDesktop
+                  ? 'lg:ring-2 lg:ring-[#066E43] lg:bg-[#E3F7ED]/35'
+                  : 'hover:bg-[#FAF9F5]'
+              }`}
             >
               <div className="min-w-0 space-y-0.5">
                 <div className="flex items-center gap-1.5 flex-wrap">
@@ -211,15 +218,16 @@ export const KhataListScreen: React.FC<Props> = ({ onSelectParty }) => {
                 )}
               </div>
             </button>
-          ))}
+            );
+          })}
         </div>
       )}
 
       {showAdd && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-end justify-center">
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-end md:items-center justify-center md:p-6">
           <form
             onSubmit={handleCreateParty}
-            className="w-full max-w-md bg-white rounded-t-2xl p-4 space-y-3"
+            className="w-full max-w-md md:max-w-lg bg-white rounded-t-2xl md:rounded-2xl md:shadow-2xl p-4 md:p-6 space-y-3"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-lg font-bold">Nayi Party Jodein</h3>

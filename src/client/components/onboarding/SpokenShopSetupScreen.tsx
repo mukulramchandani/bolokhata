@@ -189,8 +189,8 @@ export const SpokenShopSetupScreen: React.FC<Props> = ({ shop }) => {
   };
 
   return (
-    <div className="min-h-screen bg-[#F6F4EE] text-[#111618] px-4 py-6 max-w-md mx-auto flex flex-col justify-between">
-      <div className="space-y-5">
+    <div className="min-h-screen bg-[#F6F4EE] text-[#111618] px-4 py-6 max-w-md mx-auto lg:max-w-2xl lg:py-12 flex flex-col justify-between lg:justify-center">
+      <div className="space-y-5 lg:bg-white lg:rounded-3xl lg:p-8 lg:shadow-xl lg:border lg:border-[#D5D0C5]">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <BoloKhataLogo size={32} />

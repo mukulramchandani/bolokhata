@@ -169,46 +169,35 @@ export const AuthAndConsentScreen: React.FC = () => {
   }, [authMode, channel]);
 
   return (
-    <div className="min-h-screen bg-[#F6F4EE] text-[#111618] px-4 py-6 max-w-md mx-auto flex flex-col justify-between gap-5">
-      <div className="space-y-5">
+    <div className="min-h-screen bg-[#F6F4EE] text-[#111618] px-4 py-6 max-w-md mx-auto lg:max-w-5xl lg:px-8 lg:py-12 flex flex-col justify-between lg:justify-center gap-5">
+      <div className="space-y-5 lg:grid lg:grid-cols-12 lg:gap-8 lg:items-center lg:space-y-0">
+        <div className="space-y-5 lg:col-span-6">
         <div className="flex items-center justify-between">
           <div>
             <div className="text-xs font-bold tracking-wider uppercase text-[#C2410C]">
               BoloKhata V1.0
             </div>
-            <h1 className="text-2xl font-bold text-[#111618]">
+            <h1 className="text-2xl lg:text-3xl font-extrabold text-[#111618]">
               Boliye, Hisaab Likhiye
             </h1>
           </div>
           <BoloKhataLogo size={46} className="shadow-sm rounded-xl" />
         </div>
 
-        {/* Visual Language Tile Grid */}
-        <section className="space-y-2">
-          <div className="text-sm font-bold text-[#3D474D]">
-            Apni Bhasha Chunein / Select Language
+        <div className="hidden lg:grid lg:grid-cols-3 gap-2.5 text-xs">
+          <div className="p-3 rounded-2xl bg-white border border-[#D5D0C5] shadow-card">
+            <div className="font-extrabold text-[#044B2D]">Voice Billing</div>
+            <div className="text-[#3D474D] mt-0.5">Hinglish, English &amp; 4 Indic bhashayein</div>
           </div>
-          <div className="grid grid-cols-2 gap-2.5">
-            {LANGUAGE_TILES.map((t) => {
-              const active = selectedLocale === t.locale;
-              return (
-                <button
-                  key={t.locale}
-                  type="button"
-                  onClick={() => setSelectedLocale(t.locale)}
-                  className={`min-h-[56px] px-3 py-2 rounded-[14px] text-left border transition-all ${
-                    active
-                      ? 'bg-[#E3F7ED] border-[#066E43] text-[#044B2D] shadow-sm'
-                      : 'bg-white border-[#C9C4B8] text-[#111618]'
-                  }`}
-                >
-                  <div className="text-lg font-bold leading-snug">{t.nativeName}</div>
-                  <div className="text-xs text-[#3D474D]">{t.subLabel}</div>
-                </button>
-              );
-            })}
+          <div className="p-3 rounded-2xl bg-white border border-[#D5D0C5] shadow-card">
+            <div className="font-extrabold text-[#C2410C]">100% Offline Ready</div>
+            <div className="text-[#3D474D] mt-0.5">Bina net ke bhi save &amp; auto-sync</div>
           </div>
-        </section>
+          <div className="p-3 rounded-2xl bg-white border border-[#D5D0C5] shadow-card">
+            <div className="font-extrabold text-[#111618]">CA + WhatsApp</div>
+            <div className="text-[#3D474D] mt-0.5">Instant bill QR, Munafa &amp; Excel</div>
+          </div>
+        </div>
 
         {/* 3-Bullet Regional DPDP Notice */}
         <section className="bg-white rounded-[14px] p-4 shadow-card space-y-2.5 border-l-4 border-l-[#066E43]">
@@ -224,6 +213,35 @@ export const AuthAndConsentScreen: React.FC = () => {
               </li>
             ))}
           </ul>
+        </section>
+        </div>
+
+        <div className="space-y-5 lg:col-span-6 lg:bg-white lg:rounded-3xl lg:p-6 lg:shadow-xl lg:border lg:border-[#D5D0C5]">
+        {/* Visual Language Tile Grid */}
+        <section className="space-y-2">
+          <div className="text-sm font-bold text-[#3D474D]">
+            Apni Bhasha Chunein / Select Language
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-2 gap-2.5">
+            {LANGUAGE_TILES.map((t) => {
+              const active = selectedLocale === t.locale;
+              return (
+                <button
+                  key={t.locale}
+                  type="button"
+                  onClick={() => setSelectedLocale(t.locale)}
+                  className={`min-h-[56px] px-3 py-2 rounded-[14px] text-left border transition-all cursor-pointer ${
+                    active
+                      ? 'bg-[#E3F7ED] border-[#066E43] text-[#044B2D] shadow-sm'
+                      : 'bg-white border-[#C9C4B8] text-[#111618]'
+                  }`}
+                >
+                  <div className="text-lg font-bold leading-snug">{t.nativeName}</div>
+                  <div className="text-xs text-[#3D474D]">{t.subLabel}</div>
+                </button>
+              );
+            })}
+          </div>
         </section>
 
         {errorMsg && (
@@ -366,6 +384,7 @@ export const AuthAndConsentScreen: React.FC = () => {
             </div>
           </div>
         )}
+        </div>
       </div>
     </div>
   );

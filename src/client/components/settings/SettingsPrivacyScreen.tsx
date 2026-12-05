@@ -199,68 +199,9 @@ export const SettingsPrivacyScreen: React.FC = () => {
   };
 
   return (
-    <div className="space-y-4">
-      {/* Guest Upgrade Banner */}
-      {shop.isGuest && (
-        <section className="bg-[#FFF2E0] rounded-[14px] p-4 border-2 border-[#B85600] space-y-2.5">
-          <div className="flex items-center gap-2 font-bold text-[#7A3700]">
-            <Phone className="w-5 h-5" />
-            <span>Trial Mode ({quota?.voiceTurnsUsed ?? 0}/{quota?.voiceTurnsLimit ?? 100} Voice Turns)</span>
-          </div>
-          <p className="text-xs text-[#7A3700]">
-            Apna data hamesha surakshit rakhne aur 200 free monthly bills ke liye mobile number jodein:
-          </p>
-          {!otpSent ? (
-            <div className="space-y-2">
-              <TurnstileWidget onToken={setTurnstileToken} resetSignal={turnstileReset} />
-              <div className="flex gap-2">
-                <input
-                  type="tel"
-                  value={upgradePhone}
-                  onChange={(e) => setUpgradePhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
-                  placeholder="10-digit Mobile"
-                  className="flex-1 px-3 py-2 rounded-xl bg-white border border-[#B85600] text-sm font-bold tabular-inr"
-                />
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void handleUpgradeSendOtp()}
-                  className="px-3.5 py-2 rounded-xl bg-[#B85600] text-white font-bold text-xs"
-                >
-                  Send OTP
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div className="space-y-2">
-              {devPreviewOtp && (
-                <div className="text-xs font-bold text-[#7A3700]">Dev OTP: {devPreviewOtp}</div>
-              )}
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  maxLength={4}
-                  value={upgradeOtp}
-                  onChange={(e) => setUpgradeOtp(e.target.value.replace(/\D/g, '').slice(0, 4))}
-                  placeholder="4-digit OTP"
-                  className="flex-1 px-3 py-2 rounded-xl bg-white border border-[#B85600] text-sm font-bold tabular-inr"
-                />
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void handleUpgradeVerifyOtp()}
-                  className="px-3.5 py-2 rounded-xl bg-[#0A5C36] text-white font-bold text-xs"
-                >
-                  Verify
-                </button>
-              </div>
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* Shop, Modules, GST & UPI Form */}
-      <form onSubmit={handleSaveSettings} className="bg-white rounded-[14px] p-4 shadow-card space-y-3">
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-6 items-start">
+      {/* Shop, Modules, GST & UPI Form (Left Column on Desktop) */}
+      <form onSubmit={handleSaveSettings} className="bg-white rounded-[14px] p-4 lg:p-6 shadow-card space-y-3 lg:col-span-7">
         <h2 className="font-bold text-base">Dukaan &amp; Billing Settings</h2>
         <input
           type="text"
@@ -376,6 +317,66 @@ export const SettingsPrivacyScreen: React.FC = () => {
         </button>
       </form>
 
+      {/* Right Column on Desktop: Guest Upgrade, DPDP Privacy & App Install */}
+      <div className="space-y-4 lg:col-span-5">
+      {/* Guest Upgrade Banner */}
+      {shop.isGuest && (
+        <section className="bg-[#FFF2E0] rounded-[14px] p-4 border-2 border-[#B85600] space-y-2.5">
+          <div className="flex items-center gap-2 font-bold text-[#7A3700]">
+            <Phone className="w-5 h-5" />
+            <span>Trial Mode ({quota?.voiceTurnsUsed ?? 0}/{quota?.voiceTurnsLimit ?? 100} Voice Turns)</span>
+          </div>
+          <p className="text-xs text-[#7A3700]">
+            Apna data hamesha surakshit rakhne aur 200 free monthly bills ke liye mobile number jodein:
+          </p>
+          {!otpSent ? (
+            <div className="space-y-2">
+              <TurnstileWidget onToken={setTurnstileToken} resetSignal={turnstileReset} />
+              <div className="flex gap-2">
+                <input
+                  type="tel"
+                  value={upgradePhone}
+                  onChange={(e) => setUpgradePhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                  placeholder="10-digit Mobile"
+                  className="flex-1 px-3 py-2 rounded-xl bg-white border border-[#B85600] text-sm font-bold tabular-inr"
+                />
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleUpgradeSendOtp()}
+                  className="px-3.5 py-2 rounded-xl bg-[#B85600] text-white font-bold text-xs"
+                >
+                  Send OTP
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {devPreviewOtp && (
+                <div className="text-xs font-bold text-[#7A3700]">Dev OTP: {devPreviewOtp}</div>
+              )}
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  maxLength={4}
+                  value={upgradeOtp}
+                  onChange={(e) => setUpgradeOtp(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                  placeholder="4-digit OTP"
+                  className="flex-1 px-3 py-2 rounded-xl bg-white border border-[#B85600] text-sm font-bold tabular-inr"
+                />
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleUpgradeVerifyOtp()}
+                  className="px-3.5 py-2 rounded-xl bg-[#0A5C36] text-white font-bold text-xs"
+                >
+                  Verify
+                </button>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
       {/* India DPDP Privacy Controls */}
       <section className="bg-white rounded-[14px] p-4 shadow-card space-y-2.5">
         <div className="flex items-center gap-2 font-bold text-base text-[#044B2D]">
@@ -445,6 +446,7 @@ export const SettingsPrivacyScreen: React.FC = () => {
       </section>
 
       <DeferredPwaInstallBanner allowWithoutFirstBill />
+      </div>
     </div>
   );
 };

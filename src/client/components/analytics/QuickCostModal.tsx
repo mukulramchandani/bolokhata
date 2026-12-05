@@ -79,10 +79,10 @@ export const QuickCostModal: React.FC<Props> = ({ target, onClose, onSaved }) =>
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/55 flex items-end justify-center">
+    <div className="fixed inset-0 z-50 bg-black/55 flex items-end md:items-center justify-center md:p-6">
       <form
         onSubmit={handleSubmit}
-        className="w-full max-w-md bg-white rounded-t-2xl p-4 pb-6 space-y-3.5 shadow-dock"
+        className="w-full max-w-md md:max-w-lg bg-white rounded-t-2xl md:rounded-2xl md:shadow-2xl p-4 pb-6 md:p-6 space-y-3.5 shadow-dock"
       >
         <div className="flex items-start justify-between gap-2">
           <div>

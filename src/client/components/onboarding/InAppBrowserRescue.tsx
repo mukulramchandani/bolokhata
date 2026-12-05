@@ -23,7 +23,7 @@ export const InAppBrowserRescue: React.FC<Props> = ({ info, onContinueAnyway }) 
   };
 
   return (
-    <div className="min-h-screen bg-[#F6F4EE] text-[#111618] flex flex-col justify-between p-5 max-w-md mx-auto">
+    <div className="min-h-screen bg-[#F6F4EE] text-[#111618] flex flex-col justify-between lg:justify-center p-5 max-w-md lg:max-w-lg mx-auto">
       <div className="pt-6 space-y-5">
         <div className="flex items-center gap-2.5">
           <BoloKhataLogo size={36} />

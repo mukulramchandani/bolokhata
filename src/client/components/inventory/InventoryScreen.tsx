@@ -217,7 +217,7 @@ export const InventoryScreen: React.FC = () => {
           Abhi koi stock item nahi hai. Voice bill bolne par auto-catalog ban jata hai!
         </div>
       ) : (
-        <div className="space-y-2">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5 lg:gap-3.5">
           {displayed.map((it) => {
             const isLow = it.trackQuantity && it.currentQtyMilli <= it.lowStockThresholdMilli;
             return (
@@ -261,10 +261,10 @@ export const InventoryScreen: React.FC = () => {
       )}
 
       {showMerge && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-end justify-center">
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-end md:items-center justify-center md:p-6">
           <form
             onSubmit={handleMergeSkus}
-            className="w-full max-w-md bg-white rounded-t-2xl p-4 space-y-3"
+            className="w-full max-w-md md:max-w-lg bg-white rounded-t-2xl md:rounded-2xl md:shadow-2xl p-4 md:p-6 space-y-3"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-lg font-bold">Duplicate Items Merge Karein</h3>

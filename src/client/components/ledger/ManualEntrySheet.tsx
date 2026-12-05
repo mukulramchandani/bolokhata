@@ -329,8 +329,8 @@ export const ManualEntrySheet: React.FC<Props> = ({ editingTx, onClose }) => {
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/50 flex items-end justify-center">
-      <div className="w-full max-w-md bg-white rounded-t-2xl p-4 max-h-[90vh] overflow-y-auto space-y-3">
+    <div className="fixed inset-0 z-50 bg-black/50 flex items-end md:items-center justify-center md:p-6">
+      <div className="w-full max-w-md md:max-w-lg bg-white rounded-t-2xl md:rounded-2xl md:shadow-2xl p-4 md:p-6 max-h-[90vh] overflow-y-auto space-y-3">
         <div className="flex items-center justify-between">
           <h2 className="text-lg font-bold">
             {editingTx ? 'Bill Sudharein (Edit)' : 'Naya Manual Bill / Udhaar'}

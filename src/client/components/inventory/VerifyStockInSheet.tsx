@@ -103,8 +103,8 @@ export const VerifyStockInSheet: React.FC<Props> = ({ staging, onClose }) => {
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 flex items-end justify-center">
-      <div className="w-full max-w-md bg-white rounded-t-2xl p-4 max-h-[92vh] overflow-y-auto space-y-3">
+    <div className="fixed inset-0 z-50 bg-black/60 flex items-end md:items-center justify-center md:p-6">
+      <div className="w-full max-w-md md:max-w-xl bg-white rounded-t-2xl md:rounded-2xl md:shadow-2xl p-4 md:p-6 max-h-[92vh] overflow-y-auto space-y-3">
         <div className="flex items-center justify-between">
           <div>
             <span className="px-2 py-0.5 rounded bg-[#FFF2E0] text-[#7A3700] text-xs font-extrabold">

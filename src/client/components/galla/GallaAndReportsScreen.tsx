@@ -168,7 +168,7 @@ export const GallaAndReportsScreen: React.FC = () => {
     <div className="space-y-3.5">
       {/* Sticky Sub-View Toggle */}
       <div
-        className={`sticky top-[52px] z-10 p-1 rounded-2xl bg-[#EAE5D9] border border-[#D7D1C3] grid gap-1 ${
+        className={`sticky top-[52px] lg:top-[68px] z-10 p-1 rounded-2xl bg-[#EAE5D9] border border-[#D7D1C3] grid gap-1 lg:max-w-lg ${
           showSpareStockTab ? 'grid-cols-3' : 'grid-cols-2'
         }`}
       >
@@ -217,7 +217,8 @@ export const GallaAndReportsScreen: React.FC = () => {
       ) : activeSubTab === 'STOCK' ? (
         <InventoryScreen />
       ) : (
-        <>
+        <div className="space-y-3.5 lg:grid lg:grid-cols-12 lg:gap-6 lg:items-start lg:space-y-0">
+      <div className="space-y-3.5 lg:col-span-7">
       {galla?.isLateNightCarryover && (
         <div className="p-3 rounded-xl bg-[#FFF2E0] border border-[#B85600] text-[#7A3700] text-xs font-bold">
           Kal raat ({galla.businessDateIst}) ka galla check open hai — closing check usi din par save hoga.
@@ -225,7 +226,7 @@ export const GallaAndReportsScreen: React.FC = () => {
       )}
 
       {/* Live Cash Drawer Breakdown */}
-      <section className="bg-white rounded-[14px] p-4 shadow-card space-y-2.5">
+      <section className="bg-white rounded-[14px] p-4 lg:p-5 shadow-card space-y-2.5">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2 font-bold text-base">
             <Calculator className="w-5 h-5 text-[#0A5C36]" />
@@ -364,9 +365,10 @@ export const GallaAndReportsScreen: React.FC = () => {
           </div>
         </form>
       </section>
+      </div>
 
-      {/* 1-Tap CA Export Pack */}
-      <section className="bg-white rounded-[14px] p-4 shadow-card space-y-2.5">
+      {/* 1-Tap CA Export Pack (Right Column on Desktop) */}
+      <section className="bg-white rounded-[14px] p-4 lg:p-5 shadow-card space-y-3 lg:col-span-5">
         <div className="flex items-center gap-2 font-bold text-base">
           <FileSpreadsheet className="w-5 h-5 text-[#0A5C36]" />
           <span>CA Export Pack (Is Mahine Ka)</span>
@@ -387,14 +389,14 @@ export const GallaAndReportsScreen: React.FC = () => {
           ))}
         </div>
       </section>
-        </>
+        </div>
       )}
 
       {showExpenseModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-end justify-center">
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-end md:items-center justify-center md:p-6">
           <form
             onSubmit={handleCreateExpense}
-            className="w-full max-w-md bg-white rounded-t-2xl p-4 space-y-3"
+            className="w-full max-w-md md:max-w-lg bg-white rounded-t-2xl md:rounded-2xl md:shadow-2xl p-4 md:p-6 space-y-3"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-lg font-bold">Cash Kharcha Likhein</h3>

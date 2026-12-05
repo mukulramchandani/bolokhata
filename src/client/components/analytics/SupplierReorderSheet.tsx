@@ -64,9 +64,9 @@ export const SupplierReorderSheet: React.FC<Props> = ({ shop, groups, loading, o
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/55 flex items-end justify-center">
-      <div className="w-full max-w-md max-h-[88vh] bg-[#F6F4EE] rounded-t-2xl flex flex-col shadow-dock">
-        <div className="bg-white rounded-t-2xl px-4 py-3.5 border-b border-[#E6E1D5] flex items-center justify-between">
+    <div className="fixed inset-0 z-50 bg-black/55 flex items-end md:items-center justify-center md:p-6">
+      <div className="w-full max-w-md md:max-w-2xl max-h-[88vh] bg-[#F6F4EE] rounded-t-2xl md:rounded-2xl md:shadow-2xl flex flex-col shadow-dock">
+        <div className="bg-white rounded-t-2xl px-4 md:px-6 py-3.5 border-b border-[#E6E1D5] flex items-center justify-between">
           <div>
             <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#EA580C]">
               SUPPLIER REORDER DRAFT (14-DIN TARGET)

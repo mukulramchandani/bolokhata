@@ -161,7 +161,7 @@ export const JobCardsScreen: React.FC = () => {
           Koi open job card nahi hai. Bolkar ya + New Job se banayein.
         </div>
       ) : (
-        <div className="space-y-2.5">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5 lg:gap-3.5 items-start">
           {filtered.map((jc) => (
             <button
               key={jc.id}
@@ -232,10 +232,10 @@ export const JobCardsScreen: React.FC = () => {
       )}
 
       {showCreate && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-end justify-center">
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-end md:items-center justify-center md:p-6">
           <form
             onSubmit={handleCreateJob}
-            className="w-full max-w-md bg-white rounded-t-2xl p-4 max-h-[90vh] overflow-y-auto space-y-3"
+            className="w-full max-w-md md:max-w-lg bg-white rounded-t-2xl md:rounded-2xl md:shadow-2xl p-4 md:p-6 max-h-[90vh] overflow-y-auto space-y-3"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-lg font-bold">Naya Job Card</h3>

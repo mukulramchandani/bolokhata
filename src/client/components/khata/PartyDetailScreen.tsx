@@ -12,9 +12,15 @@ interface Props {
   partyId: string;
   onBack: () => void;
   onEditTx: (tx: TransactionCardDto) => void;
+  embeddedDesktop?: boolean;
 }
 
-export const PartyDetailScreen: React.FC<Props> = ({ partyId, onBack, onEditTx }) => {
+export const PartyDetailScreen: React.FC<Props> = ({
+  partyId,
+  onBack,
+  onEditTx,
+  embeddedDesktop = false,
+}) => {
   const { shareBridge } = usePlatform();
   const { shop, todayTransactions, parties } = useAppState();
   const [party, setParty] = useState<PartySummaryDto | null>(null);
@@ -71,7 +77,7 @@ export const PartyDetailScreen: React.FC<Props> = ({ partyId, onBack, onEditTx }
 
   return (
     <div className="space-y-3">
-      <div className="flex items-center justify-between">
+      <div className={embeddedDesktop ? 'flex items-center justify-between lg:hidden' : 'flex items-center justify-between'}>
         <button
           type="button"
           onClick={onBack}
@@ -219,7 +225,7 @@ export const PartyDetailScreen: React.FC<Props> = ({ partyId, onBack, onEditTx }
 
       {proofUrl && (
         <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
-          <div className="relative max-w-md w-full bg-white rounded-2xl overflow-hidden">
+          <div className="relative max-w-md md:max-w-xl w-full bg-white rounded-2xl overflow-hidden shadow-2xl">
             <button
               type="button"
               onClick={() => setProofUrl(null)}
