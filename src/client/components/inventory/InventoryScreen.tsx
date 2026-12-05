@@ -125,11 +125,11 @@ export const InventoryScreen: React.FC = () => {
               type="button"
               disabled={busy}
               onClick={() => void handleToggleWalkMic()}
-              className={`flex-1 min-h-[44px] rounded-xl text-white font-bold text-xs flex items-center justify-center gap-1 ${
-                recordingWalk ? 'bg-[#D9480F]' : 'bg-[#0A5C36]'
+              className={`flex-1 min-h-[44px] rounded-xl text-white font-bold text-xs flex items-center justify-center gap-1.5 ${
+                recordingWalk ? 'bg-[#DC2626]' : 'bg-gradient-to-br from-[#F97316] to-[#C2410C]'
               }`}
             >
-              <BoloKhataMicEmblem size={18} className="text-[#F6F4EE]" />
+              <BoloKhataMicEmblem size={18} rupeeColor={recordingWalk ? '#DC2626' : '#EA580C'} />
               <span>{recordingWalk ? 'Stop & Upload' : 'Tap to Speak Count'}</span>
             </button>
             <button

@@ -332,7 +332,7 @@ export const VoiceCameraDock: React.FC<Props> = ({ onOpenCameraSnap, onEditEntit
         <div className="relative flex items-center justify-center">
           {orbState.phase === 'LISTENING' && (
             <div
-              className="absolute w-[68px] h-[68px] rounded-full bg-[#D9480F]/25 transition-transform duration-75"
+              className="absolute w-[68px] h-[68px] rounded-full bg-[#DC2626]/25 transition-transform duration-75"
               style={{ transform: `scale(${ringScale})` }}
             />
           )}
@@ -341,12 +341,12 @@ export const VoiceCameraDock: React.FC<Props> = ({ onOpenCameraSnap, onEditEntit
             onPointerDown={(e) => void handleMicPointerDown(e)}
             onPointerUp={() => void handleMicPointerUp()}
             aria-label="Bolo Voice Button"
-            className={`relative w-[68px] h-[68px] rounded-full text-white flex flex-col items-center justify-center shadow-lg transition-colors select-none touch-none ${
+            className={`relative w-[68px] h-[68px] rounded-full text-white flex flex-col items-center justify-center shadow-lg ring-4 ring-white transition-colors select-none touch-none ${
               orbState.phase === 'LISTENING'
-                ? 'bg-[#D9480F]'
+                ? 'bg-[#DC2626]'
                 : orbState.phase === 'THINKING'
-                  ? 'bg-[#044B2D]'
-                  : 'bg-[#0A5C36] animate-orb-idle'
+                  ? 'bg-[#D97706]'
+                  : 'bg-gradient-to-br from-[#F97316] to-[#C2410C] animate-orb-idle'
             }`}
           >
             {orbState.phase === 'THINKING' ? (
@@ -354,7 +354,7 @@ export const VoiceCameraDock: React.FC<Props> = ({ onOpenCameraSnap, onEditEntit
             ) : orbState.phase === 'LISTENING' ? (
               <Square className="w-6 h-6 fill-current" />
             ) : (
-              <BoloKhataMicEmblem size={48} className="text-[#F6F4EE]" />
+              <BoloKhataMicEmblem size={42} rupeeColor="#EA580C" />
             )}
           </button>
         </div>

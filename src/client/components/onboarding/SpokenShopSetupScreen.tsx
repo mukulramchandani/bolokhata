@@ -194,11 +194,11 @@ export const SpokenShopSetupScreen: React.FC<Props> = ({ shop }) => {
                 type="button"
                 disabled={processing}
                 onClick={() => (listening ? void handleStopVoiceSetup() : void handleStartVoiceSetup())}
-                className={`w-20 h-20 rounded-full text-white flex items-center justify-center shadow-lg transition-transform ${
-                  listening ? 'bg-[#D9480F] scale-110' : 'bg-[#0A5C36] animate-orb-idle'
+                className={`w-20 h-20 rounded-full text-white flex items-center justify-center shadow-lg ring-4 ring-orange-100 transition-transform ${
+                  listening ? 'bg-[#DC2626] scale-110' : 'bg-gradient-to-br from-[#F97316] to-[#C2410C] animate-orb-idle'
                 }`}
               >
-                <BoloKhataMicEmblem size={56} className="text-[#F6F4EE]" />
+                <BoloKhataMicEmblem size={50} rupeeColor="#EA580C" />
               </button>
               <div className="text-sm font-bold text-[#111618]">
                 {processing

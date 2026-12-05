@@ -173,7 +173,7 @@ export const AuthAndConsentScreen: React.FC = () => {
       <div className="space-y-5">
         <div className="flex items-center justify-between">
           <div>
-            <div className="text-xs font-bold tracking-wider uppercase text-[#066E43]">
+            <div className="text-xs font-bold tracking-wider uppercase text-[#C2410C]">
               BoloKhata V1.0
             </div>
             <h1 className="text-2xl font-bold text-[#111618]">

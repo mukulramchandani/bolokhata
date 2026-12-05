@@ -221,10 +221,15 @@ export const PhotoPlusBoloModal: React.FC<Props> = ({ onClose }) => {
               onPointerDown={() => void handleHoldVoiceStart()}
               onPointerUp={() => void handleHoldVoiceEnd()}
               className={`w-full min-h-[58px] rounded-xl text-white font-bold text-base flex items-center justify-center gap-2 touch-none ${
-                snapState.phase === 'RECORDING_3S_CONTEXT' ? 'bg-[#D9480F]' : 'bg-[#0A5C36]'
+                snapState.phase === 'RECORDING_3S_CONTEXT'
+                  ? 'bg-[#DC2626]'
+                  : 'bg-gradient-to-br from-[#F97316] to-[#C2410C]'
               }`}
             >
-              <BoloKhataMicEmblem size={24} className="text-[#F6F4EE]" />
+              <BoloKhataMicEmblem
+                size={24}
+                rupeeColor={snapState.phase === 'RECORDING_3S_CONTEXT' ? '#DC2626' : '#EA580C'}
+              />
               <span>
                 {snapState.phase === 'RECORDING_3S_CONTEXT'
                   ? 'Bolte Rahiye... (Chhodne par Scan)'
