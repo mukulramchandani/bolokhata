@@ -74,9 +74,14 @@ export class GeminiMultimodalAdapter implements IMultimodalExtractor {
 
       if (this.config.gcpVertexServiceAccountJson) {
         const { accessToken, projectId } = await getGcpAccessToken(this.config.gcpVertexServiceAccountJson);
-        const location = this.config.gcpRegion || 'asia-south1';
+        const location = GEMINI_VOICE_MODEL === 'gemini-3-flash-preview'
+          ? 'global'
+          : (this.config.gcpRegion || 'global');
+        const host = location === 'global'
+          ? 'aiplatform.googleapis.com'
+          : `${location}-aiplatform.googleapis.com`;
         const proj = projectId ?? '';
-        url = `https://${location}-aiplatform.googleapis.com/v1/projects/${proj}/locations/${location}/publishers/google/models/${GEMINI_VOICE_MODEL}:generateContent`;
+        url = `https://${host}/v1/projects/${proj}/locations/${location}/publishers/google/models/${GEMINI_VOICE_MODEL}:generateContent`;
         headers['Authorization'] = `Bearer ${accessToken}`;
       } else if (this.config.geminiApiKey) {
         url = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_VOICE_MODEL}:generateContent?key=${encodeURIComponent(

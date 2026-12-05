@@ -44,11 +44,14 @@ npx wrangler r2 bucket create bolokhata-media-prod --location=apac
 # 4. Apply remote D1 schema migrations
 npx wrangler d1 migrations apply bolokhata-d1-prod --remote
 
-# 5. Push production Worker secrets
+# 5. Push production Worker secrets (targets Worker "bolokhata" defined in wrangler.jsonc)
 npx wrangler secret put SESSION_HMAC_SECRET
 npx wrangler secret put TURNSTILE_SECRET_KEY
 npx wrangler secret put GEMINI_API_KEY
+npx wrangler secret put GCP_VERTEX_SERVICE_ACCOUNT_JSON
 npx wrangler secret put GCP_SPEECH_SERVICE_ACCOUNT_JSON
+npx wrangler secret put GCP_TTS_API_KEY
+npx wrangler secret put GCP_PROJECT_ID
 npx wrangler secret put SARVAM_API_KEY
 npx wrangler secret put MSG91_AUTH_KEY
 ```
@@ -66,8 +69,8 @@ npm run lint         # ESLint zero-error check
 npm run typecheck    # Client & Worker strict TypeScript check
 npm test             # Vitest unit + Miniflare D1/R2 integration tests
 npm run eval:golden  # Golden voice (250) + parchi (100) accuracy & math recall gates
-npm run build        # Builds dist/bolokhata_prod + dist/client + dist/client/sw.js
-npm run deploy       # vite build && wrangler deploy
+npm run build        # Builds dist/bolokhata + dist/client + dist/client/sw.js
+npm run deploy       # vite build && wrangler deploy (updates bolokhata Worker)
 ```
 
 ## 4. Free-Tier Protection & Upgrade Thresholds

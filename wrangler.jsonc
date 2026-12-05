@@ -1,6 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "bolokhata-prod",
+  "name": "bolokhata",
   "main": "src/worker/index.ts",
   "compatibility_date": "2026-11-15",
   "compatibility_flags": ["nodejs_compat"],
@@ -30,7 +30,7 @@
   ],
   "vars": {
     "APP_ENV": "production",
-    "APP_ORIGIN": "https://bolokhata-prod.humanintheloop.workers.dev",
+    "APP_ORIGIN": "https://bolokhata.humanintheloop.workers.dev",
     "TURNSTILE_SITE_KEY": "0x4AAAAAAGg22BHf0FMMoQoh",
     "DEFAULT_VOICE_PIPELINE": "HYBRID_ESCALATION",
     "OTP_PRIMARY_PROVIDER": "MSG91",

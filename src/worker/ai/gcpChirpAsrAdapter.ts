@@ -32,7 +32,12 @@ export class GcpChirp2AsrAdapter implements IAsrProvider {
       const { accessToken, projectId } = await getGcpAccessToken(this.config.serviceAccountJson);
       if (!projectId) return null;
 
-      const location = this.config.region || 'asia-south1';
+      // Speech-to-Text v2 `chirp_2` is hosted in asia-southeast1, us-central1, and europe-west4
+      // (asia-south1 does not host chirp_2), so route APAC defaults to asia-southeast1.
+      const chirp2Regions = new Set(['asia-southeast1', 'us-central1', 'europe-west4']);
+      const location = chirp2Regions.has(this.config.region)
+        ? this.config.region
+        : 'asia-southeast1';
       const url = `https://${location}-speech.googleapis.com/v2/projects/${projectId}/locations/${location}/recognizers/_:recognize`;
 
       const audioBase64 = Buffer.from(params.audioBytes).toString('base64');
