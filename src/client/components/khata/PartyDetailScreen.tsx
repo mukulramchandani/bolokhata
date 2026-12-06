@@ -14,9 +14,12 @@ import type { PartySummaryDto, SupportedLocale, TransactionCardDto } from '@shar
 import { formatInr } from '@shared/currency';
 import { buildWhatsAppUdhaarReminder } from '@shared/whatsappTemplates';
 import { usePlatform } from '../../adapters/PlatformProvider';
+import { useVoiceCapture } from '../../hooks/useVoiceCapture';
 import { apiFetchJson, appStore, useAppState } from '../../state/appStore';
+import { BoloKhataMicEmblem } from '../layout/BoloKhataLogo';
 import { TransactionCard } from '../ledger/TransactionCard';
 import { AddMobileNumberSheet } from '../ledger/AddMobileNumberSheet';
+import { VoiceTurnStatusStrip } from '../voice/VoiceTurnStatusStrip';
 
 interface Props {
   partyId: string;
@@ -36,6 +39,7 @@ const REMINDER_LANG_OPTIONS: Array<{ locale: SupportedLocale; label: string }> =
 
 export const PartyDetailScreen: React.FC<Props> = ({ partyId, onBack, onEditTx }) => {
   const { shareBridge } = usePlatform();
+  const { triggerTapVoice } = useVoiceCapture();
   const { shop, todayTransactions, parties } = useAppState();
   const [party, setParty] = useState<PartySummaryDto | null>(null);
   const [txs, setTxs] = useState<TransactionCardDto[]>([]);
@@ -123,25 +127,38 @@ export const PartyDetailScreen: React.FC<Props> = ({ partyId, onBack, onEditTx }
           <span>Sab Khata</span>
         </button>
 
-        {upiUri && liveParty && liveParty.receivablePaise > 0 && (
+        <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() =>
-              appStore.setState({
-                activeQrModalUri: {
-                  upiUri,
-                  amountPaise: liveParty.receivablePaise,
-                  label: liveParty.fullLabel,
-                },
-              })
-            }
-            className="px-3.5 py-2 rounded-full bg-[#E8EEF7] border border-[#DCE4F0] text-xs font-bold text-[#047857] flex items-center gap-1 cursor-pointer"
+            onClick={() => void triggerTapVoice({ screenContextOverride: 'PARTY_DETAIL' })}
+            className="px-3 py-2 rounded-full obsidian-glass border border-[#00E5FF]/50 text-xs font-bold text-[#00F5A0] flex items-center gap-1.5 shadow-xs cursor-pointer"
           >
-            <QrCode className="w-3.5 h-3.5" />
-            <span>QR Pass</span>
+            <BoloKhataMicEmblem size={16} rupeeColor="#00A870" />
+            <span>Bolein</span>
           </button>
-        )}
+
+          {upiUri && liveParty && liveParty.receivablePaise > 0 && (
+            <button
+              type="button"
+              onClick={() =>
+                appStore.setState({
+                  activeQrModalUri: {
+                    upiUri,
+                    amountPaise: liveParty.receivablePaise,
+                    label: liveParty.fullLabel,
+                  },
+                })
+              }
+              className="px-3.5 py-2 rounded-full bg-[#E8EEF7] border border-[#DCE4F0] text-xs font-bold text-[#047857] flex items-center gap-1 cursor-pointer"
+            >
+              <QrCode className="w-3.5 h-3.5" />
+              <span>QR Pass</span>
+            </button>
+          )}
+        </div>
       </div>
+
+      <VoiceTurnStatusStrip currentScreen="PARTY_DETAIL" />
 
       {loading || !liveParty ? (
         <div className="frosted-alabaster rounded-[24px] p-6 border border-[#DCE4F0] text-center text-sm font-semibold text-[#475569]">

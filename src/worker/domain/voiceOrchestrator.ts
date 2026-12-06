@@ -36,6 +36,7 @@ import {
   computeEffectiveConfidence,
   computeIndicPhoneticCode,
   detectCrossModelDisagreement,
+  inferStoreQueryFromTranscript,
   normalizeSpokenUnitAndQty,
   resolveShopParty,
   shouldEscalateToIndicAsr,
@@ -520,6 +521,35 @@ export class VoiceTurnOrchestrator {
             tts: ttsRes.payload,
           },
         };
+      }
+
+      // 3.5 Deterministic rescue for misclassified analytics/hisaab/stock queries with no amount/items
+      const rawHasBillPayload =
+        (extraction.explicit_total_inr != null && extraction.explicit_total_inr > 0) ||
+        extraction.items.length > 0;
+      if (
+        !rawHasBillPayload &&
+        ['CLARIFY_NEEDED', 'LOG_SALE_OR_UDHAAR', 'SETTLE_UDHAAR', 'LOG_EXPENSE'].includes(
+          extraction.intent,
+        )
+      ) {
+        const rescuedQuery = inferStoreQueryFromTranscript({
+          transcript: extraction.raw_transcript,
+          activeScreenContext: params.meta.activeScreenContext,
+        });
+        if (rescuedQuery) {
+          extraction.intent = rescuedQuery.intent;
+          extraction.intent_confidence = Math.max(0.92, extraction.intent_confidence);
+          if (rescuedQuery.intent === 'QUERY_STORE_ANALYTICS') {
+            extraction.analytics_query = {
+              focus: rescuedQuery.focus,
+              time_range: rescuedQuery.timeRange,
+            };
+          }
+          disagreementChips = undefined;
+          disagreementQuestion = undefined;
+          forceClarifyConfidence = null;
+        }
       }
 
       // 4. Optimistic UPI Payment Default + Confidence & Disagreement Gate Check
@@ -1546,8 +1576,29 @@ export class VoiceTurnOrchestrator {
           stockQueryItems = matches;
           if (matches[0]) {
             spokenReply = `${matches[0].canonicalName} ${formatQtyMilli(matches[0].currentQtyMilli)} ${matches[0].unitLabel} stock mein hai.`;
+            analyticsHighlightCard = {
+              focus: 'REORDER_NEEDED',
+              range: 'TODAY',
+              title: 'Stock Check',
+              metricPrimary: `${matches[0].canonicalName}: ${formatQtyMilli(matches[0].currentQtyMilli)} ${matches[0].unitLabel}`,
+              metricSecondary:
+                matches.length > 1
+                  ? `${matches.length} matching SKUs mile`
+                  : matches[0].preferredSupplierName
+                    ? `Supplier: ${matches[0].preferredSupplierName}`
+                    : 'Live inventory balance',
+              deepLinkTab: 'GALLA_INSIGHTS',
+            };
           } else {
             spokenReply = `${extraction.items[0]?.name} stock mein nahi mila.`;
+            analyticsHighlightCard = {
+              focus: 'REORDER_NEEDED',
+              range: 'TODAY',
+              title: 'Stock Check',
+              metricPrimary: `${extraction.items[0]?.name} catalog mein nahi mila`,
+              metricSecondary: 'Maal tab mein Add SKU se jodein',
+              deepLinkTab: 'GALLA_INSIGHTS',
+            };
           }
         } else {
           const low = items.filter((i) => i.trackQuantity && i.currentQtyMilli <= i.lowStockThresholdMilli);
@@ -1556,6 +1607,20 @@ export class VoiceTurnOrchestrator {
             low.length > 0
               ? `${low.length} item low stock hain: ${low.slice(0, 3).map((i) => i.canonicalName).join(', ')}.`
               : 'Sab tracked maal stock mein barabar hai.';
+          analyticsHighlightCard = {
+            focus: 'REORDER_NEEDED',
+            range: 'TODAY',
+            title: 'Stock Health Check',
+            metricPrimary: low.length > 0 ? `${low.length} Low Stock Items` : 'Stock Barabar Hai',
+            metricSecondary:
+              low.length > 0
+                ? low
+                    .slice(0, 3)
+                    .map((i) => `${i.canonicalName} (${formatQtyMilli(i.currentQtyMilli)})`)
+                    .join(' • ')
+                : `${items.length} tracked items ready`,
+            deepLinkTab: 'GALLA_INSIGHTS',
+          };
         }
         break;
       }
@@ -1788,6 +1853,14 @@ export class VoiceTurnOrchestrator {
         gateOutcome = 'QUERY_ANSWERED';
         const summary = await computeLiveGallaSummary(this.deps.db, shop.id, meta.businessDateIst);
         reconciledGalla = summary;
+        analyticsHighlightCard = {
+          focus: 'SALES_TREND',
+          range: 'TODAY',
+          title: 'Aaj Ka Hisaab & Galla',
+          metricPrimary: `Cash Galla ${formatInr(summary.expectedClosingCashPaise)} • UPI ${formatInr(summary.upiTotalInPaise)}`,
+          metricSecondary: `Cash Bikri ${formatInr(summary.cashSalesInPaise)} • Naya Udhaar ${formatInr(summary.newUdhaarGivenPaise)}`,
+          deepLinkTab: 'GALLA_INSIGHTS',
+        };
         spokenReply = `Aaj cash galla ${formatInr(summary.expectedClosingCashPaise)}, UPI ${formatInr(summary.upiTotalInPaise)}, aur naya udhaar ${formatInr(summary.newUdhaarGivenPaise)} hua.`;
         break;
       }
@@ -2196,8 +2269,27 @@ export class VoiceTurnOrchestrator {
             upiUri,
           };
           spokenReply = `${due.length} customer ka udhaar due hai — sabse upar ${top.fullLabel} ${formatInr(top.receivablePaise)}.`;
+          analyticsHighlightCard = {
+            focus: 'AGING_UDHAAR',
+            range: '30D',
+            title: 'Udhaar Vasooli Due',
+            metricPrimary: `${due.length} Customers • Top: ${top.fullLabel} (${formatInr(top.receivablePaise)})`,
+            metricSecondary: due
+              .slice(0, 3)
+              .map((p) => `${p.displayName} ${formatInr(p.receivablePaise)}`)
+              .join(' • '),
+            deepLinkTab: 'GALLA_INSIGHTS',
+          };
         } else {
           spokenReply = 'Aaj kisi ka udhaar due nahi hai.';
+          analyticsHighlightCard = {
+            focus: 'AGING_UDHAAR',
+            range: '30D',
+            title: 'Udhaar Vasooli Due',
+            metricPrimary: 'Aaj koi overdue udhaar nahi hai',
+            metricSecondary: 'Sab accounts clear hain',
+            deepLinkTab: 'GALLA_INSIGHTS',
+          };
         }
         break;
       }

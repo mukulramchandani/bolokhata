@@ -28,6 +28,7 @@ import { SalesAndMarginCards } from './SalesAndMarginCards';
 import { ServiceJobsAnalyticsCard } from './ServiceJobsAnalyticsCard';
 import { SupplierReorderSheet } from './SupplierReorderSheet';
 import { UdhaarAgingCard } from './UdhaarAgingCard';
+import { VoiceTurnStatusStrip } from '../voice/VoiceTurnStatusStrip';
 
 const RANGE_OPTIONS: Array<{ id: AnalyticsRange; label: string }> = [
   { id: 'TODAY', label: 'Aaj' },
@@ -286,7 +287,7 @@ export const StoreAnalyticsView: React.FC = () => {
       {/* Top Obsidian Voice Analyst Bar */}
       <button
         type="button"
-        onClick={() => void triggerTapVoice()}
+        onClick={() => void triggerTapVoice({ screenContextOverride: 'ANALYTICS' })}
         className="w-full obsidian-glass rounded-full px-4 py-3 text-white shadow-lg flex items-center justify-between gap-3 active:scale-[0.98] transition-transform cursor-pointer"
       >
         <div className="flex items-center gap-2.5 min-w-0">
@@ -307,7 +308,7 @@ export const StoreAnalyticsView: React.FC = () => {
               <Sparkles className="w-3 h-3" /> Ask Shop AI Analyst
             </div>
             <div className="text-xs text-slate-200 truncate">
-              &ldquo;Is hafte kitna munafa hua ya kya mangwana hai?&rdquo;
+              &ldquo;Aaj ka hisaab kitna? Is hafte kitna munafa hua?&rdquo;
             </div>
           </div>
         </div>
@@ -315,6 +316,9 @@ export const StoreAnalyticsView: React.FC = () => {
           Bolein
         </span>
       </button>
+
+      {/* Inline Voice Analytics Processing / Answers / Clarifications */}
+      <VoiceTurnStatusStrip currentScreen="ANALYTICS" hideInsightsDeepLink />
 
       {/* 4 Horizon Selector Pills with Smooth Sliding Obsidian Core */}
       <div className="frosted-alabaster rounded-3xl p-2 space-y-2">

@@ -29,6 +29,7 @@ import {
 } from '../../state/appStore';
 import { findPotentialDuplicateSkus } from '../../utils/skuDuplicates';
 import { BoloKhataMicEmblem } from '../layout/BoloKhataLogo';
+import { VoiceTurnStatusStrip } from '../voice/VoiceTurnStatusStrip';
 import { SkuDetailSheet } from './SkuDetailSheet';
 import { VerifyStockInSheet } from './VerifyStockInSheet';
 
@@ -269,7 +270,7 @@ export const InventoryScreen: React.FC = () => {
           </label>
           <button
             type="button"
-            onClick={() => void triggerTapVoice()}
+            onClick={() => void triggerTapVoice({ screenContextOverride: 'INVENTORY' })}
             className="py-2.5 px-3 rounded-full bg-gradient-to-r from-[#059669] to-[#047857] text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-md active:scale-95 transition-transform cursor-pointer"
           >
             <BoloKhataMicEmblem
@@ -309,6 +310,8 @@ export const InventoryScreen: React.FC = () => {
           </div>
         )}
       </div>
+
+      <VoiceTurnStatusStrip currentScreen="INVENTORY" />
 
       {/* Pending Stock-In Staging Ribbon (when any supplier parchis await owner approval) */}
       {pendingStaging.length > 0 && (

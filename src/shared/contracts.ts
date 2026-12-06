@@ -281,6 +281,18 @@ export const UpdateShopSetupReqSchema = z.object({
   onboardingStep: z.enum(['CONSENT', 'SPOKEN_SETUP', 'UPI_SETUP', 'FIRST_MAGIC', 'COMPLETED']).optional(),
 });
 
+export const VoiceScreenContextSchema = z.enum([
+  'ONBOARDING',
+  'HOME',
+  'KHATA',
+  'JOB_CARDS',
+  'PARTY_DETAIL',
+  'INVENTORY',
+  'GALLA',
+  'ANALYTICS',
+]);
+export type VoiceScreenContext = z.infer<typeof VoiceScreenContextSchema>;
+
 // Voice Turn Metadata & Response Contracts
 export const VoiceTurnMetaSchema = z.object({
   idempotencyKey: UlidSchema,
@@ -288,7 +300,7 @@ export const VoiceTurnMetaSchema = z.object({
   clientRecordedAtMs: z.number().int().positive(),
   audioDurationMs: z.number().int().min(400).max(45000),
   audioSnrDb: z.number().min(-20).max(80),
-  activeScreenContext: z.enum(['ONBOARDING', 'HOME', 'JOB_CARDS', 'PARTY_DETAIL', 'INVENTORY', 'GALLA']),
+  activeScreenContext: VoiceScreenContextSchema,
   focusedPartyId: UlidSchema.nullable().optional(),
   focusedJobCardId: UlidSchema.nullable().optional(),
   pendingClarificationTurnId: UlidSchema.nullable().optional(),

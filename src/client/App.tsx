@@ -11,6 +11,7 @@ import { appStore, fetchAndHydrateBootstrap, useAppState } from './state/appStor
 import { InAppBrowserRescue } from './components/onboarding/InAppBrowserRescue';
 import { AuthAndConsentScreen } from './components/onboarding/AuthAndConsentScreen';
 import { SpokenShopSetupScreen } from './components/onboarding/SpokenShopSetupScreen';
+import { StartupPermissionsSheet } from './components/onboarding/StartupPermissionsSheet';
 import { AppShell } from './components/layout/AppShell';
 import { BoloKhataLogo } from './components/layout/BoloKhataLogo';
 import { VoiceCameraDock } from './components/layout/VoiceCameraDock';
@@ -194,7 +195,12 @@ const RootRouter: React.FC = () => {
     return <AuthAndConsentScreen />;
   }
   if (shop.onboardingStep === 'SPOKEN_SETUP' || shop.onboardingStep === 'UPI_SETUP') {
-    return <SpokenShopSetupScreen shop={shop} />;
+    return (
+      <>
+        <StartupPermissionsSheet />
+        <SpokenShopSetupScreen shop={shop} />
+      </>
+    );
   }
 
   const activeStaging = appState.verifyStagingSheetId
@@ -205,6 +211,7 @@ const RootRouter: React.FC = () => {
 
   return (
     <VoiceCaptureProvider>
+      <StartupPermissionsSheet />
       <AppShell
         onOpenCameraSnap={() => setShowSnapModal(true)}
         onOpenManualEntry={() => setManualModalTx({ open: true, tx: null })}

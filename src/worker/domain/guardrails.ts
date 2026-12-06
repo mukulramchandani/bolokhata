@@ -3,7 +3,7 @@
 // Indic phonetic party/SKU matcher, and confidence/escalation gates.
 
 import { computeLineTotalPaise } from '@shared/currency';
-import type { ClarificationChip } from '@shared/contracts';
+import type { AnalyticsFocus, AnalyticsRange, ClarificationChip } from '@shared/contracts';
 import type { VoiceExtractionResult } from '../ai/schemas';
 
 // 1. COLLOQUIAL INDIAN NUMBER & FRACTIONAL UNIT NORMALIZER
@@ -327,6 +327,83 @@ export function resolveInventorySku<T extends InventoryCandidate>(
   return best?.item ?? null;
 }
 
+const READ_OR_META_INTENTS = new Set([
+  'QUERY_SUMMARY',
+  'QUERY_STORE_ANALYTICS',
+  'QUERY_STOCK',
+  'LIST_DUE_REMINDERS',
+  'CORRECT_LAST',
+  'UNDO_LAST',
+]);
+
+// Rescue spoken analytics/hisaab/stock queries if primary ASR/NLU emitted CLARIFY_NEEDED or amountless LOG_SALE
+export function inferStoreQueryFromTranscript(params: {
+  transcript: string;
+  activeScreenContext: string;
+}):
+  | { intent: 'QUERY_STORE_ANALYTICS'; focus: AnalyticsFocus; timeRange: AnalyticsRange }
+  | { intent: 'QUERY_STOCK' }
+  | null {
+  const raw = params.transcript.trim();
+  if (!raw) return null;
+
+  // Never override explicit transaction creation / payment settlement verbs
+  if (/\b(jama kar|jama hua|udhaar likh|udhar likh|bill bana|kharcha likh|wapas|refund)\b/i.test(raw)) {
+    return null;
+  }
+
+  const isQuerySignal =
+    /\b(hisaab|hisab|kitna|kitni|kitne|total|summary|bikri|sale|sales|kamayi|kamai|munafa|profit|margin|fayda|top|bestseller|sabse zyada|slow|dead|dheeme|reorder|mangwana|khatam|low stock|bacha|bache|udhaar|udhar|overdue|aging|baki|baaki|batao|bata|dikhao|report|analytics|how much|today|aaj)\b/i.test(
+      raw,
+    );
+
+  if (!isQuerySignal && params.activeScreenContext !== 'ANALYTICS') {
+    return null;
+  }
+
+  if (
+    params.activeScreenContext === 'INVENTORY' &&
+    /\b(stock|bacha|bache|kitna|kitni|khatam|low)\b/i.test(raw) &&
+    !/\b(aaya|aayi|aa gaya|rakh|add|set)\b/i.test(raw)
+  ) {
+    return { intent: 'QUERY_STOCK' };
+  }
+
+  let timeRange: AnalyticsRange = 'TODAY';
+  if (/\b(mahin[ae]|month|tingalu|masam)\b/i.test(raw)) {
+    timeRange = 'MONTH';
+  } else if (/\b(30|tees|pichhle|last month)\b/i.test(raw)) {
+    timeRange = '30D';
+  } else if (/\b(haft[ae]|week|vaara|vaaram|7\s*din)\b/i.test(raw)) {
+    timeRange = '7D';
+  } else if (/\b(aaj|today|ivattu|inniku|aajcha|aaje)\b/i.test(raw)) {
+    timeRange = 'TODAY';
+  }
+
+  let focus: AnalyticsFocus = 'SALES_TREND';
+  if (/\b(munafa|profit|margin|kamayi|kamai|fayda|labh)\b/i.test(raw)) {
+    focus = 'PROFIT_MUNAFA';
+  } else if (/\b(top|bestseller|sabse zyada|zyada bik|fast)\b/i.test(raw)) {
+    focus = 'TOP_SELLERS';
+    if (timeRange === 'TODAY' && !/\b(aaj|today)\b/i.test(raw)) timeRange = '30D';
+  } else if (/\b(slow|dead|dheeme|nahi bik|atkaa|atke)\b/i.test(raw)) {
+    focus = 'SLOW_DEAD_STOCK';
+    if (timeRange === 'TODAY' && !/\b(aaj|today)\b/i.test(raw)) timeRange = '30D';
+  } else if (/\b(reorder|mangwana|khatam|low stock)\b/i.test(raw)) {
+    focus = 'REORDER_NEEDED';
+  } else if (/\b(udhaar|udhar|overdue|aging|vasooli|lena hai|baki|baaki)\b/i.test(raw)) {
+    focus = 'AGING_UDHAAR';
+    if (timeRange === 'TODAY' && !/\b(aaj|today)\b/i.test(raw)) timeRange = '30D';
+  } else if (
+    params.activeScreenContext === 'JOB_CARDS' ||
+    /\b(job|service|repair|ready)\b/i.test(raw)
+  ) {
+    focus = 'JOB_PERFORMANCE';
+  }
+
+  return { intent: 'QUERY_STORE_ANALYTICS', focus, timeRange };
+}
+
 // 4. ADAPTIVE ESCALATION & CONFIDENCE GATE EVALUATOR
 export function shouldEscalateToIndicAsr(params: {
   strategy: 'HYBRID_ESCALATION' | 'TWO_HOP_SARVAM' | 'SINGLE_HOP_GEMINI';
@@ -339,6 +416,13 @@ export function shouldEscalateToIndicAsr(params: {
 
   if (params.snrDb < 8.0) return true;
   if (params.extraction.acoustic_quality === 'NOISY') return true;
+  if (params.extraction.intent_confidence < 0.8) return true;
+
+  // Query/analytics/meta turns do not carry money amounts or payment modes
+  if (READ_OR_META_INTENTS.has(params.extraction.intent)) {
+    return false;
+  }
+
   if (params.extraction.amount_confidence < 0.88) return true;
   if (params.extraction.payment_mode_confidence < 0.88) return true;
   if (params.extraction.party_confidence < 0.85) return true;

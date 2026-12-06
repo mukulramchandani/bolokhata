@@ -1,6 +1,10 @@
 // src/client/hooks/useVoiceCapture.tsx
 import React, { createContext, useContext, useEffect, useReducer, useRef, useState } from 'react';
-import type { TtsResponsePayload, VoiceTurnResponseDto } from '@shared/contracts';
+import type {
+  TtsResponsePayload,
+  VoiceScreenContext,
+  VoiceTurnResponseDto,
+} from '@shared/contracts';
 import { generateUlid } from '@shared/ulid';
 import { formatIstTimeLabel, getCurrentIstDate } from '@shared/istDate';
 import { usePlatform } from '../adapters/PlatformProvider';
@@ -11,6 +15,7 @@ import { apiFetchJson, appStore, fetchAndHydrateBootstrap, useAppState } from '.
 
 interface MicTriggerOptions {
   pendingClarificationTurnId?: string | null;
+  screenContextOverride?: VoiceScreenContext;
 }
 
 interface VoiceCaptureContextValue {
@@ -19,6 +24,7 @@ interface VoiceCaptureContextValue {
   speakingBanner: string | null;
   processingCount: number;
   needsClarifyCount: number;
+  currentScreenContext: VoiceScreenContext;
   handleMicPointerDown: (
     e: React.PointerEvent<HTMLButtonElement>,
     opts?: MicTriggerOptions
@@ -42,6 +48,7 @@ export const VoiceCaptureProvider: React.FC<{ children: React.ReactNode }> = ({ 
   const isStoppingRef = useRef(false);
   const pointerDownAtRef = useRef(0);
   const pendingClarifyIdRef = useRef<string | null>(null);
+  const screenContextOverrideRef = useRef<VoiceScreenContext | null>(null);
 
   useEffect(() => {
     return () => {
@@ -49,15 +56,15 @@ export const VoiceCaptureProvider: React.FC<{ children: React.ReactNode }> = ({ 
     };
   }, [audioRecorder]);
 
-  const activeScreenContext = ():
-    | 'ONBOARDING'
-    | 'HOME'
-    | 'JOB_CARDS'
-    | 'PARTY_DETAIL'
-    | 'INVENTORY'
-    | 'GALLA' => {
+  const activeScreenContext = (override?: VoiceScreenContext | null): VoiceScreenContext => {
+    if (override) return override;
     if (appState.focusedPartyId) return 'PARTY_DETAIL';
-    if (appState.activeTab === 'GALLA') return 'GALLA';
+    if (appState.activeTab === 'GALLA') {
+      if (appState.gallaSubTab === 'INSIGHTS') return 'ANALYTICS';
+      if (appState.gallaSubTab === 'STOCK') return 'INVENTORY';
+      return 'GALLA';
+    }
+    if (appState.activeTab === 'KHATA') return 'KHATA';
     if (appState.activeTab === 'JOBS') return 'JOB_CARDS';
     if (appState.activeTab === 'STOCK') return 'INVENTORY';
     if (appState.activeTab === 'SECONDARY') {
@@ -66,13 +73,34 @@ export const VoiceCaptureProvider: React.FC<{ children: React.ReactNode }> = ({ 
     return 'HOME';
   };
 
+  const currentScreenContext = activeScreenContext(screenContextOverrideRef.current);
+
+  const processingLabelForContext = (ctx: VoiceScreenContext, durationMs: number): string => {
+    const secs = (durationMs / 1000).toFixed(1);
+    switch (ctx) {
+      case 'ANALYTICS':
+        return `AI Analyst (${secs}s) hisaab check kar raha hai...`;
+      case 'GALLA':
+        return `Galla (${secs}s) hisaab check ho raha hai...`;
+      case 'INVENTORY':
+        return `Stock (${secs}s) request process ho rahi hai...`;
+      case 'KHATA':
+      case 'PARTY_DETAIL':
+        return `Khata (${secs}s) request process ho rahi hai...`;
+      case 'JOB_CARDS':
+        return `Job Card (${secs}s) process ho raha hai...`;
+      default:
+        return `Voice (${secs}s) process ho raha hai...`;
+    }
+  };
+
   const processVoiceTurnInBackground = async (params: {
     idempotencyKey: string;
     shopId: string;
     clip: RecordedAudioClip;
     businessDateIst: string;
     recordedAtMs: number;
-    screenContext: 'ONBOARDING' | 'HOME' | 'JOB_CARDS' | 'PARTY_DETAIL' | 'INVENTORY' | 'GALLA';
+    screenContext: VoiceScreenContext;
     focusedPartyId: string | null;
     focusedJobCardId: string | null;
     pendingClarificationTurnId?: string | null;
@@ -200,7 +228,7 @@ export const VoiceCaptureProvider: React.FC<{ children: React.ReactNode }> = ({ 
       } else {
         appStore.updateOptimisticVoiceTurn(idempotencyKey, {
           status: 'ERROR',
-          errorMessage: errWithStatus.message || 'Voice bill error — dobara bolein.',
+          errorMessage: errWithStatus.message || 'Voice samajh nahi aayi — dobara bolein.',
         });
       }
     }
@@ -231,9 +259,10 @@ export const VoiceCaptureProvider: React.FC<{ children: React.ReactNode }> = ({ 
     const idempotencyKey = generateUlid();
     const businessDateIst = getCurrentIstDate();
     const recordedAtMs = Date.now();
-    const screenCtx = activeScreenContext();
+    const screenCtx = activeScreenContext(screenContextOverrideRef.current);
     const pendingClarifyId = pendingClarifyIdRef.current;
     pendingClarifyIdRef.current = null;
+    screenContextOverrideRef.current = null;
 
     if (!current.isOnline) {
       Earcons.offlineQueued();
@@ -268,7 +297,8 @@ export const VoiceCaptureProvider: React.FC<{ children: React.ReactNode }> = ({ 
       createdAtMs: recordedAtMs,
       durationMs: clip.durationMs,
       status: 'PROCESSING',
-      label: `Bill (${(clip.durationMs / 1000).toFixed(1)}s) process ho raha hai...`,
+      label: processingLabelForContext(screenCtx, clip.durationMs),
+      screenContext: screenCtx,
     });
 
     void processVoiceTurnInBackground({
@@ -304,6 +334,7 @@ export const VoiceCaptureProvider: React.FC<{ children: React.ReactNode }> = ({ 
     const nowMs = Date.now();
     pointerDownAtRef.current = nowMs;
     pendingClarifyIdRef.current = opts?.pendingClarificationTurnId ?? null;
+    screenContextOverrideRef.current = opts?.screenContextOverride ?? null;
     isListeningRef.current = true;
     isStartingRef.current = true;
     stopAfterStartRef.current = false;
@@ -329,6 +360,7 @@ export const VoiceCaptureProvider: React.FC<{ children: React.ReactNode }> = ({ 
       stopAfterStartRef.current = false;
       isListeningRef.current = false;
       pendingClarifyIdRef.current = null;
+      screenContextOverrideRef.current = null;
       dispatch({ type: 'DISMISS' });
       appStore.showToast('CRIMSON', 'Microphone permission chalu karein.');
     }
@@ -352,6 +384,7 @@ export const VoiceCaptureProvider: React.FC<{ children: React.ReactNode }> = ({ 
     stopAfterStartRef.current = false;
     isListeningRef.current = false;
     pendingClarifyIdRef.current = null;
+    screenContextOverrideRef.current = null;
     try {
       await audioRecorder.cancelRecording();
     } catch {
@@ -404,6 +437,7 @@ export const VoiceCaptureProvider: React.FC<{ children: React.ReactNode }> = ({ 
         speakingBanner,
         processingCount,
         needsClarifyCount,
+        currentScreenContext,
         handleMicPointerDown,
         handleMicPointerUp,
         triggerTapVoice,

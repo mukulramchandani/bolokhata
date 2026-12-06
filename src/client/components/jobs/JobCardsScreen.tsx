@@ -27,6 +27,7 @@ import {
   useAppState,
 } from '../../state/appStore';
 import { JobCardDetailSheet, computeJobProgressStage } from './JobCardDetailSheet';
+import { VoiceTurnStatusStrip } from '../voice/VoiceTurnStatusStrip';
 
 type FilterMode = 'ALL' | 'READY' | 'DUE_TODAY';
 
@@ -193,7 +194,7 @@ export const JobCardsScreen: React.FC = () => {
       <div className="obsidian-glass rounded-[24px] p-3.5 text-white shadow-lg flex items-center justify-between gap-2.5">
         <button
           type="button"
-          onClick={() => void triggerTapVoice()}
+          onClick={() => void triggerTapVoice({ screenContextOverride: 'JOB_CARDS' })}
           className="flex-1 flex items-center gap-2.5 text-left min-w-0 group"
         >
           <span
@@ -224,6 +225,8 @@ export const JobCardsScreen: React.FC = () => {
           <Plus className="w-3.5 h-3.5" /> New Job
         </button>
       </div>
+
+      <VoiceTurnStatusStrip currentScreen="JOB_CARDS" />
 
       {/* Stage Filter Pills */}
       <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">

@@ -6,6 +6,7 @@ import {
   computeIndicPhoneticCode,
   detectColloquialIndianNumbers,
   detectCrossModelDisagreement,
+  inferStoreQueryFromTranscript,
   normalizeSpokenUnitAndQty,
   resolveShopParty,
   shouldEscalateToIndicAsr,
@@ -239,5 +240,61 @@ describe('Confidence Gate & Cross-Model Disagreement Clamping', () => {
     );
     expect(staleOfflineGate.gateThreshold).toBe(0.9);
     expect(staleOfflineGate.effectiveConfidence < staleOfflineGate.gateThreshold).toBe(true);
+  });
+
+  it('skips Indic ASR escalation on clean query intents and rescues spoken hisaab queries', () => {
+    expect(
+      shouldEscalateToIndicAsr({
+        strategy: 'HYBRID_ESCALATION',
+        snrDb: 18,
+        extraction: {
+          ...baseExtraction,
+          intent: 'QUERY_STORE_ANALYTICS',
+          amount_confidence: 0,
+          payment_mode_confidence: 0,
+          party_confidence: 0,
+          explicit_total_inr: null,
+          payment_splits: [],
+        },
+      }),
+    ).toBe(false);
+
+    expect(
+      inferStoreQueryFromTranscript({
+        transcript: 'Aaj ka hisaab kitna?',
+        activeScreenContext: 'ANALYTICS',
+      }),
+    ).toEqual({
+      intent: 'QUERY_STORE_ANALYTICS',
+      focus: 'SALES_TREND',
+      timeRange: 'TODAY',
+    });
+
+    expect(
+      inferStoreQueryFromTranscript({
+        transcript: 'Is hafte kitna munafa hua?',
+        activeScreenContext: 'ANALYTICS',
+      }),
+    ).toEqual({
+      intent: 'QUERY_STORE_ANALYTICS',
+      focus: 'PROFIT_MUNAFA',
+      timeRange: '7D',
+    });
+
+    expect(
+      inferStoreQueryFromTranscript({
+        transcript: 'Chini kitna bacha hai?',
+        activeScreenContext: 'INVENTORY',
+      }),
+    ).toEqual({
+      intent: 'QUERY_STOCK',
+    });
+
+    expect(
+      inferStoreQueryFromTranscript({
+        transcript: 'Sharma ji ne 500 jama kar diya',
+        activeScreenContext: 'KHATA',
+      }),
+    ).toBeNull();
   });
 });

@@ -5,7 +5,6 @@ import {
   AlertCircle,
   BellRing,
   Camera,
-  Loader2,
   MoonStar,
   Package,
   Plus,
@@ -17,15 +16,9 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import type {
-  ClarificationChip,
-  TransactionCardDto,
-  TtsResponsePayload,
-  VoiceTurnResponseDto,
-} from '@shared/contracts';
-import { formatInr, rupeesToPaise } from '@shared/currency';
-import { formatIstTimeLabel, getCurrentIstDate, getIstHour } from '@shared/istDate';
-import { generateUlid } from '@shared/ulid';
+import type { TransactionCardDto } from '@shared/contracts';
+import { formatInr } from '@shared/currency';
+import { getIstHour } from '@shared/istDate';
 import { buildUpiUri, buildWhatsAppJobReadyMessage } from '@shared/whatsappTemplates';
 import { usePlatform } from '../../adapters/PlatformProvider';
 import { Earcons } from '../../adapters/media/earconsAndHaptics';
@@ -34,15 +27,12 @@ import {
   appStore,
   fetchAndHydrateBootstrap,
   useAppState,
-  type OptimisticVoiceTurn,
 } from '../../state/appStore';
 import { TransactionCard } from './TransactionCard';
 import { AddMobileNumberSheet } from './AddMobileNumberSheet';
-import { BoloKhataMicEmblem } from '../layout/BoloKhataLogo';
-import { ClarificationSheet } from '../voice/ClarificationSheet';
 import { QuickSwitchStrip } from '../voice/QuickSwitchStrip';
 import { UndoCountdownBar } from '../voice/UndoCountdownBar';
-import { AnalyticsVoiceHighlightCard } from '../voice/AnalyticsVoiceHighlightCard';
+import { VoiceTurnStatusStrip } from '../voice/VoiceTurnStatusStrip';
 import { DeferredPwaInstallBanner } from '../onboarding/DeferredPwaInstallBanner';
 import { performQuickSwitchAction } from '../../state/quickSwitchActions';
 
@@ -52,7 +42,7 @@ interface Props {
 }
 
 export const HomeStreamScreen: React.FC<Props> = ({ onOpenManualEntry, onOpenCameraSnap }) => {
-  const { syncCoordinator, audioRecorder, localStore, shareBridge } = usePlatform();
+  const { syncCoordinator, localStore, shareBridge } = usePlatform();
   const {
     shop,
     parties,
@@ -64,8 +54,6 @@ export const HomeStreamScreen: React.FC<Props> = ({ onOpenManualEntry, onOpenCam
     optimisticVoiceTurns,
     undoWindowsByEntityId,
     quickSwitchWindowsByEntityId,
-    latestAnalyticsHighlight,
-    latestAnalyticsHighlightTranscript,
     lastCrystallizedTurn,
   } = useAppState();
   const [proofModalUrl, setProofModalUrl] = useState<string | null>(null);
@@ -131,130 +119,6 @@ export const HomeStreamScreen: React.FC<Props> = ({ onOpenManualEntry, onOpenCam
           activityId,
           'CRIMSON',
           err instanceof Error ? err.message : 'Undo fail hua — entry wapas layi gayi'
-        );
-      });
-  };
-
-  const handleClarifyTurn = (turn: OptimisticVoiceTurn, chip: ClarificationChip) => {
-    if (!turn.voiceTurnId) return;
-    const chosenField = String(chip.patchPayload.field || 'payment_mode');
-    const chosenValue = String(chip.patchPayload.value || '');
-    const businessDateIst = turn.draftPreview?.businessDateIst ?? getCurrentIstDate();
-    const now = Date.now();
-    const snapshot = appStore.captureOptimisticSnapshot();
-    const activityId = `clarify:${turn.voiceTurnId}`;
-
-    const draft = turn.draftPreview;
-    const resolvedTotalPaise =
-      chosenField === 'explicit_total_inr'
-        ? rupeesToPaise(Number(chosenValue || 0))
-        : (draft?.totalAmountPaise ?? 0);
-
-    let resolvedPartyId = draft?.partyId ?? null;
-    let resolvedPartyName = draft?.partyName ?? null;
-    if (chosenField === 'party_id') {
-      resolvedPartyId = chosenValue;
-      resolvedPartyName = chip.label;
-    } else if (chosenField === 'party_name') {
-      resolvedPartyId = null;
-      resolvedPartyName = chosenValue;
-    }
-
-    const modeFromChip =
-      chosenField === 'payment_mode'
-        ? (chosenValue as 'CASH' | 'UPI' | 'UDHAAR')
-        : (draft?.paymentMode ?? 'CASH');
-
-    let tempTxId: string | undefined;
-    appStore.removeOptimisticVoiceTurn(turn.idempotencyKey);
-    Earcons.committed();
-    appStore.beginLiveActivity(activityId, `${chip.label} • Bill save ho raha hai...`);
-
-    if (resolvedTotalPaise > 0) {
-      tempTxId = generateUlid(now);
-      const isUpi = modeFromChip === 'UPI';
-      const isUdhaar = modeFromChip === 'UDHAAR';
-      const isCash = !isUpi && !isUdhaar;
-      const optimisticTx: TransactionCardDto = {
-        id: tempTxId,
-        txType: draft?.txType ?? 'SALE_BILL',
-        invoiceNumber: null,
-        partyId: resolvedPartyId,
-        partyName: resolvedPartyName,
-        sourceChannel: 'VOICE',
-        businessDateIst,
-        isGstInvoice: false,
-        subtotalPaise: resolvedTotalPaise,
-        cgstPaise: 0,
-        sgstPaise: 0,
-        igstPaise: 0,
-        totalAmountPaise: resolvedTotalPaise,
-        cashPaidPaise: isCash ? resolvedTotalPaise : 0,
-        upiPaidPaise: isUpi ? resolvedTotalPaise : 0,
-        advanceAdjustedPaise: 0,
-        udhaarBalancePaise: isUdhaar ? resolvedTotalPaise : 0,
-        dueDateIst: null,
-        proofPhotoUrl: null,
-        itemsSummary: draft?.itemsSummary || 'Counter Bill',
-        status: 'COMMITTED',
-        undoExpiresAtMs: now + 10_000,
-        createdAtMs: now,
-      };
-      appStore.optimisticUpsertTransaction(optimisticTx);
-    }
-
-    void apiFetchJson<VoiceTurnResponseDto>('/api/voice/clarify', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        idempotencyKey: generateUlid(),
-        pendingTurnId: turn.voiceTurnId,
-        chosenField,
-        value: chosenValue,
-        businessDateIst,
-        deferTts: true,
-      }),
-    })
-      .then(async (res) => {
-        appStore.applyVoiceTurnResolved(turn.idempotencyKey, res.data, Date.now(), tempTxId);
-        const invUpdates =
-          res.data.updatedInventoryItems && res.data.updatedInventoryItems.length > 0
-            ? res.data.updatedInventoryItems
-            : res.data.intent === 'WALK_TALK_STOCK' && res.data.stockQueryItems && res.data.stockQueryItems.length > 0
-              ? res.data.stockQueryItems
-              : [];
-        if (invUpdates.length > 0) {
-          void localStore.upsertInventoryItems(invUpdates).catch(() => undefined);
-        }
-        appStore.finishLiveActivity(
-          activityId,
-          'EMERALD',
-          res.data.tts.spokenText || 'Bill save ho gaya!'
-        );
-        void fetchAndHydrateBootstrap((d) => localStore.hydrateFromBootstrap(d)).catch(() => undefined);
-
-        let ttsToPlay = res.data.tts;
-        if (ttsToPlay.mode === 'CLIENT_SPEECH_SYNTHESIS' && navigator.onLine && ttsToPlay.spokenText) {
-          try {
-            const ttsRes = await apiFetchJson<TtsResponsePayload>('/api/voice/tts', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ text: ttsToPlay.spokenText, locale: ttsToPlay.locale }),
-            });
-            ttsToPlay = ttsRes.data;
-          } catch {
-            // fallback
-          }
-        }
-        await audioRecorder.playTtsPayload(ttsToPlay);
-      })
-      .catch((err) => {
-        appStore.restoreOptimisticSnapshot(snapshot);
-        appStore.addOptimisticVoiceTurn({ ...turn, busyClarifying: false });
-        appStore.finishLiveActivity(
-          activityId,
-          'CRIMSON',
-          err instanceof Error ? err.message : 'Bill save nahi ho paya — wapas rakha gaya'
         );
       });
   };
@@ -412,14 +276,8 @@ export const HomeStreamScreen: React.FC<Props> = ({ onOpenManualEntry, onOpenCam
         </div>
       ))}
 
-      {/* Voice Analytics Highlight Card */}
-      {latestAnalyticsHighlight && (
-        <AnalyticsVoiceHighlightCard
-          card={latestAnalyticsHighlight}
-          transcript={latestAnalyticsHighlightTranscript}
-          onDismiss={() => appStore.clearLatestAnalyticsHighlight()}
-        />
-      )}
+      {/* Inline Voice Status, Clarification & Analytics Answers */}
+      <VoiceTurnStatusStrip currentScreen="HOME" />
 
       {/* Section Header & Quick Pill Triggers */}
       <div className="flex items-center justify-between gap-2 pt-0.5">
@@ -455,86 +313,6 @@ export const HomeStreamScreen: React.FC<Props> = ({ onOpenManualEntry, onOpenCam
           </button>
         </div>
       </div>
-
-      {/* Optimistic Parallel Processing / Per-Bill Clarification Cards */}
-      {optimisticVoiceTurns.length > 0 && (
-        <div className="space-y-2.5">
-          {optimisticVoiceTurns.map((turn) => {
-            if (turn.status === 'NEEDS_CLARIFICATION' && turn.chips) {
-              return (
-                <ClarificationSheet
-                  key={turn.idempotencyKey}
-                  embedded
-                  voiceTurnId={turn.voiceTurnId}
-                  transcript={turn.transcript}
-                  question={turn.question || 'Confirm karein:'}
-                  chips={turn.chips}
-                  draftPreview={turn.draftPreview}
-                  onSelectChip={(chip) => handleClarifyTurn(turn, chip)}
-                  onDismiss={() => appStore.removeOptimisticVoiceTurn(turn.idempotencyKey)}
-                />
-              );
-            }
-
-            if (turn.status === 'ERROR') {
-              return (
-                <div
-                  key={turn.idempotencyKey}
-                  className="frosted-alabaster rounded-[20px] p-3 border-2 border-[#F43F5E] flex items-start justify-between gap-2"
-                >
-                  <div className="min-w-0 space-y-0.5">
-                    <div className="flex items-center gap-1.5 text-[#881337] font-bold text-xs">
-                      <AlertCircle className="w-4 h-4 shrink-0" />
-                      <span>Bill add nahi ho paya</span>
-                    </div>
-                    {turn.transcript && (
-                      <div className="text-[11px] text-[#881337]/85 italic truncate">
-                        &ldquo;{turn.transcript}&rdquo;
-                      </div>
-                    )}
-                    <div className="text-xs font-semibold text-[#881337]">
-                      {turn.errorMessage || 'Dobara bolein ya Manual Entry karein.'}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => appStore.removeOptimisticVoiceTurn(turn.idempotencyKey)}
-                    aria-label="Dismiss failed voice turn"
-                    className="p-1 text-[#881337] cursor-pointer"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-              );
-            }
-
-            return (
-              <div
-                key={turn.idempotencyKey}
-                className="obsidian-glass rounded-[22px] p-3 border border-[#00E5FF] text-[#F8FAFC] flex items-center justify-between gap-3"
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-10 h-10 rounded-full liquid-orb-emerald border border-white/25 flex items-center justify-center shrink-0 animate-pulse">
-                    <BoloKhataMicEmblem size={28} rupeeColor="#00A870" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5 font-bold text-xs text-[#F8FAFC]">
-                      <Loader2 className="w-3.5 h-3.5 animate-spin text-[#00F5A0] shrink-0" />
-                      <span className="truncate">{turn.label}</span>
-                    </div>
-                    <div className="text-[11px] text-[#94A3B8]">
-                      {formatIstTimeLabel(turn.createdAtMs)} • Agla bill turant bol sakte hain
-                    </div>
-                  </div>
-                </div>
-                <span className="px-2.5 py-1 rounded-full bg-[#111827] border border-[#00F5A0]/50 text-[#00F5A0] text-[10px] font-bold shrink-0">
-                  Processing
-                </span>
-              </div>
-            );
-          })}
-        </div>
-      )}
 
       {/* Quick Repeat Customer Khata Jump Chips */}
       {recentCustomers.length > 0 && (

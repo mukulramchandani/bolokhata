@@ -20,17 +20,30 @@ interface Props {
 }
 
 export const QuickCostModal: React.FC<Props> = ({ target, onClose, onSaved }) => {
-  const sellingInr = target.sellingPricePaise > 0 ? Number(paiseToRupees(target.sellingPricePaise)) : 0;
+  const initialSellInr =
+    target.sellingPricePaise > 0 ? Number(paiseToRupees(target.sellingPricePaise)) : 0;
+  const [sellInr, setSellInr] = useState(initialSellInr > 0 ? String(initialSellInr) : '');
   const [costInr, setCostInr] = useState(
-    sellingInr > 0 ? String(Math.max(1, Math.round(sellingInr * 0.8))) : '',
+    initialSellInr > 0
+      ? String(Number(Math.max(0.01, Math.round(initialSellInr * 0.85 * 100) / 100).toFixed(2)))
+      : '',
   );
-  const [sellInr, setSellInr] = useState(sellingInr > 0 ? String(sellingInr) : '');
   const [saving, setSaving] = useState(false);
 
+  const liveSellInr = Number(sellInr || 0);
+  const liveCostInr = Number(costInr || 0);
+  const liveMarginPct =
+    liveSellInr > 0 && liveCostInr > 0
+      ? Math.round(((liveSellInr - liveCostInr) / liveSellInr) * 100)
+      : null;
+
   const applyMarginPreset = (marginPct: number) => {
-    if (sellingInr <= 0) return;
-    const suggested = Math.max(1, Math.round(sellingInr * (1 - marginPct / 100)));
-    setCostInr(String(suggested));
+    if (!Number.isFinite(liveSellInr) || liveSellInr <= 0) return;
+    const suggested = Math.max(
+      0.01,
+      Math.round(liveSellInr * (1 - marginPct / 100) * 100) / 100,
+    );
+    setCostInr(String(Number(suggested.toFixed(2))));
   };
 
   const handleSave = (e: React.FormEvent) => {
@@ -98,23 +111,46 @@ export const QuickCostModal: React.FC<Props> = ({ target, onClose, onSaved }) =>
         </div>
 
         <div className="p-4 space-y-3">
-          {target.sellingPricePaise > 0 && (
+          {liveSellInr > 0 ? (
             <div className="space-y-1.5">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-[#5C6B80]">
-                1-Tap Margin Estimate (Bikri {formatInr(target.sellingPricePaise)}/{target.unitLabel})
-              </div>
-              <div className="grid grid-cols-3 gap-2">
-                {[15, 20, 25].map((pct) => (
-                  <button
-                    key={pct}
-                    type="button"
-                    onClick={() => applyMarginPreset(pct)}
-                    className="py-2 rounded-full bg-white border border-[#DCE4F0] text-xs font-bold text-[#0F172A] hover:border-[#047857]"
+              <div className="flex items-center justify-between gap-2 text-[11px] font-bold uppercase tracking-wider text-[#5C6B80]">
+                <span>1-Tap Margin Estimate ({formatInr(rupeesToPaise(liveSellInr))}/{target.unitLabel})</span>
+                {liveMarginPct !== null && (
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                      liveSellInr >= liveCostInr
+                        ? 'bg-[#D1FAE5] text-[#064E3B]'
+                        : 'bg-[#FFE4E6] text-[#881337]'
+                    }`}
                   >
-                    {pct}% Margin
-                  </button>
-                ))}
+                    {liveMarginPct}%
+                  </span>
+                )}
               </div>
+              <div className="grid grid-cols-5 gap-1.5">
+                {[5, 10, 15, 20, 25].map((pct) => {
+                  const isActivePreset =
+                    liveMarginPct !== null && Math.abs(liveMarginPct - pct) <= 0.5 && liveCostInr > 0;
+                  return (
+                    <button
+                      key={pct}
+                      type="button"
+                      onClick={() => applyMarginPreset(pct)}
+                      className={`py-2 rounded-full text-[11px] font-bold cursor-pointer transition-colors ${
+                        isActivePreset
+                          ? 'bg-[#047857] border border-[#047857] text-white'
+                          : 'bg-white border border-[#DCE4F0] text-[#0F172A] hover:border-[#047857]'
+                      }`}
+                    >
+                      {pct}%
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            <div className="text-[11px] text-[#5C6B80]">
+              Bikri Rate daalte hi 5%–25% margin auto-cost buttons khul jayenge.
             </div>
           )}
 
@@ -126,8 +162,8 @@ export const QuickCostModal: React.FC<Props> = ({ target, onClose, onSaved }) =>
               value={costInr}
               onChange={(e) => setCostInr(e.target.value)}
               type="number"
-              step="0.5"
-              min="0.5"
+              step="0.01"
+              min="0.01"
               required
               autoFocus
               className="w-full mt-1 px-4 py-3 rounded-2xl border border-[#DCE4F0] bg-white font-display text-lg font-bold tabular-nums text-[#0F172A]"
@@ -142,7 +178,7 @@ export const QuickCostModal: React.FC<Props> = ({ target, onClose, onSaved }) =>
               value={sellInr}
               onChange={(e) => setSellInr(e.target.value)}
               type="number"
-              step="0.5"
+              step="0.01"
               min="0"
               className="w-full mt-1 px-4 py-2.5 rounded-2xl border border-[#DCE4F0] bg-white font-display text-sm font-bold tabular-nums text-[#0F172A]"
             />

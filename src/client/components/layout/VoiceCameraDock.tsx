@@ -32,6 +32,47 @@ interface Props {
 
 const EQ_MULTIPLIERS = [0.45, 0.85, 0.62, 1.0, 0.72, 0.92, 0.54, 0.8, 0.5];
 
+const VOICE_STAGE_PROMPTS: Record<
+  string,
+  { hold: string; tap: string; chips: [string, string] }
+> = {
+  ANALYTICS: {
+    hold: 'Hisaab, munafa ya stock risk sawal bolein',
+    tap: 'Sawal bolein — rokne ke liye ✓ ya Orb tap karein',
+    chips: ['"Aaj ka hisaab kitna?"', '"Is hafte kitna munafa hua?"'],
+  },
+  GALLA: {
+    hold: 'Galla count ya aaj ka cash/UPI hisaab bolein',
+    tap: 'Galla ya hisaab bolein — rokne ke liye ✓ tap karein',
+    chips: ['"Galla mein 5200 cash hai"', '"Aaj ka hisaab kitna?"'],
+  },
+  INVENTORY: {
+    hold: 'Naya stock ginti ya item stock balance bolein',
+    tap: 'Stock count ya sawal bolein — rokne ke liye ✓ tap karein',
+    chips: ['"Maggie 48 packet aayi hai"', '"Chini kitna bacha hai?"'],
+  },
+  KHATA: {
+    hold: 'Udhaar jama, reminder ya party balance bolein',
+    tap: 'Khata entry ya sawal bolein — rokne ke liye ✓ tap karein',
+    chips: ['"Sharma ji ne 500 jama kiye"', '"Kiska udhaar due hai?"'],
+  },
+  PARTY_DETAIL: {
+    hold: 'Is customer ka jama, bill ya balance bolein',
+    tap: 'Entry ya balance bolein — rokne ke liye ✓ tap karein',
+    chips: ['"500 cash jama kar do"', '"Abhi kitna baaki hai?"'],
+  },
+  JOB_CARDS: {
+    hold: 'Naya kaam, estimate ya ready status bolein',
+    tap: 'Job card bolkar ✓ tap karein',
+    chips: ['"Raju ki bike service 850"', '"Kaunse kaam ready hain?"'],
+  },
+  HOME: {
+    hold: 'Bolte rahiye — bill, kharcha ya hisaab bolein',
+    tap: 'Boliye — rokne ke liye ✓ ya Orb tap karein',
+    chips: ['"Sharma ji 450 — 200 UPI baaki udhaar"', '"Aaj ka hisaab kitna?"'],
+  },
+};
+
 export const VoiceCameraDock: React.FC<Props> = ({
   onOpenCameraSnap,
   onOpenManualEntry,
@@ -45,6 +86,7 @@ export const VoiceCameraDock: React.FC<Props> = ({
     speakingBanner,
     processingCount,
     needsClarifyCount,
+    currentScreenContext,
     handleMicPointerDown,
     handleMicPointerUp,
     cancelRecording,
@@ -200,19 +242,25 @@ export const VoiceCameraDock: React.FC<Props> = ({
                 </div>
 
                 <div className="space-y-2">
-                  <p className="text-[20px] font-semibold leading-snug text-[#F8FAFC]">
-                    {orbState.mode === 'HOLD'
-                      ? 'Bolte rahiye — chhodne par turant bill save hoga'
-                      : 'Boliye — rokne ke liye ✓ ya Orb tap karein'}
-                  </p>
-                  <div className="flex flex-wrap items-center justify-center gap-1.5">
-                    <span className="px-3 py-1 rounded-full bg-[#111827] border border-white/15 text-xs font-medium text-[#E2E8F0]">
-                      &ldquo;Sharma ji 450 — 200 UPI baaki udhaar&rdquo;
-                    </span>
-                    <span className="px-3 py-1 rounded-full bg-[#111827] border border-[#00E5FF]/35 text-xs font-medium text-[#00E5FF]">
-                      &ldquo;Ramesh ne 1 packet wapas kar diya&rdquo;
-                    </span>
-                  </div>
+                  {(() => {
+                    const promptCfg =
+                      VOICE_STAGE_PROMPTS[currentScreenContext] ?? VOICE_STAGE_PROMPTS.HOME!;
+                    return (
+                      <>
+                        <p className="text-[20px] font-semibold leading-snug text-[#F8FAFC]">
+                          {orbState.mode === 'HOLD' ? promptCfg.hold : promptCfg.tap}
+                        </p>
+                        <div className="flex flex-wrap items-center justify-center gap-1.5">
+                          <span className="px-3 py-1 rounded-full bg-[#111827] border border-white/15 text-xs font-medium text-[#E2E8F0]">
+                            {promptCfg.chips[0]}
+                          </span>
+                          <span className="px-3 py-1 rounded-full bg-[#111827] border border-[#00E5FF]/35 text-xs font-medium text-[#00E5FF]">
+                            {promptCfg.chips[1]}
+                          </span>
+                        </div>
+                      </>
+                    );
+                  })()}
                 </div>
               </div>
 

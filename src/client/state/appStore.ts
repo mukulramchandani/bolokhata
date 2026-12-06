@@ -21,6 +21,7 @@ import type {
   StockStagingDto,
   TransactionCardDto,
   UsageQuotaDto,
+  VoiceScreenContext,
   VoiceTurnResponseDto,
 } from '@shared/contracts';
 import { getCurrentIstDate } from '@shared/istDate';
@@ -63,6 +64,7 @@ export interface OptimisticVoiceTurn {
   durationMs: number;
   status: 'PROCESSING' | 'NEEDS_CLARIFICATION' | 'ERROR';
   label: string;
+  screenContext?: VoiceScreenContext;
   voiceTurnId?: string;
   transcript?: string;
   question?: string;
@@ -132,6 +134,11 @@ export interface AppState {
   liveActivities: LiveActivityItem[];
   latestAnalyticsHighlight: NonNullable<VoiceTurnResponseDto['analyticsHighlightCard']> | null;
   latestAnalyticsHighlightTranscript: string | null;
+  latestVoiceReply: {
+    spokenText: string;
+    transcript: string;
+    intent: string;
+  } | null;
   lastVoiceLatencyMs: number | null;
   lastCrystallizedTurn: CrystallizedTurnSummary | null;
 }
@@ -168,6 +175,7 @@ const initialState: AppState = {
   liveActivities: [],
   latestAnalyticsHighlight: null,
   latestAnalyticsHighlightTranscript: null,
+  latestVoiceReply: null,
   lastVoiceLatencyMs: null,
   lastCrystallizedTurn: null,
 };
@@ -329,13 +337,14 @@ export const appStore = {
           t.idempotencyKey === idempotencyKey ||
           (out.replacesPendingTurnId && t.voiceTurnId === out.replacesPendingTurnId)
       );
+      const existingTurn = existingIdx >= 0 ? state.optimisticVoiceTurns[existingIdx] : undefined;
       const updatedTurn: OptimisticVoiceTurn = {
         idempotencyKey,
-        createdAtMs:
-          existingIdx >= 0 ? state.optimisticVoiceTurns[existingIdx]!.createdAtMs : nowMs,
-        durationMs: existingIdx >= 0 ? state.optimisticVoiceTurns[existingIdx]!.durationMs : 0,
+        createdAtMs: existingTurn ? existingTurn.createdAtMs : nowMs,
+        durationMs: existingTurn ? existingTurn.durationMs : 0,
         status: 'NEEDS_CLARIFICATION',
         label: out.transcript || 'Confirmation chahiye',
+        screenContext: existingTurn?.screenContext,
         voiceTurnId: out.voiceTurnId,
         transcript: out.transcript,
         question: out.clarificationQuestion ?? out.tts.spokenText,
@@ -569,6 +578,19 @@ export const appStore = {
       latestAnalyticsHighlightTranscript: out.analyticsHighlightCard
         ? (out.transcript ?? null)
         : state.latestAnalyticsHighlightTranscript,
+      latestVoiceReply: out.analyticsHighlightCard
+        ? null
+        : out.tts?.spokenText &&
+            !out.committedTransaction &&
+            !out.createdExpense &&
+            !out.updatedJobCard &&
+            !out.stagedStockIn
+          ? {
+              spokenText: out.tts.spokenText,
+              transcript: out.transcript ?? '',
+              intent: out.intent,
+            }
+          : state.latestVoiceReply,
       lastCrystallizedTurn: nextCrystallized,
     };
     emit();
@@ -590,11 +612,12 @@ export const appStore = {
     emit();
   },
   clearLatestAnalyticsHighlight(): void {
-    if (!state.latestAnalyticsHighlight) return;
+    if (!state.latestAnalyticsHighlight && !state.latestVoiceReply) return;
     state = {
       ...state,
       latestAnalyticsHighlight: null,
       latestAnalyticsHighlightTranscript: null,
+      latestVoiceReply: null,
     };
     emit();
   },

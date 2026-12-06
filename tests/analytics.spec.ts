@@ -763,4 +763,140 @@ describe('Store-Level Analytics ("Dukaan Ka Hisaab & Bikri Insights")', () => {
     expect(appStore.getState().gallaSubTab).toBe('INSIGHTS');
     expect(appStore.getState().analyticsFocus).toBe('REORDER_NEEDED');
   });
+
+  it('rescues Aaj ka Hisaab kitna in ANALYTICS context even if NLU returned CLARIFY_NEEDED with 0 amount', async () => {
+    const { shopId } = await createOnboardedShop({
+      shopName: 'Hisaab Query Store',
+      tradeCategory: 'GENERAL_RETAIL',
+      tokenSuffix: 'anl-5',
+    });
+    const todayIst = getCurrentIstDate();
+    const nowMs = Date.now();
+    await typedEnv.DB
+      .prepare(
+        `INSERT INTO daily_shop_metrics (
+          shop_id, business_date_ist, sale_bills_count, gross_sales_paise, cash_sales_paise, upi_sales_paise,
+          udhaar_extended_paise, costed_revenue_paise, costed_cogs_paise, uncosted_revenue_paise,
+          bills_evening_count, updated_at_ms
+        ) VALUES (?1, ?2, 4, 120000, 70000, 50000, 0, 0, 0, 120000, 4, ?3)`
+      )
+      .bind(shopId, todayIst, nowMs)
+      .run();
+
+    const shopRow = {
+      id: shopId,
+      shopName: 'Hisaab Query Store',
+      ownerName: null,
+      tradeCategory: 'GENERAL_RETAIL' as const,
+      primaryVerticalMode: 'RETAIL_STOCK' as const,
+      enableJobCards: false,
+      enableInventory: true,
+      preferredLocale: 'hi-IN' as const,
+      cityLocality: null,
+      stateCode: null,
+      isGuest: true,
+      phoneE164: null,
+      upiVpa: null,
+      upiPayeeName: null,
+      gstEnabled: false,
+      gstin: null,
+      defaultGstRateBps: 0 as const,
+      onboardingStep: 'COMPLETED' as const,
+      nextInvoiceSeq: 1,
+      nextJobSeq: 1,
+      voicePipelineFlag: 'HYBRID_ESCALATION' as const,
+    };
+
+    const mockExtractor: IMultimodalExtractor = {
+      async extractVoiceTurn() {
+        return {
+          model: 'gemini-3-flash-preview',
+          latencyMs: 60,
+          result: {
+            detected_locale: 'hi-IN',
+            acoustic_quality: 'CLEAN',
+            raw_transcript: 'Aaj ka hisaab kitna?',
+            intent: 'CLARIFY_NEEDED',
+            intent_confidence: 0.65,
+            amount_confidence: 0,
+            party_confidence: 0,
+            payment_mode_confidence: 0,
+            items: [],
+            explicit_total_inr: null,
+            payment_splits: [],
+            expenses: [],
+            clarification_options: [],
+            spoken_confirmation_draft: 'Confirm karein.',
+          },
+        };
+      },
+      async reconcileTranscript() {
+        return this.extractVoiceTurn({
+          audioBytes: new ArrayBuffer(0),
+          mimeType: 'audio/webm',
+          shopContext: { compactContextBlock: '', keyterms: [] },
+          shopLocale: 'hi-IN',
+          activeScreenContext: 'ANALYTICS',
+        });
+      },
+      async extractSnapBill() {
+        throw new Error('not needed');
+      },
+    };
+
+    const mockAsr: IAsrProvider = {
+      name: 'mock',
+      async transcribe() {
+        return { provider: 'mock', transcript: 'Aaj ka hisaab kitna?', latencyMs: 10 };
+      },
+    };
+    const mockTts: ITtsProvider = {
+      async synthesize({ text, locale }) {
+        return {
+          latencyMs: 4,
+          payload: {
+            mode: 'CLIENT_SPEECH_SYNTHESIS',
+            provider: 'client-webspeech',
+            locale,
+            spokenText: text,
+          },
+        };
+      },
+    };
+
+    const orch = new VoiceTurnOrchestrator({
+      db: typedEnv.DB,
+      mediaBucket: typedEnv.MEDIA_BUCKET,
+      extractor: mockExtractor,
+      primaryAsr: mockAsr,
+      fallbackAsr: mockAsr,
+      tts: mockTts,
+    });
+
+    const out = await orch.processVoiceTurn({
+      auth: {
+        sessionId: generateUlid(),
+        sessionState: 'GUEST_ACTIVE',
+        clientIpHash: 'hash',
+        userAgentShort: 'vitest',
+        shop: shopRow,
+      },
+      meta: {
+        idempotencyKey: generateUlid(),
+        businessDateIst: todayIst,
+        clientRecordedAtMs: Date.now(),
+        audioDurationMs: 1200,
+        audioSnrDb: 20,
+        activeScreenContext: 'ANALYTICS',
+        offlineReplayed: false,
+      },
+      audioBytes: new Uint8Array([1, 2, 3, 4]).buffer,
+      audioMimeType: 'audio/webm',
+    });
+
+    expect(out.response.gateOutcome).toBe('QUERY_ANSWERED');
+    expect(out.response.intent).toBe('QUERY_STORE_ANALYTICS');
+    expect(out.response.analyticsHighlightCard).toBeDefined();
+    expect(out.response.analyticsHighlightCard?.metricPrimary).toContain('1,200');
+  });
 });

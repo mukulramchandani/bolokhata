@@ -22,6 +22,7 @@ import { buildUpiUri, buildWhatsAppUdhaarReminder } from '@shared/whatsappTempla
 import { usePlatform } from '../../adapters/PlatformProvider';
 import { apiFetchJson, appStore, fetchAndHydrateBootstrap, useAppState } from '../../state/appStore';
 import { useVoiceCapture } from '../../hooks/useVoiceCapture';
+import { VoiceTurnStatusStrip } from '../voice/VoiceTurnStatusStrip';
 
 interface Props {
   onSelectParty: (partyId: string) => void;
@@ -249,7 +250,7 @@ export const KhataListScreen: React.FC<Props> = ({ onSelectParty }) => {
         <div className="flex-1 obsidian-glass rounded-full px-3 py-2 flex items-center gap-2 border border-[#00E5FF]">
           <button
             type="button"
-            onClick={() => void triggerTapVoice()}
+            onClick={() => void triggerTapVoice({ screenContextOverride: 'KHATA' })}
             aria-label="Speak Khata query"
             className="w-6 h-6 rounded-full liquid-orb-emerald flex items-center justify-center shrink-0 cursor-pointer"
           >
@@ -286,6 +287,8 @@ export const KhataListScreen: React.FC<Props> = ({ onSelectParty }) => {
           <span>Add</span>
         </button>
       </div>
+
+      <VoiceTurnStatusStrip currentScreen="KHATA" />
 
       {/* Filter Capsules */}
       <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">

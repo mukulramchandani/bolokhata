@@ -7,12 +7,14 @@ import { appStore } from '../../state/appStore';
 interface Props {
   card: NonNullable<VoiceTurnResponseDto['analyticsHighlightCard']>;
   transcript?: string | null;
+  hideDeepLink?: boolean;
   onDismiss: () => void;
 }
 
 export const AnalyticsVoiceHighlightCard: React.FC<Props> = ({
   card,
   transcript,
+  hideDeepLink = false,
   onDismiss,
 }) => {
   const waAction = card.reorderWhatsappAction;
@@ -60,32 +62,36 @@ export const AnalyticsVoiceHighlightCard: React.FC<Props> = ({
         )}
       </div>
 
-      <div className="flex flex-wrap gap-2">
-        {waAction && waHref && (
-          <a
-            href={waHref}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="min-h-[40px] px-3.5 rounded-full bg-[#047857] text-white font-bold text-xs flex items-center gap-1.5"
-          >
-            <MessageCircle className="w-3.5 h-3.5 text-[#00F5A0]" />
-            <span>{waAction.buttonLabel}</span>
-          </a>
-        )}
-        <button
-          type="button"
-          onClick={() =>
-            appStore.openAnalyticsInsights({
-              focus: card.focus,
-              range: card.range,
-            })
-          }
-          className="min-h-[40px] px-3.5 rounded-full bg-[#111827] border border-[#00E5FF] text-[#00E5FF] font-bold text-xs flex items-center gap-1.5 cursor-pointer"
-        >
-          <span>Poora Hisaab Dekhein</span>
-          <ArrowRight className="w-3.5 h-3.5" />
-        </button>
-      </div>
+      {(waAction || !hideDeepLink) && (
+        <div className="flex flex-wrap gap-2">
+          {waAction && waHref && (
+            <a
+              href={waHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="min-h-[40px] px-3.5 rounded-full bg-[#047857] text-white font-bold text-xs flex items-center gap-1.5"
+            >
+              <MessageCircle className="w-3.5 h-3.5 text-[#00F5A0]" />
+              <span>{waAction.buttonLabel}</span>
+            </a>
+          )}
+          {!hideDeepLink && (
+            <button
+              type="button"
+              onClick={() =>
+                appStore.openAnalyticsInsights({
+                  focus: card.focus,
+                  range: card.range,
+                })
+              }
+              className="min-h-[40px] px-3.5 rounded-full bg-[#111827] border border-[#00E5FF] text-[#00E5FF] font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+            >
+              <span>Poora Hisaab Dekhein</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 };

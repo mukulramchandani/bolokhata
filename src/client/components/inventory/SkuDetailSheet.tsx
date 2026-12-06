@@ -137,8 +137,9 @@ export const SkuDetailSheet: React.FC<Props> = ({ item, onClose }) => {
   const applyMarginPreset = (pct: number) => {
     const s = Number(sellingInr || 0);
     if (!Number.isFinite(s) || s <= 0) return;
-    const cost = Math.max(1, Math.round(s * (1 - pct / 100)));
-    setCostInr(String(cost));
+    // Preserve exact paise decimals (e.g. ₹10 at 5% = ₹9.5) instead of integer rounding to ₹10
+    const cost = Math.max(0.01, Math.round(s * (1 - pct / 100) * 100) / 100);
+    setCostInr(String(Number(cost.toFixed(2))));
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -459,19 +460,31 @@ export const SkuDetailSheet: React.FC<Props> = ({ item, onClose }) => {
               </div>
             </div>
 
-            {Number(sellingInr || 0) > 0 && (
+            {Number(sellingInr || 0) > 0 ? (
               <div className="flex items-center gap-1.5 flex-wrap">
                 <span className="text-[10px] font-bold text-[#5C6B80]">Quick Cost Margin:</span>
-                {[10, 15, 20, 25].map((pct) => (
-                  <button
-                    key={pct}
-                    type="button"
-                    onClick={() => applyMarginPreset(pct)}
-                    className="px-2 py-0.5 rounded-full bg-white border border-[#DCE4F0] text-[10px] font-bold text-[#0F172A] hover:border-[#047857] cursor-pointer"
-                  >
-                    {pct}% Margin
-                  </button>
-                ))}
+                {[5, 10, 15, 20, 25].map((pct) => {
+                  const isActivePreset =
+                    marginPct !== null && Math.abs(marginPct - pct) <= 0.5 && costPaisePreview > 0;
+                  return (
+                    <button
+                      key={pct}
+                      type="button"
+                      onClick={() => applyMarginPreset(pct)}
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold transition-colors cursor-pointer ${
+                        isActivePreset
+                          ? 'bg-[#047857] border border-[#047857] text-white'
+                          : 'bg-white border border-[#DCE4F0] text-[#0F172A] hover:border-[#047857]'
+                      }`}
+                    >
+                      {pct}% Margin
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="text-[10px] text-[#5C6B80]">
+                Selling price (Bikri ₹) daalein — 5%, 10%, 15% margin auto-cost buttons khul jayenge.
               </div>
             )}
 

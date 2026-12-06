@@ -39,6 +39,7 @@ import {
 } from '../../state/appStore';
 import { StoreAnalyticsView } from '../analytics/StoreAnalyticsView';
 import { InventoryScreen } from '../inventory/InventoryScreen';
+import { VoiceTurnStatusStrip } from '../voice/VoiceTurnStatusStrip';
 
 type ExpenseCategory =
   | 'TEA_SNACKS'
@@ -374,6 +375,7 @@ export const GallaAndReportsScreen: React.FC = () => {
         <InventoryScreen />
       ) : (
         <div className="space-y-3.5">
+          <VoiceTurnStatusStrip currentScreen="GALLA" />
           {/* Late-Night Carryover Alert */}
           {galla?.isLateNightCarryover && (
             <div className="rounded-2xl bg-[#FEF3C7] border border-[#F59E0B]/40 px-3.5 py-2.5 flex items-center gap-2 text-xs font-semibold text-[#78350F]">
@@ -556,7 +558,7 @@ export const GallaAndReportsScreen: React.FC = () => {
 
               <button
                 type="button"
-                onClick={() => void triggerTapVoice()}
+                onClick={() => void triggerTapVoice({ screenContextOverride: 'GALLA' })}
                 className="px-3 py-1.5 rounded-full bg-[#D1FAE5] text-[#064E3B] text-[11px] font-bold flex items-center gap-1"
               >
                 <Mic className={`w-3 h-3 ${orbState.phase === 'LISTENING' ? 'animate-pulse' : ''}`} />
