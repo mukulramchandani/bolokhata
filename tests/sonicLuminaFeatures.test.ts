@@ -702,4 +702,101 @@ describe('Sonic Lumina Features & Enhancements', () => {
     expect(gallaRes.status).toBe(200);
     expect(gallaRes.json.data.cashExpensesOutPaise).toBe(5_000);
   });
+
+  it('returns valid 7D overview, array items, array reorder-draft, and aging payloads for Insights page', async () => {
+    const guestRes = await apiJson<{ sessionId: string }>('/api/auth/guest', {
+      method: 'POST',
+      body: {
+        deviceInstallId: `insights-dev-${generateUlid()}`,
+        preferredLocale: 'hi-IN',
+        turnstileToken: 'test-pass',
+      },
+    });
+    const cookie = extractSessionCookie(guestRes.res);
+    const consentHash = await sha256Hex(getCanonicalDpdpNoticeString('hi-IN'));
+    await apiJson('/api/onboarding/consent', {
+      method: 'POST',
+      cookie,
+      body: {
+        noticeVersion: DPDP_NOTICE_VERSION,
+        noticeLocale: 'hi-IN',
+        noticeTextSha256: consentHash,
+        micEphemeralConsented: true,
+        cameraOcrConsented: true,
+        dataRightsAcknowledged: true,
+      },
+    });
+    await apiJson('/api/onboarding/shop-profile', {
+      method: 'PATCH',
+      cookie,
+      body: {
+        shopName: 'Sharma Kirana Insights',
+        primaryVerticalMode: 'RETAIL_KIRANA',
+        enableJobCards: false,
+        enableInventory: true,
+      },
+    });
+
+    const todayIst = getCurrentIstDate();
+    const txRes = await apiJson('/api/transactions', {
+      method: 'POST',
+      cookie,
+      body: {
+        idempotencyKey: generateUlid(),
+        txType: 'SALE_BILL',
+        businessDateIst: todayIst,
+        newPartyName: 'Ramesh',
+        totalAmountPaise: 45_000,
+        paymentLegs: [{ paymentMode: 'UPI', amountPaise: 45_000 }],
+        items: [
+          {
+            itemName: 'Tata Salt',
+            qtyMilli: 2_000,
+            unitLabel: 'pcs',
+            unitPricePaise: 22_500,
+            itemKind: 'PRODUCT',
+          },
+        ],
+      },
+    });
+    expect(txRes.status).toBe(200);
+
+    const [ov, items, aging, reorder, monthItems] = await Promise.all([
+      apiJson<{ dailyTrend: Array<{ dateIst: string }>; salesSummary: { grossSalesPaise: number } }>(
+        '/api/analytics/overview?range=7D',
+        { cookie },
+      ),
+      apiJson<Array<{ displayName: string; qtySoldMilli: number }>>(
+        '/api/analytics/items?range=7D&lens=FAST_QTY',
+        { cookie },
+      ),
+      apiJson<{ agingBuckets: { fresh0To7DaysPaise: number } }>(
+        '/api/analytics/parties-aging?range=7D',
+        { cookie },
+      ),
+      apiJson<Array<unknown>>('/api/analytics/reorder-draft?coverDaysTarget=14', { cookie }),
+      apiJson<Array<unknown>>(
+        `/api/analytics/items?range=MONTH&lens=FAST_QTY&month=${todayIst.slice(0, 7)}`,
+        { cookie },
+      ),
+    ]);
+
+    expect(ov.status).toBe(200);
+    expect(ov.json.data.salesSummary.grossSalesPaise).toBe(45_000);
+    expect(ov.json.data.dailyTrend).toHaveLength(7);
+
+    expect(items.status).toBe(200);
+    expect(Array.isArray(items.json.data)).toBe(true);
+    expect(items.json.data.length).toBeGreaterThanOrEqual(1);
+    expect(items.json.data[0]?.displayName).toContain('Tata Salt');
+
+    expect(aging.status).toBe(200);
+    expect(typeof aging.json.data.agingBuckets.fresh0To7DaysPaise).toBe('number');
+
+    expect(reorder.status).toBe(200);
+    expect(Array.isArray(reorder.json.data)).toBe(true);
+
+    expect(monthItems.status).toBe(200);
+    expect(Array.isArray(monthItems.json.data)).toBe(true);
+  });
 });

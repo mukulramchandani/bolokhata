@@ -275,6 +275,56 @@ const RootRouter: React.FC = () => {
   );
 };
 
+class AppErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  { errorMessage: string | null }
+> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props);
+    this.state = { errorMessage: null };
+  }
+
+  static getDerivedStateFromError(error: Error): { errorMessage: string } {
+    return { errorMessage: error?.message || 'Unexpected UI error' };
+  }
+
+  override render() {
+    if (this.state.errorMessage) {
+      return (
+        <div className="min-h-[100dvh] bg-[#F2F5FA] ambient-mesh-emerald flex items-center justify-center p-4">
+          <div className="frosted-alabaster rounded-[28px] p-6 max-w-sm w-full border border-[#DCE4F0] text-center space-y-3 shadow-xl">
+            <BoloKhataLogo size={48} className="mx-auto rounded-full" />
+            <h2 className="font-display text-lg font-bold text-[#0F172A]">
+              Screen reload karne ki zaroorat hai
+            </h2>
+            <p className="text-xs text-[#5C6B80] break-words">{this.state.errorMessage}</p>
+            <div className="flex items-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  appStore.setState({ activeTab: 'HOME', gallaSubTab: 'GALLA', focusedPartyId: null });
+                  this.setState({ errorMessage: null });
+                }}
+                className="flex-1 py-2.5 rounded-full bg-[#080C14] text-[#00F5A0] text-xs font-bold cursor-pointer"
+              >
+                Home Par Jaayein
+              </button>
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="flex-1 py-2.5 rounded-full bg-white border border-[#DCE4F0] text-[#0F172A] text-xs font-bold cursor-pointer"
+              >
+                Reload
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export const App: React.FC = () => (
   <MotionConfig reducedMotion="user">
     <PlatformProvider>
@@ -293,7 +343,9 @@ export const App: React.FC = () => (
           className: 'font-sans text-xs font-bold rounded-full shadow-lg',
         }}
       />
-      <RootRouter />
+      <AppErrorBoundary>
+        <RootRouter />
+      </AppErrorBoundary>
     </PlatformProvider>
   </MotionConfig>
 );

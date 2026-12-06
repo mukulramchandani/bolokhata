@@ -36,6 +36,15 @@ const RANGE_OPTIONS: Array<{ id: AnalyticsRange; label: string }> = [
   { id: 'MONTH', label: 'Mahina' },
 ];
 
+function extractArrayPayload<T>(payload: unknown, nestedKey: string): T[] {
+  if (Array.isArray(payload)) return payload as T[];
+  if (payload && typeof payload === 'object') {
+    const nested = (payload as Record<string, unknown>)[nestedKey];
+    if (Array.isArray(nested)) return nested as T[];
+  }
+  return [];
+}
+
 export const StoreAnalyticsView: React.FC = () => {
   const { localStore, printBridge } = usePlatform();
   const {
@@ -57,6 +66,7 @@ export const StoreAnalyticsView: React.FC = () => {
   const [loadingOverview, setLoadingOverview] = useState(true);
   const [loadingItems, setLoadingItems] = useState(true);
   const [loadingReorder, setLoadingReorder] = useState(false);
+  const [overviewError, setOverviewError] = useState<string | null>(null);
 
   const [quickCostTarget, setQuickCostTarget] = useState<QuickCostTarget | null>(null);
   const [showReorderSheet, setShowReorderSheet] = useState(false);
@@ -69,13 +79,16 @@ export const StoreAnalyticsView: React.FC = () => {
   const openReorderSheet = useCallback(() => {
     setShowReorderSheet(true);
     setLoadingReorder(true);
-    void apiFetchJson<{ groups: ReorderDraftGroupDto[] }>(
+    void apiFetchJson<ReorderDraftGroupDto[] | { groups?: ReorderDraftGroupDto[] }>(
       '/api/analytics/reorder-draft?coverDaysTarget=14',
     )
       .then((res) => {
         if (res.ok && res.data) {
-          setReorderGroups(res.data.groups);
+          setReorderGroups(extractArrayPayload<ReorderDraftGroupDto>(res.data, 'groups'));
         }
+      })
+      .catch(() => {
+        // Keep previously loaded or empty reorder groups cleanly without unhandled rejection
       })
       .finally(() => setLoadingReorder(false));
   }, []);
@@ -83,13 +96,17 @@ export const StoreAnalyticsView: React.FC = () => {
   // Pre-fetch reorder draft summary silently when viewing insights for Bento 4 dock
   useEffect(() => {
     let cancelled = false;
-    void apiFetchJson<{ groups: ReorderDraftGroupDto[] }>(
+    void apiFetchJson<ReorderDraftGroupDto[] | { groups?: ReorderDraftGroupDto[] }>(
       '/api/analytics/reorder-draft?coverDaysTarget=14',
-    ).then((res) => {
-      if (!cancelled && res.ok && res.data) {
-        setReorderGroups(res.data.groups);
-      }
-    });
+    )
+      .then((res) => {
+        if (!cancelled && res.ok && res.data) {
+          setReorderGroups(extractArrayPayload<ReorderDraftGroupDto>(res.data, 'groups'));
+        }
+      })
+      .catch(() => {
+        // Silent background pre-fetch fallback
+      });
     return () => {
       cancelled = true;
     };
@@ -117,41 +134,65 @@ export const StoreAnalyticsView: React.FC = () => {
   // Load Overview + Udhaar Aging (cached first, then live refresh)
   useEffect(() => {
     let cancelled = false;
+    const periodKey = analyticsRange === 'MONTH' ? selectedMonth : 'cur';
     const monthSuffix =
       analyticsRange === 'MONTH' ? `&month=${encodeURIComponent(selectedMonth)}` : '';
-    const ovKey = `overview:${analyticsRange}:${analyticsRange === 'MONTH' ? selectedMonth : 'cur'}`;
-    const agingKey = `aging:${analyticsRange}`;
+    const ovKey = `overview:${analyticsRange}:${periodKey}`;
+    const agingKey = `aging:${analyticsRange}:${periodKey}`;
 
     setLoadingOverview(true);
+    setOverviewError(null);
     void (async () => {
-      const [cachedOv, cachedAg] = await Promise.all([
-        localStore.getAnalyticsCache<StoreAnalyticsOverviewDto>(ovKey),
-        localStore.getAnalyticsCache<PartiesAgingAnalyticsDto>(agingKey),
-      ]);
-      if (!cancelled) {
-        if (cachedOv) setOverview(cachedOv);
-        if (cachedAg) setAging(cachedAg);
-        if (cachedOv) setLoadingOverview(false);
-      }
+      try {
+        const [cachedOv, cachedAg] = await Promise.all([
+          localStore.getAnalyticsCache<StoreAnalyticsOverviewDto>(ovKey),
+          localStore.getAnalyticsCache<PartiesAgingAnalyticsDto>(agingKey),
+        ]);
+        if (!cancelled) {
+          if (cachedOv) {
+            setOverview(cachedOv);
+            setLoadingOverview(false);
+          }
+          if (cachedAg) {
+            setAging(cachedAg);
+          }
+        }
 
-      const [ovRes, agRes] = await Promise.all([
-        apiFetchJson<StoreAnalyticsOverviewDto>(
-          `/api/analytics/overview?range=${analyticsRange}${monthSuffix}`,
-        ),
-        apiFetchJson<PartiesAgingAnalyticsDto>(
-          `/api/analytics/parties-aging?range=${analyticsRange}`,
-        ),
-      ]);
-      if (cancelled) return;
-      if (ovRes.ok && ovRes.data) {
-        setOverview(ovRes.data);
-        await localStore.putAnalyticsCache(ovKey, ovRes.data);
+        const [ovSettled, agSettled] = await Promise.allSettled([
+          apiFetchJson<StoreAnalyticsOverviewDto>(
+            `/api/analytics/overview?range=${analyticsRange}${monthSuffix}`,
+          ),
+          apiFetchJson<PartiesAgingAnalyticsDto>(
+            `/api/analytics/parties-aging?range=${analyticsRange}${monthSuffix}`,
+          ),
+        ]);
+        if (cancelled) return;
+
+        if (ovSettled.status === 'fulfilled' && ovSettled.value.ok && ovSettled.value.data) {
+          setOverview(ovSettled.value.data);
+          setOverviewError(null);
+          await localStore.putAnalyticsCache(ovKey, ovSettled.value.data);
+        } else if (!cachedOv && ovSettled.status === 'rejected') {
+          const msg =
+            ovSettled.reason instanceof Error
+              ? ovSettled.reason.message
+              : 'Insights load nahi ho paaya';
+          setOverviewError(msg);
+        }
+
+        if (agSettled.status === 'fulfilled' && agSettled.value.ok && agSettled.value.data) {
+          setAging(agSettled.value.data);
+          await localStore.putAnalyticsCache(agingKey, agSettled.value.data);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setOverviewError(err instanceof Error ? err.message : 'Insights load nahi ho paaya');
+        }
+      } finally {
+        if (!cancelled) {
+          setLoadingOverview(false);
+        }
       }
-      if (agRes.ok && agRes.data) {
-        setAging(agRes.data);
-        await localStore.putAnalyticsCache(agingKey, agRes.data);
-      }
-      setLoadingOverview(false);
     })();
 
     return () => {
@@ -169,26 +210,37 @@ export const StoreAnalyticsView: React.FC = () => {
   // Load Item Velocity for selected lens
   useEffect(() => {
     let cancelled = false;
+    const periodKey = analyticsRange === 'MONTH' ? selectedMonth : 'cur';
     const monthSuffix =
       analyticsRange === 'MONTH' ? `&month=${encodeURIComponent(selectedMonth)}` : '';
-    const itemsKey = `items:${analyticsRange}:${lens}`;
+    const itemsKey = `items:${analyticsRange}:${periodKey}:${lens}`;
 
     setLoadingItems(true);
     void (async () => {
-      const cached = await localStore.getAnalyticsCache<ItemVelocityMetricDto[]>(itemsKey);
-      if (!cancelled && cached) {
-        setItems(cached);
-        setLoadingItems(false);
+      try {
+        const cached = await localStore.getAnalyticsCache<
+          ItemVelocityMetricDto[] | { items?: ItemVelocityMetricDto[] }
+        >(itemsKey);
+        if (!cancelled && cached) {
+          setItems(extractArrayPayload<ItemVelocityMetricDto>(cached, 'items'));
+          setLoadingItems(false);
+        }
+        const res = await apiFetchJson<ItemVelocityMetricDto[] | { items?: ItemVelocityMetricDto[] }>(
+          `/api/analytics/items?range=${analyticsRange}&lens=${lens}${monthSuffix}`,
+        );
+        if (cancelled) return;
+        if (res.ok && res.data) {
+          const nextItems = extractArrayPayload<ItemVelocityMetricDto>(res.data, 'items');
+          setItems(nextItems);
+          await localStore.putAnalyticsCache(itemsKey, nextItems);
+        }
+      } catch {
+        // Preserve cached/current items safely when offline or during transient fetch error
+      } finally {
+        if (!cancelled) {
+          setLoadingItems(false);
+        }
       }
-      const res = await apiFetchJson<{ items: ItemVelocityMetricDto[] }>(
-        `/api/analytics/items?range=${analyticsRange}&lens=${lens}${monthSuffix}`,
-      );
-      if (cancelled) return;
-      if (res.ok && res.data) {
-        setItems(res.data.items);
-        await localStore.putAnalyticsCache(itemsKey, res.data.items);
-      }
-      setLoadingItems(false);
     })();
 
     return () => {
@@ -300,6 +352,19 @@ export const StoreAnalyticsView: React.FC = () => {
           <div className="text-xs font-semibold text-[#5C6B80]">
             Dukaan ka hisaab-kitaab load ho raha hai...
           </div>
+        </div>
+      ) : !overview && overviewError ? (
+        <div className="frosted-alabaster rounded-3xl p-6 text-center space-y-3 border border-[#F43F5E]/30">
+          <div className="text-xs font-bold text-[#881337]">
+            Insights load karne mein dikkaat aayi: {overviewError}
+          </div>
+          <button
+            type="button"
+            onClick={() => setRefreshTick((t) => t + 1)}
+            className="px-4 py-2 rounded-full bg-[#080C14] text-[#00F5A0] text-xs font-bold active:scale-95 transition-transform cursor-pointer"
+          >
+            Dobara Try Karein
+          </button>
         </div>
       ) : (
         overview && (

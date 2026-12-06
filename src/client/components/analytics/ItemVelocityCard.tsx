@@ -37,9 +37,10 @@ export const ItemVelocityCard: React.FC<Props> = ({
   onOpenQuickCost,
   onOpenReorderSheet,
 }) => {
+  const safeItems = Array.isArray(items) ? items : [];
   const maxMetric = Math.max(
     1,
-    ...items.map((it) =>
+    ...safeItems.map((it) =>
       lens === 'SLOW_DEAD'
         ? it.stuckCapitalPaise
         : lens === 'BEST_MARGIN'
@@ -97,7 +98,7 @@ export const ItemVelocityCard: React.FC<Props> = ({
           <Loader2 className="w-6 h-6 text-[#047857] animate-spin" />
           <span>Item velocity compute ho rahi hai...</span>
         </div>
-      ) : items.length === 0 ? (
+      ) : safeItems.length === 0 ? (
         <div className="py-6 text-center space-y-1.5 bg-white/70 rounded-2xl border border-[#DCE4F0]">
           <Package className="w-6 h-6 text-[#5C6B80] mx-auto" />
           <div className="text-xs font-bold text-[#0F172A]">
@@ -108,7 +109,7 @@ export const ItemVelocityCard: React.FC<Props> = ({
         </div>
       ) : (
         <div className="space-y-2.5">
-          {items.slice(0, 12).map((it) => {
+          {safeItems.slice(0, 12).map((it) => {
             const metricVal =
               lens === 'SLOW_DEAD'
                 ? it.stuckCapitalPaise

@@ -38,12 +38,14 @@ analyticsRoutes.get('/items', async (c) => {
   const auth = c.get('auth')!;
   const range = AnalyticsRangeSchema.parse(c.req.query('range') || '30D');
   const lens = ItemAnalyticsLensSchema.parse(c.req.query('lens') || 'FAST_QTY');
+  const month = c.req.query('month');
 
   const data = await getStoreAnalyticsItems({
     db: c.env.DB,
     shopId: auth.shop.id,
     range,
     lens,
+    month: month || undefined,
   });
 
   return c.json({
@@ -76,11 +78,13 @@ analyticsRoutes.get('/reorder-draft', async (c) => {
 analyticsRoutes.get('/parties-aging', async (c) => {
   const auth = c.get('auth')!;
   const range = AnalyticsRangeSchema.parse(c.req.query('range') || '30D');
+  const month = c.req.query('month');
 
   const data = await getPartiesAgingAnalytics({
     db: c.env.DB,
     shop: auth.shop,
     range,
+    month: month || undefined,
   });
 
   return c.json({

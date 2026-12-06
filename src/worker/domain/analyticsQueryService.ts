@@ -485,10 +485,11 @@ export async function getStoreAnalyticsItems(params: {
   shopId: string;
   range: AnalyticsRange;
   lens: ItemAnalyticsLens;
+  month?: string;
   referenceDateIst?: string;
 }): Promise<ItemVelocityMetricDto[]> {
   const refDate = params.referenceDateIst ?? getCurrentIstDate();
-  const win = resolveAnalyticsWindow(params.range, undefined, refDate);
+  const win = resolveAnalyticsWindow(params.range, params.month, refDate);
   const from30d = addDaysIst(refDate, -29);
 
   const [shopRow, invRes, vel14] = await Promise.all([
@@ -787,10 +788,11 @@ export async function getPartiesAgingAnalytics(params: {
   db: D1Database;
   shop: ShopProfileDto;
   range: AnalyticsRange;
+  month?: string;
   referenceDateIst?: string;
 }): Promise<PartiesAgingAnalyticsDto> {
   const refDate = params.referenceDateIst ?? getCurrentIstDate();
-  const win = resolveAnalyticsWindow(params.range, undefined, refDate);
+  const win = resolveAnalyticsWindow(params.range, params.month, refDate);
 
   const [partiesRes, unpaidTxRes, periodCustRes] = await Promise.all([
     params.db

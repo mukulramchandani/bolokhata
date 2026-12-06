@@ -87,7 +87,7 @@ export const AppShell: React.FC<Props> = ({ children }) => {
 
   const isSettingsScreen = activeTab === 'SETTINGS';
   const isHomeScreen = activeTab === 'HOME';
-  const showTopIsland = !isSettingsScreen && !isInsightsActive;
+  const showTopIsland = !isSettingsScreen;
 
   return (
     <div className="min-h-[100dvh] w-full overflow-x-clip bg-[#E8EEF7]/60 text-[#0F172A]">

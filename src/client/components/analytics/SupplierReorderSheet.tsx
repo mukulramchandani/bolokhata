@@ -15,6 +15,7 @@ interface Props {
 
 export const SupplierReorderSheet: React.FC<Props> = ({ shop, groups, loading, onClose }) => {
   const { shareBridge } = usePlatform();
+  const safeGroups = Array.isArray(groups) ? groups : [];
 
   return (
     <div
@@ -52,7 +53,7 @@ export const SupplierReorderSheet: React.FC<Props> = ({ shop, groups, loading, o
                 Low-cover items aur last suppliers check ho rahe hain...
               </div>
             </div>
-          ) : groups.length === 0 ? (
+          ) : safeGroups.length === 0 ? (
             <div className="frosted-alabaster rounded-3xl p-8 text-center space-y-2">
               <PackageCheck className="w-9 h-9 text-[#047857] mx-auto" />
               <div className="font-display text-base font-bold text-[#0F172A]">
@@ -63,7 +64,7 @@ export const SupplierReorderSheet: React.FC<Props> = ({ shop, groups, loading, o
               </p>
             </div>
           ) : (
-            groups.map((grp, idx) => (
+            safeGroups.map((grp, idx) => (
               <div
                 key={`${grp.supplierPartyId ?? 'unassigned'}-${idx}`}
                 className="frosted-alabaster rounded-3xl p-4 space-y-3"

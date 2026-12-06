@@ -170,6 +170,7 @@ export class DexieIndexedDbAdapter implements ILocalStore {
   }
 
   async putAnalyticsCache<T>(cacheKey: string, payload: T): Promise<void> {
+    if (payload === undefined) return;
     try {
       await dexieDb.analyticsCache.put({
         cacheKey,
