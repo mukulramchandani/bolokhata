@@ -4,6 +4,36 @@
 import jsQR from 'jsqr';
 import type { ICameraBridge, ScannedUpiStandee } from '../interfaces';
 
+function readFileAsDataUrl(file: File | Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        resolve(reader.result);
+      } else {
+        reject(new Error('Could not read selected image data.'));
+      }
+    };
+    reader.onerror = () => reject(new Error('Could not read selected image file.'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function loadImageElement(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => {
+      if ((el.naturalWidth || el.width) > 0 && (el.naturalHeight || el.height) > 0) {
+        resolve(el);
+      } else {
+        reject(new Error('Decoded image has zero dimensions.'));
+      }
+    };
+    el.onerror = () => reject(new Error('Could not decode selected image file.'));
+    el.src = src;
+  });
+}
+
 async function loadDrawableImage(
   file: File | Blob
 ): Promise<{ source: ImageBitmap | HTMLImageElement; width: number; height: number; cleanup: () => void }> {
@@ -18,21 +48,29 @@ async function loadDrawableImage(
   } catch {
     const objUrl = URL.createObjectURL(file);
     try {
-      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-        const el = new Image();
-        el.onload = () => resolve(el);
-        el.onerror = () => reject(new Error('Could not decode selected image file.'));
-        el.src = objUrl;
-      });
+      const img = await loadImageElement(objUrl);
       return {
         source: img,
         width: img.naturalWidth || img.width || 1080,
         height: img.naturalHeight || img.height || 1440,
         cleanup: () => URL.revokeObjectURL(objUrl),
       };
-    } catch (err) {
+    } catch {
       URL.revokeObjectURL(objUrl);
-      throw err;
+      try {
+        const dataUrl = await readFileAsDataUrl(file);
+        const img = await loadImageElement(dataUrl);
+        return {
+          source: img,
+          width: img.naturalWidth || img.width || 1080,
+          height: img.naturalHeight || img.height || 1440,
+          cleanup: () => undefined,
+        };
+      } catch {
+        throw new Error(
+          'Photo decode nahi ho paya (format issue). Camera se photo khichein ya JPEG/PNG photo chunein.'
+        );
+      }
     }
   }
 }
@@ -46,7 +84,7 @@ export async function compressShopPhotoUnder300KB(
 
   try {
     let lastFallback: Blob | null = null;
-    for (const maxDim of [1440, 1080, 820]) {
+    for (const maxDim of [1440, 1080, 820, 640]) {
       const scale = Math.min(1, maxDim / Math.max(loaded.width, loaded.height));
       const width = Math.max(1, Math.round(loaded.width * scale));
       const height = Math.max(1, Math.round(loaded.height * scale));
@@ -54,27 +92,33 @@ export async function compressShopPhotoUnder300KB(
       const canvas = document.createElement('canvas');
       canvas.width = width;
       canvas.height = height;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) throw new Error('Canvas 2D unavailable');
-
-      // Slight contrast boost (+8%) sharpens faint blue ballpoint ink on lined kaccha paper
       try {
-        ctx.filter = 'contrast(1.08)';
-      } catch {
-        // Older WebKit may ignore canvas filter
-      }
-      ctx.drawImage(loaded.source, 0, 0, width, height);
+        const ctx = canvas.getContext('2d');
+        if (!ctx) throw new Error('Canvas 2D unavailable');
 
-      for (const mimeType of ['image/webp', 'image/jpeg']) {
-        for (const quality of [0.78, 0.64, 0.5]) {
-          const encoded = await tryEncode(canvas, mimeType, quality);
-          if (encoded && encoded.size > 0 && encoded.size <= 295_000) {
-            return { blob: encoded, mimeType };
-          }
-          if (encoded && encoded.size > 0) {
+        // Slight contrast boost (+8%) sharpens faint blue ballpoint ink on lined kaccha paper
+        try {
+          ctx.filter = 'contrast(1.08)';
+        } catch {
+          // Older WebKit may ignore canvas filter
+        }
+        ctx.drawImage(loaded.source, 0, 0, width, height);
+
+        for (const mimeType of ['image/webp', 'image/jpeg']) {
+          for (const quality of [0.78, 0.62, 0.45]) {
+            const encoded = await tryEncode(canvas, mimeType, quality);
+            if (!encoded || encoded.size === 0) continue;
+            // iOS WebKit silently returns image/png for unsupported image/webp canvas encoding; skip mismatched MIME
+            if (encoded.type && encoded.type !== mimeType) continue;
+            if (encoded.size <= 295_000) {
+              return { blob: encoded, mimeType };
+            }
             lastFallback = encoded;
           }
         }
+      } finally {
+        canvas.width = 0;
+        canvas.height = 0;
       }
     }
 

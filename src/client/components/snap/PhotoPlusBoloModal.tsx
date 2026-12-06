@@ -42,8 +42,9 @@ export const PhotoPlusBoloModal: React.FC<Props> = ({ onClose }) => {
   const [recordedVoice, setRecordedVoice] = useState<{ blob: Blob; mimeType: string } | null>(null);
   const [torchOn, setTorchOn] = useState(false);
   const [cameraError, setCameraError] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [previewError, setPreviewError] = useState(false);
 
-  const fileRef = useRef<HTMLInputElement>(null);
   const cameraFileRef = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -64,32 +65,48 @@ export const PhotoPlusBoloModal: React.FC<Props> = ({ onClose }) => {
     let cancelled = false;
     setCameraError(false);
 
-    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
-      setCameraError(true);
-      return;
-    }
+    const startCamera = () => {
+      if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+        setCameraError(true);
+        return;
+      }
 
-    void navigator.mediaDevices
-      .getUserMedia({
-        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 1600 } },
-        audio: false,
-      })
-      .then((stream) => {
-        if (cancelled) {
-          stream.getTracks().forEach((t) => t.stop());
-          return;
-        }
-        streamRef.current = stream;
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-        }
-      })
-      .catch(() => {
-        if (!cancelled) setCameraError(true);
-      });
+      void navigator.mediaDevices
+        .getUserMedia({
+          video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 1600 } },
+          audio: false,
+        })
+        .then((stream) => {
+          if (cancelled) {
+            stream.getTracks().forEach((t) => t.stop());
+            return;
+          }
+          streamRef.current = stream;
+          if (videoRef.current) {
+            videoRef.current.srcObject = stream;
+          }
+        })
+        .catch(() => {
+          if (!cancelled) setCameraError(true);
+        });
+    };
+
+    startCamera();
+
+    // iOS Safari ends backgrounded MediaStream tracks when switching to Photos/Camera and cancelling back
+    const handleVisibility = () => {
+      if (cancelled || document.visibilityState !== 'visible') return;
+      const track = streamRef.current?.getVideoTracks()[0];
+      if (!track || track.readyState === 'ended') {
+        stopLiveCamera();
+        startCamera();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
 
     return () => {
       cancelled = true;
+      document.removeEventListener('visibilitychange', handleVisibility);
       stopLiveCamera();
     };
   }, [state.phase]);
@@ -131,33 +148,62 @@ export const PhotoPlusBoloModal: React.FC<Props> = ({ onClose }) => {
     );
   };
 
+  const clearInputBeforePick = (e: React.MouseEvent<HTMLInputElement>) => {
+    e.currentTarget.value = '';
+  };
+
   const onFilePicked = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    e.target.value = '';
     if (!file) return;
+    if (file.size === 0) {
+      const msg = 'Selected photo empty hai ya read nahi ho paya — koi aur photo chunein.';
+      setErrorMsg(msg);
+      appStore.showToast('CRIMSON', msg);
+      return;
+    }
+    setErrorMsg(null);
+    setPreviewError(false);
     const previewUrl = URL.createObjectURL(file);
     dispatch({ type: 'PHOTO_SELECTED', file, previewUrl });
   };
 
   const startVoiceOverlay = async () => {
     if (state.phase !== 'PHOTO_CAPTURED_HOLD_MIC_READY') return;
-    audioRecorder.unlockAudioSync();
-    dispatch({ type: 'START_VOICE_CONTEXT' });
-    await audioRecorder.startRecording({
-      onRmsTick: (rmsDb) => dispatch({ type: 'VOICE_CONTEXT_RMS', rmsDb }),
-      onAutoStop: () => {
-        void stopVoiceAndUpload();
-      },
-    });
+    const rawFile = state.rawFile;
+    const previewUrl = state.previewUrl;
+    setErrorMsg(null);
+    try {
+      audioRecorder.unlockAudioSync();
+      dispatch({ type: 'START_VOICE_CONTEXT' });
+      await audioRecorder.startRecording({
+        onRmsTick: (rmsDb) => dispatch({ type: 'VOICE_CONTEXT_RMS', rmsDb }),
+        onAutoStop: () => {
+          void stopVoiceAndUpload();
+        },
+      });
+    } catch {
+      const msg = 'Mic permission blocked hai — seedha "Scan & Audit Math" dabayein.';
+      setErrorMsg(msg);
+      appStore.showToast('AMBER', msg);
+      dispatch({ type: 'PHOTO_SELECTED', file: rawFile, previewUrl });
+    }
   };
 
   const stopVoiceAndUpload = async () => {
     if (state.phase !== 'RECORDING_3S_CONTEXT') return;
-    const clip = await audioRecorder.stopRecording();
-    if (clip) {
-      setRecordedVoice({ blob: clip.blob, mimeType: clip.mimeType });
-      await submitPhotoAnalysis(clip);
+    const rawFile = state.rawFile;
+    const previewUrl = state.previewUrl;
+    try {
+      const clip = await audioRecorder.stopRecording();
+      if (clip) {
+        setRecordedVoice({ blob: clip.blob, mimeType: clip.mimeType });
+        await submitPhotoAnalysis(clip);
+        return;
+      }
+    } catch {
+      // Fall back safely below
     }
+    dispatch({ type: 'PHOTO_SELECTED', file: rawFile, previewUrl });
   };
 
   const submitPhotoAnalysis = async (voiceClipOverride?: { blob: Blob; mimeType: string } | null) => {
@@ -169,6 +215,7 @@ export const PhotoPlusBoloModal: React.FC<Props> = ({ onClose }) => {
     }
     const rawFile = state.rawFile;
     const previewUrl = state.previewUrl;
+    setErrorMsg(null);
     dispatch({ type: 'START_COMPRESSION' });
 
     try {
@@ -251,10 +298,9 @@ export const PhotoPlusBoloModal: React.FC<Props> = ({ onClose }) => {
       }
       dispatch({ type: 'ANALYZE_SUCCEEDED', analysis: res.data });
     } catch (err) {
-      appStore.showToast(
-        'CRIMSON',
-        err instanceof Error ? err.message : 'Parchi padh nahi paaye, dobara try karein.',
-      );
+      const msg = err instanceof Error ? err.message : 'Parchi padh nahi paaye, dobara try karein.';
+      setErrorMsg(msg);
+      appStore.showToast('CRIMSON', msg);
       dispatch({ type: 'ANALYZE_FAILED', file: rawFile, previewUrl });
     }
   };
@@ -289,7 +335,7 @@ export const PhotoPlusBoloModal: React.FC<Props> = ({ onClose }) => {
       : 1;
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#080C14] flex justify-center">
+    <div data-snap-modal-open="true" className="fixed inset-0 z-50 bg-[#080C14] flex justify-center">
       <div className="relative w-full max-w-md h-[100dvh] flex flex-col justify-between overflow-hidden text-white">
         {/* Top AR Vision Status Header (Safe-Area Protected) */}
         <header className="relative z-20 flex items-center justify-between px-4 pt-[calc(env(safe-area-inset-top,0px)+12px)] pb-2 bg-gradient-to-b from-[#080C14] via-[#080C14]/85 to-transparent">
@@ -325,7 +371,11 @@ export const PhotoPlusBoloModal: React.FC<Props> = ({ onClose }) => {
           ) : (
             <button
               type="button"
-              onClick={() => dispatch({ type: 'OPEN_CAMERA' })}
+              onClick={() => {
+                setErrorMsg(null);
+                setPreviewError(false);
+                dispatch({ type: 'OPEN_CAMERA' });
+              }}
               aria-label="Retake photo"
               className="w-10 h-10 rounded-full bg-white/10 border border-white/15 flex items-center justify-center text-slate-200"
             >
@@ -351,22 +401,25 @@ export const PhotoPlusBoloModal: React.FC<Props> = ({ onClose }) => {
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center justify-center gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => fileRef.current?.click()}
-                    className="px-5 py-3.5 rounded-full bg-gradient-to-r from-[#00E5FF] to-[#3B82F6] text-[#080C14] font-bold text-sm inline-flex items-center gap-2 shadow-lg cursor-pointer"
+                  <label className="relative overflow-hidden px-5 py-3.5 rounded-full bg-gradient-to-r from-[#00E5FF] to-[#3B82F6] text-[#080C14] font-bold text-sm inline-flex items-center gap-2 shadow-lg cursor-pointer select-none active:scale-95 transition-transform">
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onClick={clearInputBeforePick}
+                      onChange={onFilePicked}
+                      className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                      aria-label="Gallery ya Photos se Parchi photo chunein"
+                    />
+                    <ImagePlus className="w-4 h-4 pointer-events-none" />
+                    <span className="pointer-events-none">Gallery / Photos Se Chunein</span>
+                  </label>
+                  <label
+                    htmlFor="parchi-camera-input"
+                    className="px-4 py-3.5 rounded-full bg-white/10 border border-white/20 text-white font-bold text-sm inline-flex items-center gap-2 cursor-pointer select-none active:scale-95 transition-transform"
                   >
-                    <ImagePlus className="w-4 h-4" />
-                    <span>Gallery / Photos Se Chunein</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => cameraFileRef.current?.click()}
-                    className="px-4 py-3.5 rounded-full bg-white/10 border border-white/20 text-white font-bold text-sm inline-flex items-center gap-2 cursor-pointer"
-                  >
-                    <Camera className="w-4 h-4 text-[#00E5FF]" />
-                    <span>Camera Kholein</span>
-                  </button>
+                    <Camera className="w-4 h-4 text-[#00E5FF] pointer-events-none" />
+                    <span className="pointer-events-none">Camera Kholein</span>
+                  </label>
                 </div>
               </div>
             ) : (
@@ -399,11 +452,22 @@ export const PhotoPlusBoloModal: React.FC<Props> = ({ onClose }) => {
             state.phase === 'COMPRESSING_IMAGE' ||
             state.phase === 'UPLOADING_MULTIMODAL') && (
             <div className="relative w-full h-full flex items-center justify-center bg-black">
-              <img
-                src={state.previewUrl}
-                alt="Captured parchi"
-                className="w-full h-full object-contain"
-              />
+              {previewError ? (
+                <div className="text-center px-6 space-y-2">
+                  <ImagePlus className="w-10 h-10 text-[#00E5FF] mx-auto" />
+                  <div className="text-sm font-semibold text-white">Parchi Photo Chuna Gaya</div>
+                  <p className="text-xs text-slate-400">
+                    Neeche &ldquo;Scan &amp; Audit Math&rdquo; dabayein
+                  </p>
+                </div>
+              ) : (
+                <img
+                  src={state.previewUrl}
+                  alt="Captured parchi"
+                  className="w-full h-full object-contain"
+                  onError={() => setPreviewError(true)}
+                />
+              )}
               {(state.phase === 'COMPRESSING_IMAGE' || state.phase === 'UPLOADING_MULTIMODAL') && (
                 <div className="absolute inset-0 bg-[#080C14]/75 backdrop-blur-sm flex flex-col items-center justify-center gap-3 px-6 text-center">
                   <Loader2 className="w-10 h-10 text-[#00E5FF] animate-spin" />
@@ -418,27 +482,39 @@ export const PhotoPlusBoloModal: React.FC<Props> = ({ onClose }) => {
             </div>
           )}
 
-          {/* Gallery Photo Picker (no forced capture so iOS/Android Photos library opens cleanly) */}
-          <input
-            ref={fileRef}
-            type="file"
-            accept="image/*"
-            className="hidden"
-            onChange={onFilePicked}
-          />
-          {/* Direct Hardware Camera Input Fallback (when WebRTC preview unavailable) */}
-          <input
-            ref={cameraFileRef}
-            type="file"
-            accept="image/*"
-            capture="environment"
-            className="hidden"
-            onChange={onFilePicked}
-          />
         </div>
 
         {/* Bottom AR Control / Fusion Deck (Safe-Area Protected) */}
         <div className="relative z-20 px-4 pt-2 pb-[max(env(safe-area-inset-bottom,0px),20px)] space-y-3 bg-gradient-to-t from-[#080C14] via-[#080C14]/95 to-transparent">
+          {/* Direct Hardware Camera Input Fallback (accessible without display:none for iOS Safari/PWA) */}
+          <input
+            id="parchi-camera-input"
+            ref={cameraFileRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            className="sr-only opacity-0"
+            onClick={clearInputBeforePick}
+            onChange={onFilePicked}
+          />
+
+          {errorMsg && (
+            <div
+              role="alert"
+              className="rounded-2xl bg-[#E11D48]/25 border border-[#E11D48]/70 px-3.5 py-2.5 text-xs text-rose-100 flex items-start justify-between gap-2"
+            >
+              <span>{errorMsg}</span>
+              <button
+                type="button"
+                onClick={() => setErrorMsg(null)}
+                className="text-rose-200 hover:text-white shrink-0 font-bold leading-none px-1"
+                aria-label="Dismiss error"
+              >
+                ✕
+              </button>
+            </div>
+          )}
+
           {/* Role Selector Pills */}
           <div className="flex items-center justify-center gap-1.5">
             {ROLE_HINTS.map((r) => (
@@ -459,15 +535,18 @@ export const PhotoPlusBoloModal: React.FC<Props> = ({ onClose }) => {
 
           {state.phase === 'CAMERA_ACTIVE' ? (
             <div className="flex items-center justify-between px-4">
-              <button
-                type="button"
-                onClick={() => fileRef.current?.click()}
-                className="px-3 py-2 rounded-2xl bg-white/10 border border-white/15 flex flex-col items-center justify-center gap-0.5 text-slate-200 hover:bg-white/15 active:scale-95 transition-transform cursor-pointer"
-                aria-label="Choose from gallery"
-              >
-                <ImagePlus className="w-5 h-5 text-[#00E5FF]" />
-                <span className="text-[10px] font-bold leading-none">Gallery</span>
-              </button>
+              <label className="relative overflow-hidden px-3 py-2 rounded-2xl bg-white/10 border border-white/15 flex flex-col items-center justify-center gap-0.5 text-slate-200 hover:bg-white/15 active:scale-95 transition-transform cursor-pointer select-none">
+                <input
+                  type="file"
+                  accept="image/*"
+                  onClick={clearInputBeforePick}
+                  onChange={onFilePicked}
+                  className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                  aria-label="Choose from gallery"
+                />
+                <ImagePlus className="w-5 h-5 text-[#00E5FF] pointer-events-none" />
+                <span className="text-[10px] font-bold leading-none pointer-events-none">Gallery</span>
+              </label>
 
               <button
                 type="button"

@@ -123,7 +123,8 @@ export const InventoryScreen: React.FC = () => {
       try {
         const compressed = await cameraBridge.compressShopPhotoUnder300KB(photoToUpload);
         const fd = new FormData();
-        fd.append('image', compressed.blob, 'shelf.jpg');
+        const imgExt = compressed.mimeType === 'image/webp' ? 'webp' : 'jpg';
+        fd.append('image', compressed.blob, `shelf.${imgExt}`);
         if (audioBlob) fd.append('audio', audioBlob, 'walk.webm');
         fd.append('businessDateIst', getCurrentIstDate());
 
@@ -250,18 +251,21 @@ export const InventoryScreen: React.FC = () => {
         </div>
 
         <div className="grid grid-cols-2 gap-2">
-          <label className="py-2.5 px-3 rounded-full bg-white/10 border border-white/15 text-xs font-bold text-white flex items-center justify-center gap-1.5 cursor-pointer hover:bg-white/15">
-            <Camera className="w-4 h-4 text-[#00E5FF]" />
-            <span>Shelf Vision</span>
+          <label className="relative overflow-hidden py-2.5 px-3 rounded-full bg-white/10 border border-white/15 text-xs font-bold text-white flex items-center justify-center gap-1.5 cursor-pointer hover:bg-white/15 select-none">
             <input
               type="file"
               accept="image/*"
-              className="hidden"
+              onClick={(e) => {
+                e.currentTarget.value = '';
+              }}
+              className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+              aria-label="Choose shelf photo from gallery"
               onChange={(e) => {
                 setWalkPhotoFile(e.target.files?.[0] || null);
-                e.target.value = '';
               }}
             />
+            <Camera className="w-4 h-4 text-[#00E5FF] pointer-events-none" />
+            <span className="pointer-events-none">Shelf Vision</span>
           </label>
           <button
             type="button"
