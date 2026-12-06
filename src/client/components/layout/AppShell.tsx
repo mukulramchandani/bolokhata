@@ -1,5 +1,5 @@
 // src/client/components/layout/AppShell.tsx
-import React, { useEffect, useRef, useState } from 'react';
+import React from 'react';
 import { AlertTriangle, QrCode, Settings, WifiOff } from 'lucide-react';
 import { formatInr } from '@shared/currency';
 import {
@@ -116,49 +116,6 @@ export const AppShell: React.FC<Props> = ({ children }) => {
   const isHomeScreen = activeTab === 'HOME';
   const showTopIsland = !isSettingsScreen;
 
-  const [headerVisible, setHeaderVisible] = useState(true);
-  const lastScrollYRef = useRef(0);
-
-  useEffect(() => {
-    setHeaderVisible(true);
-    lastScrollYRef.current =
-      typeof window !== 'undefined' ? Math.max(0, window.scrollY || 0) : 0;
-  }, [activeTab, gallaSubTab]);
-
-  useEffect(() => {
-    if (!showTopIsland) return;
-    let rafId = 0;
-
-    const handleScroll = () => {
-      if (rafId) return;
-      rafId = window.requestAnimationFrame(() => {
-        rafId = 0;
-        const y = Math.max(0, window.scrollY || document.documentElement.scrollTop || 0);
-        const delta = y - lastScrollYRef.current;
-
-        if (y <= 28) {
-          setHeaderVisible(true);
-          lastScrollYRef.current = y;
-        } else if (delta > 10 && y > 64) {
-          setHeaderVisible(false);
-          lastScrollYRef.current = y;
-        } else if (delta < -8) {
-          setHeaderVisible(true);
-          lastScrollYRef.current = y;
-        }
-      });
-    };
-
-    window.addEventListener('scroll', handleScroll, { passive: true });
-    return () => {
-      window.removeEventListener('scroll', handleScroll);
-      if (rafId) window.cancelAnimationFrame(rafId);
-    };
-  }, [showTopIsland]);
-
-  const keepHeaderPinned = !headerVisible && (outboundQueue.length > 0 || !isOnline);
-  const isHeaderShown = headerVisible || keepHeaderPinned;
-
   return (
     <div className="min-h-[100dvh] w-full overflow-x-clip bg-[#E8EEF7]/60 text-[#0F172A]">
       <div
@@ -171,19 +128,12 @@ export const AppShell: React.FC<Props> = ({ children }) => {
         {/* Fixed PWA Safe-Area Status Bar Shield so scrolled bills never clash under clock/notch */}
         <div
           aria-hidden="true"
-          className="no-print fixed top-0 left-0 right-0 z-10 h-[env(safe-area-inset-top,0px)] bg-[#F2F5FA]/90 backdrop-blur-md pointer-events-none"
+          className="no-print fixed top-0 left-0 right-0 z-20 h-[env(safe-area-inset-top,0px)] bg-[#F2F5FA]/90 backdrop-blur-md pointer-events-none"
         />
 
-        {/* Headroom Top Dynamic Shop Island (hides on scroll down, returns on scroll up) */}
+        {/* Static Top Dynamic Shop Island (pinned to top of document, scrolls away naturally) */}
         {showTopIsland ? (
-          <header
-            data-header-visible={isHeaderShown ? 'true' : 'false'}
-            className={`no-print sticky top-0 z-20 px-3 pl-[max(env(safe-area-inset-left,0px),12px)] pr-[max(env(safe-area-inset-right,0px),12px)] pt-[calc(env(safe-area-inset-top,0px)+10px)] pb-1.5 bg-gradient-to-b from-[#F2F5FA] via-[#F2F5FA]/95 to-transparent backdrop-blur-[8px] transition-[transform,opacity] duration-250 ease-out will-change-transform motion-reduce:transition-none ${
-              isHeaderShown
-                ? 'translate-y-0 opacity-100 pointer-events-auto'
-                : '-translate-y-full opacity-0 pointer-events-none'
-            }`}
-          >
+          <header className="no-print relative z-10 px-3 pl-[max(env(safe-area-inset-left,0px),12px)] pr-[max(env(safe-area-inset-right,0px),12px)] pt-[calc(env(safe-area-inset-top,0px)+10px)] pb-1.5">
             <div className="obsidian-glass rounded-full px-3.5 py-2.5 flex items-center justify-between gap-2.5 border border-[#CBD5E1]/25 shadow-lg">
               <button
                 type="button"
