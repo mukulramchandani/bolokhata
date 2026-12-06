@@ -196,7 +196,7 @@ export const VoiceCameraDock: React.FC<Props> = ({
                   <p className="text-[20px] font-semibold leading-snug text-[#F8FAFC]">
                     {orbState.mode === 'HOLD'
                       ? 'Bolte rahiye — chhodne par turant bill save hoga'
-                      : 'Boliye — rokne ke liye Save ya Orb tap karein'}
+                      : 'Boliye — rokne ke liye ✓ ya Orb tap karein'}
                   </p>
                   <div className="flex flex-wrap items-center justify-center gap-1.5">
                     <span className="px-3 py-1 rounded-full bg-[#111827] border border-white/15 text-xs font-medium text-[#E2E8F0]">
@@ -209,8 +209,8 @@ export const VoiceCameraDock: React.FC<Props> = ({
                 </div>
               </div>
 
-              {/* Centerpiece 84px Solar Liquid-Plasma Orb flanked by [✕] and [✓ Save] */}
-              <footer className="flex items-center justify-between gap-4 px-2">
+              {/* Centerpiece 80px Solar Liquid-Plasma Orb flanked symmetrically by [✕] and [✓] */}
+              <footer className="flex items-center justify-between gap-4 px-4">
                 <button
                   type="button"
                   onClick={() => void cancelRecording()}
@@ -238,10 +238,10 @@ export const VoiceCameraDock: React.FC<Props> = ({
                 <button
                   type="button"
                   onClick={() => void finishRecording()}
-                  className="px-5 h-14 rounded-full bg-[#047857] text-white font-bold text-sm flex items-center justify-center gap-1.5 shadow-lg active:scale-95 transition-transform cursor-pointer"
+                  aria-label="Save voice capture"
+                  className="w-14 h-14 rounded-full bg-[#047857] border border-[#00F5A0]/50 flex items-center justify-center text-[#00F5A0] shadow-[0_8px_24px_rgba(0,245,160,0.3)] active:scale-95 transition-transform cursor-pointer"
                 >
-                  <Check className="w-5 h-5 text-[#00F5A0]" />
-                  <span>Save</span>
+                  <Check className="w-6 h-6 stroke-[2.75]" />
                 </button>
               </footer>
             </motion.section>
