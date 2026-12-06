@@ -1,6 +1,6 @@
 // src/client/components/layout/AppShell.tsx
 import React from 'react';
-import { AlertTriangle, Plus, QrCode, WifiOff } from 'lucide-react';
+import { AlertTriangle, QrCode, Settings, WifiOff } from 'lucide-react';
 import { formatInr } from '@shared/currency';
 import {
   formatIstDateDisplay,
@@ -28,10 +28,7 @@ function formatCompactInr(paise: number): string {
   return String(rupees);
 }
 
-export const AppShell: React.FC<Props> = ({
-  children,
-  onOpenManualEntry,
-}) => {
+export const AppShell: React.FC<Props> = ({ children }) => {
   const { syncCoordinator } = usePlatform();
   const {
     shop,
@@ -70,7 +67,8 @@ export const AppShell: React.FC<Props> = ({
   const isIosSafari =
     typeof navigator !== 'undefined' && /iPhone|iPad|iPod/i.test(navigator.userAgent);
 
-  const shortDateLabel = `${getIstDayOfWeekShort(todayIst)}, ${formatIstDateDisplay(todayIst).replace(/\s+\d{4}$/, '')}`;
+  const dateNoYear = formatIstDateDisplay(todayIst).replace(/\s+\d{4}$/, '');
+  const shortDateLabel = `${getIstDayOfWeekShort(todayIst)}, ${dateNoYear}`;
   const isInsightsActive = activeTab === 'GALLA' && gallaSubTab === 'INSIGHTS';
   const isJobsActive =
     activeTab === 'JOBS' || (activeTab === 'SECONDARY' && isServiceTrade);
@@ -79,11 +77,11 @@ export const AppShell: React.FC<Props> = ({
 
   const islandSubtitle = (() => {
     if (isInsightsActive) return 'AI Insights & Munafa';
-    if (activeTab === 'GALLA') return `Evening Galla • ${shortDateLabel}`;
+    if (activeTab === 'GALLA') return `Evening Galla • ${dateNoYear}`;
     if (activeTab === 'KHATA') return 'Udhaar Khata';
-    if (isJobsActive) return '4-Stage Kaam Tracker';
+    if (isJobsActive) return '4-Stage Kaam';
     if (isStockActive) return 'Maal & Stock';
-    return `${shortDateLabel} • ${isServiceTrade ? 'Service Hisaab' : 'Aaj Hisaab'}`;
+    return isServiceTrade ? `${shortDateLabel} • Service` : `${shortDateLabel} • Aaj`;
   })();
 
   const handleOpenCounterQr = () => {
@@ -130,18 +128,18 @@ export const AppShell: React.FC<Props> = ({
         {/* Shared Morphing Top Dynamic Shop Island OR Safe-Area Status Bar Shield */}
         {showTopIsland ? (
           <header className="no-print sticky top-0 z-20 px-3 pl-[max(env(safe-area-inset-left,0px),12px)] pr-[max(env(safe-area-inset-right,0px),12px)] pt-[calc(env(safe-area-inset-top,0px)+10px)] pb-1.5 bg-gradient-to-b from-[#F2F5FA] via-[#F2F5FA]/95 to-transparent backdrop-blur-[8px]">
-            <div className="obsidian-glass rounded-full px-3 py-1.5 flex items-center justify-between gap-2 border border-[#CBD5E1]/25">
+            <div className="obsidian-glass rounded-full px-3.5 py-2.5 flex items-center justify-between gap-2.5 border border-[#CBD5E1]/25 shadow-lg">
               <button
                 type="button"
                 onClick={() => appStore.setState({ activeTab: 'SETTINGS', focusedPartyId: null })}
-                className="flex items-center gap-2 min-w-0 text-left cursor-pointer"
+                className="flex items-center gap-2.5 min-w-0 text-left cursor-pointer"
               >
-                <BoloKhataLogo size={32} className="rounded-full border border-[#059669]" />
+                <BoloKhataLogo size={40} className="rounded-full border border-[#059669]/80 shrink-0" />
                 <div className="flex flex-col min-w-0">
-                  <span className="text-[13px] font-semibold text-[#F8FAFC] leading-tight truncate">
+                  <span className="font-display text-[16px] font-bold text-[#F8FAFC] leading-tight truncate tracking-[-0.01em]">
                     {shop?.shopName ?? 'BoloKhata'}
                   </span>
-                  <span className="font-mono-telemetry text-[10px] font-bold text-[#94A3B8] leading-tight truncate">
+                  <span className="text-[12px] font-semibold text-[#94A3B8] leading-tight truncate mt-0.5">
                     {islandSubtitle}
                   </span>
                 </div>
@@ -151,14 +149,14 @@ export const AppShell: React.FC<Props> = ({
                 <button
                   type="button"
                   onClick={() => shop && isOnline && void syncCoordinator.flushQueue(shop.id)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-[#111827] border border-[#F59E0B] text-[11px] font-bold text-[#FEF3C7] shrink-0 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 h-9 px-3 rounded-full bg-[#111827] border border-[#F59E0B] text-xs font-bold text-[#FEF3C7] shrink-0 cursor-pointer"
                 >
-                  <WifiOff className="w-3 h-3 text-[#F59E0B]" />
+                  <WifiOff className="w-3.5 h-3.5 text-[#F59E0B]" />
                   <span className="font-mono-telemetry">{outboundQueue.length} Queued</span>
                 </button>
               ) : !isOnline ? (
-                <span className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-[#111827] border border-[#F59E0B] text-[11px] font-bold text-[#FEF3C7] shrink-0">
-                  <WifiOff className="w-3 h-3 text-[#F59E0B]" />
+                <span className="inline-flex items-center gap-1.5 h-9 px-3 rounded-full bg-[#111827] border border-[#F59E0B] text-xs font-bold text-[#FEF3C7] shrink-0">
+                  <WifiOff className="w-3.5 h-3.5 text-[#F59E0B]" />
                   <span className="font-mono-telemetry">Offline</span>
                 </span>
               ) : (
@@ -168,21 +166,21 @@ export const AppShell: React.FC<Props> = ({
                     onClick={handleOpenCounterQr}
                     aria-label={shop?.upiVpa ? 'Show Counter UPI QR' : 'Setup Shop UPI QR'}
                     title={shop?.upiVpa ? 'Show Counter UPI QR' : 'Setup UPI ID'}
-                    className="w-8 h-8 rounded-full bg-[#111827] border border-white/15 flex items-center justify-center text-[#00E5FF] hover:border-[#00E5FF]/50 active:scale-95 transition-transform cursor-pointer"
+                    className="h-9 px-3 rounded-full bg-[#111827] border border-[#00E5FF]/40 flex items-center gap-1.5 text-xs font-bold text-[#F8FAFC] hover:border-[#00E5FF] active:scale-95 transition-transform cursor-pointer"
                   >
-                    <QrCode className="w-4 h-4" />
+                    <QrCode className="w-3.5 h-3.5 text-[#00E5FF]" />
+                    <span>{shop?.upiVpa ? 'Pay QR' : 'Set UPI'}</span>
                   </button>
                   <button
                     type="button"
                     onClick={() =>
-                      onOpenManualEntry
-                        ? onOpenManualEntry()
-                        : appStore.setState({ activeTab: 'SETTINGS', focusedPartyId: null })
+                      appStore.setState({ activeTab: 'SETTINGS', focusedPartyId: null })
                     }
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-[#047857] border border-[#00F5A0]/40 text-[11px] font-bold text-white shadow-sm active:scale-95 transition-transform cursor-pointer"
+                    aria-label="Shop Settings"
+                    title="Shop Settings"
+                    className="w-9 h-9 rounded-full bg-[#111827] border border-white/15 flex items-center justify-center text-[#CBD5E1] hover:text-white active:scale-95 transition-transform cursor-pointer"
                   >
-                    <Plus className="w-3.5 h-3.5 text-[#00F5A0] stroke-[2.5]" />
-                    <span>Bill</span>
+                    <Settings className="w-4 h-4" />
                   </button>
                 </div>
               )}
