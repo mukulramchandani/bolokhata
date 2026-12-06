@@ -1,8 +1,13 @@
 // src/client/components/layout/AppShell.tsx
 import React from 'react';
-import { AlertTriangle, WifiOff } from 'lucide-react';
+import { AlertTriangle, Plus, QrCode, WifiOff } from 'lucide-react';
 import { formatInr } from '@shared/currency';
-import { getCurrentIstDate } from '@shared/istDate';
+import {
+  formatIstDateDisplay,
+  getCurrentIstDate,
+  getIstDayOfWeekShort,
+} from '@shared/istDate';
+import { buildUpiUri } from '@shared/whatsappTemplates';
 import { appStore, useAppState } from '../../state/appStore';
 import { useVoiceCapture } from '../../hooks/useVoiceCapture';
 import { usePlatform } from '../../adapters/PlatformProvider';
@@ -23,7 +28,10 @@ function formatCompactInr(paise: number): string {
   return String(rupees);
 }
 
-export const AppShell: React.FC<Props> = ({ children }) => {
+export const AppShell: React.FC<Props> = ({
+  children,
+  onOpenManualEntry,
+}) => {
   const { syncCoordinator } = usePlatform();
   const {
     shop,
@@ -38,7 +46,6 @@ export const AppShell: React.FC<Props> = ({ children }) => {
     inventoryItems,
     lowStockCount,
     pendingStaging,
-    lastVoiceLatencyMs,
   } = useAppState();
   const { orbState } = useVoiceCapture();
 
@@ -63,6 +70,7 @@ export const AppShell: React.FC<Props> = ({ children }) => {
   const isIosSafari =
     typeof navigator !== 'undefined' && /iPhone|iPad|iPod/i.test(navigator.userAgent);
 
+  const shortDateLabel = `${getIstDayOfWeekShort(todayIst)}, ${formatIstDateDisplay(todayIst).replace(/\s+\d{4}$/, '')}`;
   const isInsightsActive = activeTab === 'GALLA' && gallaSubTab === 'INSIGHTS';
   const isJobsActive =
     activeTab === 'JOBS' || (activeTab === 'SECONDARY' && isServiceTrade);
@@ -71,12 +79,33 @@ export const AppShell: React.FC<Props> = ({ children }) => {
 
   const islandSubtitle = (() => {
     if (isInsightsActive) return 'AI Insights & Munafa';
-    if (activeTab === 'GALLA') return 'Evening Galla';
+    if (activeTab === 'GALLA') return `Evening Galla • ${shortDateLabel}`;
     if (activeTab === 'KHATA') return 'Udhaar Khata';
     if (isJobsActive) return '4-Stage Kaam Tracker';
     if (isStockActive) return 'Maal & Stock';
-    return isServiceTrade ? 'Service Billing & Khata' : 'Billing, Khata & Stock';
+    return `${shortDateLabel} • ${isServiceTrade ? 'Service Hisaab' : 'Aaj Hisaab'}`;
   })();
+
+  const handleOpenCounterQr = () => {
+    if (shop?.upiVpa) {
+      const upiUri = buildUpiUri({
+        upiVpa: shop.upiVpa,
+        payeeName: shop.upiPayeeName || shop.shopName,
+        amountPaise: 0,
+        note: `${shop.shopName} UPI`,
+      });
+      appStore.setState({
+        activeQrModalUri: {
+          upiUri,
+          label: `${shop.shopName} • Counter QR`,
+          amountPaise: 0,
+        },
+      });
+      return;
+    }
+    appStore.setState({ activeTab: 'SETTINGS', focusedPartyId: null });
+    appStore.showToast('AMBER', 'Counter QR dikhane ke liye UPI ID add karein.');
+  };
 
   const ambientClass =
     orbState.phase === 'LISTENING'
@@ -122,25 +151,40 @@ export const AppShell: React.FC<Props> = ({ children }) => {
                 <button
                   type="button"
                   onClick={() => shop && isOnline && void syncCoordinator.flushQueue(shop.id)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#111827] border border-[#F59E0B] text-[11px] font-bold text-[#FEF3C7] shrink-0 cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-[#111827] border border-[#F59E0B] text-[11px] font-bold text-[#FEF3C7] shrink-0 cursor-pointer"
                 >
                   <WifiOff className="w-3 h-3 text-[#F59E0B]" />
                   <span className="font-mono-telemetry">{outboundQueue.length} Queued</span>
                 </button>
               ) : !isOnline ? (
-                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#111827] border border-[#F59E0B] text-[11px] font-bold text-[#FEF3C7] shrink-0">
+                <span className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-[#111827] border border-[#F59E0B] text-[11px] font-bold text-[#FEF3C7] shrink-0">
                   <WifiOff className="w-3 h-3 text-[#F59E0B]" />
                   <span className="font-mono-telemetry">Offline</span>
                 </span>
               ) : (
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#111827] border border-[#059669] shrink-0">
-                  <span className="w-2 h-2 rounded-full bg-[#10B981]" />
-                  <span className="font-mono-telemetry text-[11px] font-bold text-[#00F5A0] tabular-inr">
-                    {lastVoiceLatencyMs
-                      ? `${(lastVoiceLatencyMs / 1000).toFixed(1)}s AI Live`
-                      : 'AI Live'}
-                  </span>
-                </span>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleOpenCounterQr}
+                    aria-label={shop?.upiVpa ? 'Show Counter UPI QR' : 'Setup Shop UPI QR'}
+                    title={shop?.upiVpa ? 'Show Counter UPI QR' : 'Setup UPI ID'}
+                    className="w-8 h-8 rounded-full bg-[#111827] border border-white/15 flex items-center justify-center text-[#00E5FF] hover:border-[#00E5FF]/50 active:scale-95 transition-transform cursor-pointer"
+                  >
+                    <QrCode className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onOpenManualEntry
+                        ? onOpenManualEntry()
+                        : appStore.setState({ activeTab: 'SETTINGS', focusedPartyId: null })
+                    }
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-[#047857] border border-[#00F5A0]/40 text-[11px] font-bold text-white shadow-sm active:scale-95 transition-transform cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5 text-[#00F5A0] stroke-[2.5]" />
+                    <span>Bill</span>
+                  </button>
+                </div>
               )}
             </div>
           </header>
