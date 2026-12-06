@@ -114,6 +114,7 @@ export const VoiceIntentSchema = z.enum([
   'VERIFY_STOCK_IN',
   'QUERY_STOCK',
   'LOG_EXPENSE',
+  'LOG_RETURN_REFUND',
   'RECONCILE_GALLA',
   'QUERY_SUMMARY',
   'LIST_DUE_REMINDERS',
@@ -876,6 +877,7 @@ export interface StoreAnalyticsOverviewDto {
     udhaarRecoveredPaise: number;
     expensesPaise: number;
     netCashSurplusPaise: number;
+    netTaxPaise?: number;
   };
   marginSummary: {
     verifiedGrossProfitPaise: number;
@@ -979,4 +981,14 @@ export interface PartiesAgingAnalyticsDto {
     paidOnTimePct: number;
     currentReceivablePaise: number;
   }>;
+  payableSummary?: {
+    totalPayablePaise: number;
+    suppliersCount: number;
+    suppliers: Array<{
+      partyId: string;
+      fullLabel: string;
+      phoneE164: string | null;
+      payablePaise: number;
+    }>;
+  };
 }

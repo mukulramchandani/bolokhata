@@ -799,4 +799,184 @@ describe('Sonic Lumina Features & Enhancements', () => {
     expect(monthItems.status).toBe(200);
     expect(Array.isArray(monthItems.json.data)).toBe(true);
   });
+
+  it('handles LOG_RETURN_REFUND by restoring tracked stock quantity and creating UPI refund expense with 10s quickSwitch', async () => {
+    const shopId = generateUlid();
+    const invId = generateUlid();
+    const todayIst = getCurrentIstDate();
+    const nowMs = Date.now();
+
+    await typedEnv.DB.batch([
+      typedEnv.DB.prepare(
+        `INSERT INTO shops (id, shop_name, trade_category, primary_vertical_mode, enable_inventory, preferred_locale, next_invoice_seq, next_job_seq, created_at_ms, updated_at_ms)
+         VALUES (?1, 'Return Test Kirana', 'KIRANA_GROCERY', 'RETAIL_STOCK', 1, 'hi-IN', 1, 1, ?2, ?2)`,
+      ).bind(shopId, nowMs),
+      typedEnv.DB.prepare(
+        `INSERT INTO inventory_items (id, shop_id, canonical_name, normalized_key, phonetic_code, aliases_json, unit_label, selling_price_paise, last_purchase_price_paise, track_quantity, current_qty_milli, low_stock_threshold_milli, usage_frequency, is_archived, created_at_ms, updated_at_ms)
+         VALUES (?1, ?2, 'Tata Salt', 'tatasalt', 'TSLT', '[]', 'pkt', 2800, 2200, 1, 5000, 2000, 3, 0, ?3, ?3)`,
+      ).bind(invId, shopId, nowMs),
+    ]);
+
+    const mockExtractor: IMultimodalExtractor = {
+      async extractVoiceTurn() {
+        return {
+          model: 'gemini-3-flash-preview',
+          latencyMs: 45,
+          result: {
+            detected_locale: 'hi-IN',
+            acoustic_quality: 'CLEAN',
+            raw_transcript: 'Ramesh ne 2 packet Tata Salt wapas kiye 56 rupay',
+            intent: 'LOG_RETURN_REFUND',
+            intent_confidence: 0.94,
+            amount_confidence: 0.96,
+            party_confidence: 0.9,
+            payment_mode_confidence: 0.4,
+            party_ref: { spoken_name: 'Ramesh', role: 'CUSTOMER' },
+            items: [{ matched_sku_id: invId, name: 'Tata Salt', qty: 2, unit: 'pkt', unit_price_inr: 28, line_total_inr: 56, item_kind: 'PRODUCT' }],
+            explicit_total_inr: 56,
+            payment_splits: [],
+            expenses: [],
+            clarification_options: [],
+            spoken_confirmation_draft: 'Ramesh ko ₹56 wapsi likh liya.',
+          },
+        };
+      },
+      async reconcileTranscript() {
+        throw new Error('not used');
+      },
+      async extractSnapBill() {
+        throw new Error('not used');
+      },
+    };
+    const mockAsr: IAsrProvider = { name: 'gcp-chirp-2', async transcribe() { return null; } };
+    const mockTts: ITtsProvider = {
+      async synthesize({ text, locale }) {
+        return { latencyMs: 2, payload: { mode: 'CLIENT_SPEECH_SYNTHESIS', provider: 'client-webspeech', locale, spokenText: text } };
+      },
+    };
+
+    const orch = new VoiceTurnOrchestrator({
+      db: typedEnv.DB,
+      mediaBucket: typedEnv.MEDIA_BUCKET,
+      extractor: mockExtractor,
+      primaryAsr: mockAsr,
+      fallbackAsr: mockAsr,
+      tts: mockTts,
+    });
+
+    const auth = {
+      sessionId: generateUlid(),
+      sessionState: 'GUEST_ACTIVE' as const,
+      clientIpHash: 'hash',
+      userAgentShort: 'vitest',
+      shop: {
+        id: shopId,
+        shopName: 'Return Test Kirana',
+        ownerName: null,
+        tradeCategory: 'KIRANA_GROCERY' as const,
+        primaryVerticalMode: 'RETAIL_STOCK' as const,
+        enableJobCards: false,
+        enableInventory: true,
+        preferredLocale: 'hi-IN' as const,
+        cityLocality: null,
+        stateCode: null,
+        isGuest: true,
+        phoneE164: null,
+        upiVpa: null,
+        upiPayeeName: null,
+        gstEnabled: false,
+        gstin: null,
+        defaultGstRateBps: 0 as const,
+        onboardingStep: 'COMPLETED' as const,
+        nextInvoiceSeq: 1,
+        nextJobSeq: 1,
+        voicePipelineFlag: 'SINGLE_HOP_GEMINI' as const,
+      },
+    };
+
+    const out = await orch.processVoiceTurn({
+      auth,
+      meta: {
+        idempotencyKey: generateUlid(),
+        businessDateIst: todayIst,
+        clientRecordedAtMs: nowMs,
+        audioDurationMs: 1800,
+        audioSnrDb: 20,
+        activeScreenContext: 'HOME',
+        offlineReplayed: false,
+        deferTts: true,
+      },
+      audioBytes: new Uint8Array([1, 2, 3, 4]).buffer,
+      mimeType: 'audio/webm',
+    });
+
+    expect(out.response.gateOutcome).toBe('COMMITTED');
+    expect(out.response.intent).toBe('LOG_RETURN_REFUND');
+    expect(out.response.createdExpense?.amountPaise).toBe(5600);
+    expect(out.response.createdExpense?.paymentMode).toBe('UPI');
+    expect(out.response.quickSwitch?.options.some((o) => o.patchValue === 'CASH')).toBe(true);
+
+    const invRow = await typedEnv.DB.prepare(
+      `SELECT current_qty_milli FROM inventory_items WHERE id = ?1`,
+    )
+      .bind(invId)
+      .first<{ current_qty_milli: number }>();
+    expect(invRow?.current_qty_milli).toBe(7000);
+  });
+
+  it('returns supplier payableSummary (Dena) in /api/analytics/parties-aging and marks reminded cooldown', async () => {
+    const guestRes = await apiJson<{ sessionId: string }>('/api/auth/guest', {
+      method: 'POST',
+      body: {
+        deviceInstallId: `dena-dev-${generateUlid()}`,
+        preferredLocale: 'hi-IN',
+        turnstileToken: 'test-pass',
+      },
+    });
+    const cookie = extractSessionCookie(guestRes.res);
+    const consentHash = await sha256Hex(getCanonicalDpdpNoticeString('hi-IN'));
+    await apiJson('/api/onboarding/consent', {
+      method: 'POST',
+      cookie,
+      body: {
+        noticeVersion: DPDP_NOTICE_VERSION,
+        noticeLocale: 'hi-IN',
+        noticeTextSha256: consentHash,
+        micEphemeralConsented: true,
+        cameraOcrConsented: true,
+        dataRightsAcknowledged: true,
+      },
+    });
+
+    const todayIst = getCurrentIstDate();
+    const supTx = await apiJson<{ partyId: string }>('/api/transactions', {
+      method: 'POST',
+      cookie,
+      body: {
+        idempotencyKey: generateUlid(),
+        txType: 'SUPPLIER_PURCHASE',
+        businessDateIst: todayIst,
+        newPartyName: 'Mahaveer Wholesale',
+        totalAmountPaise: 250_000,
+        paymentLegs: [{ paymentMode: 'UDHAAR', amountPaise: 250_000 }],
+        items: [],
+      },
+    });
+    expect(supTx.status).toBe(200);
+
+    const aging = await apiJson<{
+      payableSummary?: { totalPayablePaise: number; suppliersCount: number; suppliers: Array<{ fullLabel: string; payablePaise: number }> };
+    }>('/api/analytics/parties-aging?range=30D', { cookie });
+    expect(aging.status).toBe(200);
+    expect(aging.json.data.payableSummary?.suppliersCount).toBe(1);
+    expect(aging.json.data.payableSummary?.totalPayablePaise).toBe(250_000);
+    expect(aging.json.data.payableSummary?.suppliers[0]?.fullLabel).toContain('Mahaveer Wholesale');
+
+    const markRes = await apiJson<{ remindedAtMs: number }>(
+      `/api/parties/${encodeURIComponent(supTx.json.data.partyId)}/mark-reminded`,
+      { method: 'POST', cookie },
+    );
+    expect(markRes.status).toBe(200);
+    expect(markRes.json.data.remindedAtMs).toBeGreaterThan(0);
+  });
 });

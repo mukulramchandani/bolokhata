@@ -80,10 +80,10 @@ export const QuickSwitchStrip: React.FC<Props> = ({
         </div>
       </div>
 
-      <div className="h-[2px] w-full bg-white/10">
+      <div className="h-[2.5px] w-full bg-white/10 overflow-hidden">
         <div
-          className="h-full bg-gradient-to-r from-[#00E5FF] to-[#00F5A0] transition-all duration-200"
-          style={{ width: `${pct}%` }}
+          className="h-full w-full origin-left bg-gradient-to-r from-[#00E5FF] to-[#00F5A0] transition-transform duration-200 ease-linear will-change-transform"
+          style={{ transform: `scaleX(${pct / 100})` }}
         />
       </div>
     </div>

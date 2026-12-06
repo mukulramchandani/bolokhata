@@ -534,6 +534,7 @@ export class VoiceTurnOrchestrator {
         'SETTLE_UDHAAR',
         'SETTLE_JOB_CARD',
         'LOG_EXPENSE',
+        'LOG_RETURN_REFUND',
         'CLARIFY_NEEDED',
       ].includes(extraction.intent);
 
@@ -1562,6 +1563,154 @@ export class VoiceTurnOrchestrator {
               assumedReason: 'Kharcha UPI default • Badlein',
             });
           }
+        }
+        break;
+      }
+
+      case 'LOG_RETURN_REFUND': {
+        const partyRes = await resolveOrAskParty(extraction.party_ref);
+        if (!partyRes.ok) {
+          return this.emitClarificationResponse({
+            voiceTurnId,
+            shopId: shop.id,
+            idempotencyKey: meta.idempotencyKey,
+            meta,
+            primaryModel: params.primaryModel,
+            escalatedAsrProvider: params.escalatedAsrProvider,
+            extraction,
+            effectiveConfidence: 0.72,
+            question: partyRes.question,
+            chips: partyRes.chips,
+            aiLatencyMs: params.aiLatencyMs,
+            startedAtMs: params.startedAtMs,
+            suppressTtsAudio: params.suppressTtsAudio,
+            businessDateIst: meta.businessDateIst,
+          });
+        }
+
+        const { items: returnItems, totalPaise: itemSumPaise } = normalizeItemsAndAudit(extraction);
+        const refundPaise =
+          itemSumPaise > 0 ? itemSumPaise : rupeesToPaise(extraction.explicit_total_inr ?? 0);
+
+        if (refundPaise <= 0) {
+          return this.emitClarificationResponse({
+            voiceTurnId,
+            shopId: shop.id,
+            idempotencyKey: meta.idempotencyKey,
+            meta,
+            primaryModel: params.primaryModel,
+            escalatedAsrProvider: params.escalatedAsrProvider,
+            extraction,
+            effectiveConfidence: 0.65,
+            question: 'Wapsi / refund kitne rupaye ka hai?',
+            chips: [
+              { chipId: 'ret_100', label: '₹100 Cash', patchPayload: { field: 'explicit_total_inr', value: '100' }, semanticTone: 'EMERALD' },
+              { chipId: 'ret_500', label: '₹500 Cash', patchPayload: { field: 'explicit_total_inr', value: '500' }, semanticTone: 'EMERALD' },
+            ],
+            aiLatencyMs: params.aiLatencyMs,
+            startedAtMs: params.startedAtMs,
+            suppressTtsAudio: params.suppressTtsAudio,
+            businessDateIst: meta.businessDateIst,
+          });
+        }
+
+        // Restore any tracked inventory SKU quantities returned cleanly
+        if (returnItems.length > 0 && shop.enableInventory) {
+          const { items: invCatalog } = await listInventoryAndStaging({ db: this.deps.db, shopId: shop.id });
+          const restoreStmts: D1PreparedStatement[] = [];
+          const nowMs = Date.now();
+          for (const ret of returnItems) {
+            const matchedInv =
+              (ret.inventoryItemId ? invCatalog.find((i) => i.id === ret.inventoryItemId) : undefined) ??
+              invCatalog.find((i) => i.canonicalName.toLowerCase() === ret.itemName.toLowerCase());
+            if (matchedInv && matchedInv.trackQuantity) {
+              const nextQty = matchedInv.currentQtyMilli + ret.qtyMilli;
+              restoreStmts.push(
+                this.deps.db
+                  .prepare(
+                    `UPDATE inventory_items SET current_qty_milli = current_qty_milli + ?1, updated_at_ms = ?2 WHERE shop_id = ?3 AND id = ?4`
+                  )
+                  .bind(ret.qtyMilli, nowMs, shop.id, matchedInv.id),
+                this.deps.db
+                  .prepare(
+                    `INSERT INTO inventory_movements (
+                      id, shop_id, inventory_item_id, movement_type, delta_qty_milli, qty_after_milli,
+                      unit_cost_or_price_paise, reference_type, reference_id, business_date_ist, created_at_ms
+                    ) VALUES (?1, ?2, ?3, 'MANUAL_ADJUSTMENT', ?4, ?5, ?6, 'VOICE_TURN', ?7, ?8, ?9)`
+                  )
+                  .bind(
+                    generateUlid(nowMs),
+                    shop.id,
+                    matchedInv.id,
+                    ret.qtyMilli,
+                    nextQty,
+                    ret.unitPricePaise,
+                    voiceTurnId,
+                    meta.businessDateIst,
+                    nowMs
+                  )
+              );
+            }
+          }
+          if (restoreStmts.length > 0) {
+            await this.deps.db.batch(restoreStmts);
+          }
+        }
+
+        const primarySplitMode = extraction.payment_splits[0]?.mode;
+        const resolvedParty = partyRes.partyId ? parties.find((p) => p.id === partyRes.partyId) : undefined;
+        if (primarySplitMode === 'UDHAAR' && resolvedParty && resolvedParty.receivablePaise > 0) {
+          const adjPaise = Math.min(resolvedParty.receivablePaise, refundPaise);
+          const nowMs = Date.now();
+          await this.deps.db
+            .prepare(
+              `UPDATE parties
+               SET receivable_paise = MAX(0, receivable_paise - ?1),
+                   last_activity_at_ms = ?2,
+                   updated_at_ms = ?2
+               WHERE shop_id = ?3 AND id = ?4`
+            )
+            .bind(adjPaise, nowMs, shop.id, resolvedParty.id)
+            .run();
+          entityType = 'PARTY';
+          entityId = resolvedParty.id;
+          spokenReply = `${resolvedParty.fullLabel} ke udhaar se ${formatInr(adjPaise)} wapsi adjust ho gaya.`;
+        } else {
+          const refundPayMode: 'CASH' | 'UPI' = primarySplitMode === 'CASH' ? 'CASH' : 'UPI';
+          const returnLabel = partyRes.partyLabel
+            ? `Wapsi Refund: ${partyRes.partyLabel}`
+            : returnItems[0]
+              ? `Wapsi Refund: ${returnItems[0].itemName}`
+              : 'Grahak Wapsi Refund';
+          const res = await createExpense({
+            db: this.deps.db,
+            shopId: shop.id,
+            idempotencyKey: `${meta.idempotencyKey.slice(0, 24)}RF`,
+            category: 'SUPPLIES_MISC',
+            description: returnLabel.slice(0, 120),
+            amountPaise: refundPaise,
+            paymentMode: refundPayMode,
+            businessDateIst: meta.businessDateIst,
+            voiceTurnId,
+          });
+          createdExpense = res.expense;
+          entityType = 'EXPENSE';
+          entityId = res.expense.id;
+          undoToken = {
+            entityType: 'EXPENSE',
+            entityId: res.expense.id,
+            expiresAtMs: res.expense.undoExpiresAtMs,
+          };
+          if (assumedMode === 'UPI' || extraction.payment_mode_confidence < 0.7) {
+            quickSwitch = buildPaymentModeQuickSwitch({
+              entityType: 'EXPENSE',
+              entityId: res.expense.id,
+              selectedMode: refundPayMode,
+              includeUdhaar: false,
+              assumedReason: 'Wapsi refund UPI default • Badlein',
+            });
+          }
+          spokenReply = `${partyRes.partyLabel ? `${partyRes.partyLabel} ko ` : ''}${formatInr(refundPaise)} ${refundPayMode} wapsi likh liya.`;
         }
         break;
       }

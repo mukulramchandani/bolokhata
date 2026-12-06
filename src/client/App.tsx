@@ -1,6 +1,6 @@
 // src/client/App.tsx
 import React, { useEffect, useState } from 'react';
-import { MotionConfig } from 'framer-motion';
+import { motion, MotionConfig } from 'framer-motion';
 import { Lock, QrCode, X } from 'lucide-react';
 import { Toaster } from 'sonner';
 import type { TransactionCardDto } from '@shared/contracts';
@@ -209,34 +209,41 @@ const RootRouter: React.FC = () => {
         onOpenCameraSnap={() => setShowSnapModal(true)}
         onOpenManualEntry={() => setManualModalTx({ open: true, tx: null })}
       >
-        {appState.activeTab === 'HOME' && (
-          <HomeStreamScreen
-            onOpenManualEntry={(tx) => setManualModalTx({ open: true, tx: tx ?? null })}
-            onOpenCameraSnap={() => setShowSnapModal(true)}
-          />
-        )}
-
-        {appState.activeTab === 'JOBS' && <JobCardsScreen />}
-        {appState.activeTab === 'STOCK' && <InventoryScreen />}
-        {appState.activeTab === 'SECONDARY' &&
-          (isServiceTrade ? <JobCardsScreen /> : <InventoryScreen />)}
-
-        {appState.activeTab === 'KHATA' &&
-          (appState.focusedPartyId ? (
-            <PartyDetailScreen
-              partyId={appState.focusedPartyId}
-              onBack={() => appStore.setState({ focusedPartyId: null })}
-              onEditTx={(tx) => setManualModalTx({ open: true, tx })}
+        <motion.div
+          key={`${appState.activeTab}:${appState.focusedPartyId ?? ''}`}
+          initial={{ opacity: 0.75, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+        >
+          {appState.activeTab === 'HOME' && (
+            <HomeStreamScreen
+              onOpenManualEntry={(tx) => setManualModalTx({ open: true, tx: tx ?? null })}
+              onOpenCameraSnap={() => setShowSnapModal(true)}
             />
-          ) : (
-            <KhataListScreen
-              onSelectParty={(partyId) => appStore.setState({ focusedPartyId: partyId })}
-            />
-          ))}
+          )}
 
-        {appState.activeTab === 'GALLA' && <GallaAndReportsScreen />}
+          {appState.activeTab === 'JOBS' && <JobCardsScreen />}
+          {appState.activeTab === 'STOCK' && <InventoryScreen />}
+          {appState.activeTab === 'SECONDARY' &&
+            (isServiceTrade ? <JobCardsScreen /> : <InventoryScreen />)}
 
-        {appState.activeTab === 'SETTINGS' && <SettingsPrivacyScreen />}
+          {appState.activeTab === 'KHATA' &&
+            (appState.focusedPartyId ? (
+              <PartyDetailScreen
+                partyId={appState.focusedPartyId}
+                onBack={() => appStore.setState({ focusedPartyId: null })}
+                onEditTx={(tx) => setManualModalTx({ open: true, tx })}
+              />
+            ) : (
+              <KhataListScreen
+                onSelectParty={(partyId) => appStore.setState({ focusedPartyId: partyId })}
+              />
+            ))}
+
+          {appState.activeTab === 'GALLA' && <GallaAndReportsScreen />}
+
+          {appState.activeTab === 'SETTINGS' && <SettingsPrivacyScreen />}
+        </motion.div>
       </AppShell>
 
       <VoiceCameraDock

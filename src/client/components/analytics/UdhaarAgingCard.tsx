@@ -1,5 +1,5 @@
 // src/client/components/analytics/UdhaarAgingCard.tsx
-import React from 'react';
+import React, { useState } from 'react';
 import { Clock, MessageCircle, Users } from 'lucide-react';
 import type { PartiesAgingAnalyticsDto } from '@shared/contracts';
 import { formatInr } from '@shared/currency';
@@ -12,32 +12,75 @@ interface Props {
 
 export const UdhaarAgingCard: React.FC<Props> = ({ aging }) => {
   const { shareBridge } = usePlatform();
-  const { agingBuckets, oldestOverdueParties, topCustomersBySales } = aging;
+  const [mode, setMode] = useState<'LENA' | 'DENA'>('LENA');
+  const { agingBuckets, oldestOverdueParties, topCustomersBySales, payableSummary } = aging;
+  const hasPayables = Boolean(payableSummary && payableSummary.suppliersCount > 0);
 
   return (
     <div className="frosted-alabaster rounded-3xl p-4 space-y-3.5">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <div className="w-8 h-8 rounded-2xl bg-[#080C14] text-[#FF9900] flex items-center justify-center">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <div className="w-8 h-8 rounded-2xl bg-[#080C14] text-[#FF9900] flex items-center justify-center shrink-0">
             <Clock className="w-4 h-4" />
           </div>
-          <div>
+          <div className="min-w-0">
             <div className="text-[10px] font-bold uppercase tracking-wider text-[#5C6B80]">
-              Udhaar Aging Radar
+              {mode === 'DENA' ? 'Supplier Payables Radar' : 'Udhaar Aging Radar'}
             </div>
-            <h3 className="font-display text-sm font-bold text-[#0F172A]">
-              Lena Wasooli Health
+            <h3 className="font-display text-sm font-bold text-[#0F172A] truncate">
+              {mode === 'DENA' ? 'Dena Payable Health' : 'Lena Wasooli Health'}
             </h3>
           </div>
         </div>
-        {agingBuckets.stuckPartiesCount > 0 && (
-          <span className="px-2.5 py-0.5 rounded-full bg-[#FFE4E6] text-[#881337] text-[10px] font-bold">
-            {agingBuckets.stuckPartiesCount} Over 30d
-          </span>
+        {hasPayables ? (
+          <div className="inline-flex rounded-full bg-[#E8EEF7] p-0.5 border border-[#DCE4F0] shrink-0">
+            {(['LENA', 'DENA'] as const).map((m) => (
+              <button
+                key={m}
+                type="button"
+                onClick={() => setMode(m)}
+                className={`px-2.5 py-1 rounded-full text-[10px] font-bold transition-colors cursor-pointer ${
+                  mode === m ? 'bg-[#080C14] text-[#00F5A0]' : 'text-[#475569]'
+                }`}
+              >
+                {m === 'LENA' ? 'Lena' : `Dena (${payableSummary!.suppliersCount})`}
+              </button>
+            ))}
+          </div>
+        ) : (
+          agingBuckets.stuckPartiesCount > 0 && (
+            <span className="px-2.5 py-0.5 rounded-full bg-[#FFE4E6] text-[#881337] text-[10px] font-bold">
+              {agingBuckets.stuckPartiesCount} Over 30d
+            </span>
+          )
         )}
       </div>
 
-      {/* 3-Bucket Matrix */}
+      {mode === 'DENA' && payableSummary ? (
+        <div className="space-y-2.5">
+          <div className="rounded-2xl bg-[#FEF3C7]/85 border border-[#F59E0B]/35 p-3 flex items-center justify-between">
+            <span className="text-xs font-bold text-[#78350F]">Kul Supplier Dena Baaki</span>
+            <span className="font-display text-lg font-bold text-[#881337] tabular-inr">
+              {formatInr(payableSummary.totalPayablePaise)}
+            </span>
+          </div>
+          {payableSummary.suppliers.map((sup) => (
+            <button
+              key={sup.partyId}
+              type="button"
+              onClick={() => appStore.setState({ activeTab: 'KHATA', focusedPartyId: sup.partyId })}
+              className="w-full flex items-center justify-between gap-2 bg-white/85 rounded-2xl p-2.5 border border-[#DCE4F0] text-left cursor-pointer"
+            >
+              <span className="font-bold text-xs text-[#0F172A] truncate">{sup.fullLabel}</span>
+              <span className="font-display text-xs font-bold text-[#881337] tabular-inr shrink-0">
+                {formatInr(sup.payablePaise)} →
+              </span>
+            </button>
+          ))}
+        </div>
+      ) : (
+        <>
+          {/* 3-Bucket Matrix */}
       <div className="grid grid-cols-3 gap-2">
         <div className="rounded-2xl bg-[#D1FAE5]/70 border border-[#10B981]/25 p-2.5">
           <div className="text-[10px] font-bold text-[#064E3B]">0–7 Din</div>
@@ -117,6 +160,8 @@ export const UdhaarAgingCard: React.FC<Props> = ({ aging }) => {
             </div>
           ))}
         </div>
+      )}
+        </>
       )}
     </div>
   );

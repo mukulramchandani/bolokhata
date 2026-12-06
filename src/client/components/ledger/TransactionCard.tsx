@@ -1,6 +1,6 @@
 // src/client/components/ledger/TransactionCard.tsx
-import React from 'react';
-import { Image as ImageIcon, MessageCircle, Pencil, Phone, Printer, QrCode } from 'lucide-react';
+import React, { useState } from 'react';
+import { Image as ImageIcon, MessageCircle, Pencil, Phone, Printer, QrCode, Share2 } from 'lucide-react';
 import type {
   OptimisticQuickSwitchOption,
   ShopProfileDto,
@@ -9,6 +9,7 @@ import type {
 import { formatInr } from '@shared/currency';
 import { formatIstTimeLabel } from '@shared/istDate';
 import { buildUpiUri, buildWhatsAppBillMessage } from '@shared/whatsappTemplates';
+import { generateDigitalParchiPngBlob } from '../../adapters/output/parchiImageBuilder';
 import { usePlatform } from '../../adapters/PlatformProvider';
 import { appStore, type EntityQuickSwitchWindow } from '../../state/appStore';
 import { QuickSwitchStrip } from '../voice/QuickSwitchStrip';
@@ -50,6 +51,7 @@ export const TransactionCard: React.FC<Props> = ({
   onSelectQuickSwitch,
 }) => {
   const { shareBridge, printBridge } = usePlatform();
+  const [sharingCard, setSharingCard] = useState(false);
   const hasPhone = Boolean(partyPhoneE164 && partyPhoneE164.replace(/\D/g, '').length >= 10);
 
   const unpaidAmount = tx.udhaarBalancePaise > 0 ? tx.udhaarBalancePaise : tx.totalAmountPaise;
@@ -75,6 +77,41 @@ export const TransactionCard: React.FC<Props> = ({
       upiUri,
     });
     void shareBridge.openWhatsApp(partyPhoneE164, msg);
+  };
+
+  const handleShareDigitalParchiCard = async () => {
+    if (sharingCard) return;
+    setSharingCard(true);
+    try {
+      const blob = await generateDigitalParchiPngBlob({ tx, shop, upiUri });
+      const fileName = `${(tx.invoiceNumber || 'parchi').replace(/[^a-zA-Z0-9-_]/g, '_')}.png`;
+      const file = new File([blob], fileName, { type: 'image/png' });
+      const shareData: ShareData = {
+        title: `${shop.shopName} — Digital Parchi`,
+        text: `${tx.partyName || 'Bill'} • ${formatInr(tx.totalAmountPaise)}`,
+        files: [file],
+      };
+      if (
+        typeof navigator !== 'undefined' &&
+        typeof navigator.canShare === 'function' &&
+        navigator.canShare(shareData) &&
+        typeof navigator.share === 'function'
+      ) {
+        await navigator.share(shareData);
+        return;
+      }
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fileName;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      appStore.showToast('EMERALD', 'Digital Parchi QR card download ho gaya!');
+    } catch {
+      appStore.showToast('AMBER', 'Bill Card share nahi ho paaya — WhatsApp text try karein.');
+    } finally {
+      setSharingCard(false);
+    }
   };
 
   const handleOpenQr = () => {
@@ -273,6 +310,15 @@ export const TransactionCard: React.FC<Props> = ({
             >
               <Printer className="w-3 h-3 text-[#047857]" />
               <span>Print</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleShareDigitalParchiCard()}
+              disabled={sharingCard}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#E8EEF7] text-[#0F172A] cursor-pointer disabled:opacity-60"
+            >
+              <Share2 className="w-3 h-3 text-[#047857]" />
+              <span>{sharingCard ? 'Making...' : 'Bill Card'}</span>
             </button>
           </div>
 

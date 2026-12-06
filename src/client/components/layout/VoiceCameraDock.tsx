@@ -7,7 +7,6 @@ import {
   Check,
   LayoutGrid,
   Loader2,
-  Mic,
   Package,
   Radio,
   RotateCcw,
@@ -169,9 +168,17 @@ export const VoiceCameraDock: React.FC<Props> = ({
                     Live Voice Capture
                   </span>
                 </span>
-                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#111827] border border-[#00E5FF] font-mono-telemetry text-[11px] font-bold text-[#00E5FF]">
+                <span
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#111827] border font-mono-telemetry text-[11px] font-bold ${
+                    orbState.rmsDb > -18
+                      ? 'border-[#00F5A0] text-[#00F5A0]'
+                      : 'border-[#00E5FF] text-[#00E5FF]'
+                  }`}
+                >
                   <Radio className="w-3 h-3" />
-                  <span>Noise Filter • {Math.round(orbState.rmsDb)} dB</span>
+                  <span>
+                    {orbState.rmsDb > -18 ? 'Loud & Clear' : 'Acoustic Ready'} • {Math.round(orbState.rmsDb)} dB
+                  </span>
                 </span>
               </div>
 
@@ -203,13 +210,13 @@ export const VoiceCameraDock: React.FC<Props> = ({
                       &ldquo;Sharma ji 450 — 200 UPI baaki udhaar&rdquo;
                     </span>
                     <span className="px-3 py-1 rounded-full bg-[#111827] border border-[#00E5FF]/35 text-xs font-medium text-[#00E5FF]">
-                      &ldquo;Galla mein 11,450 cash hai&rdquo;
+                      &ldquo;Ramesh ne 1 packet wapas kar diya&rdquo;
                     </span>
                   </div>
                 </div>
               </div>
 
-              {/* Centerpiece 80px Solar Liquid-Plasma Orb flanked symmetrically by [✕] and [✓] */}
+              {/* Centerpiece 80px Solar Rupee-Mic Core flanked symmetrically by [✕] and [✓] */}
               <footer className="flex items-center justify-between gap-4 px-4">
                 <button
                   type="button"
@@ -222,17 +229,24 @@ export const VoiceCameraDock: React.FC<Props> = ({
 
                 <div className="relative flex items-center justify-center">
                   <div
-                    className="pointer-events-none absolute w-28 h-28 rounded-full border border-[#FF512F]/45 transition-transform duration-75"
+                    className="pointer-events-none absolute w-32 h-32 rounded-full border border-[#FF9900]/30 transition-transform duration-100"
+                    style={{ transform: `scale(${ringScale * 1.06})` }}
+                  />
+                  <div
+                    className="pointer-events-none absolute w-28 h-28 rounded-full border border-[#FF512F]/55 transition-transform duration-75"
                     style={{ transform: `scale(${ringScale})` }}
                   />
-                  <button
+                  <motion.button
                     type="button"
+                    initial={{ scale: 0.72, y: 18 }}
+                    animate={{ scale: 1, y: 0 }}
+                    transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
                     onClick={() => void finishRecording()}
                     aria-label="Stop and save voice capture"
-                    className="relative w-20 h-20 rounded-full liquid-orb-solar flex items-center justify-center text-[#F8FAFC] shadow-2xl active:scale-95 transition-transform cursor-pointer"
+                    className="relative w-20 h-20 rounded-full liquid-orb-solar border border-white/30 flex items-center justify-center text-[#F8FAFC] shadow-2xl active:scale-95 transition-transform cursor-pointer"
                   >
-                    <Mic className="w-9 h-9" />
-                  </button>
+                    <BoloKhataMicEmblem size={50} rupeeColor="#DD2476" />
+                  </motion.button>
                 </div>
 
                 <button
@@ -334,10 +348,10 @@ export const VoiceCameraDock: React.FC<Props> = ({
                     &ldquo;450 nahi 550 tha&rdquo; →
                   </button>
                 </div>
-                <div className="h-[2px] w-full bg-white/10">
+                <div className="h-[2.5px] w-full bg-white/10 overflow-hidden">
                   <div
-                    className="h-full bg-gradient-to-r from-[#F43F5E] to-[#FF9900] transition-all duration-200"
-                    style={{ width: `${undoPct}%` }}
+                    className="h-full w-full origin-left bg-gradient-to-r from-[#F43F5E] to-[#FF9900] transition-transform duration-200 ease-linear will-change-transform"
+                    style={{ transform: `scaleX(${undoPct / 100})` }}
                   />
                 </div>
               </motion.div>
@@ -352,7 +366,7 @@ export const VoiceCameraDock: React.FC<Props> = ({
             type="button"
             onClick={() => appStore.setState({ activeTab: 'HOME', focusedPartyId: null })}
             aria-current={appState.activeTab === 'HOME' ? 'page' : undefined}
-            className={`py-1.5 rounded-full flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
+            className={`relative py-1.5 rounded-full flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
               appState.activeTab === 'HOME'
                 ? 'text-[#00F5A0]'
                 : 'text-[#94A3B8] hover:text-[#F8FAFC]'
@@ -360,6 +374,13 @@ export const VoiceCameraDock: React.FC<Props> = ({
           >
             <Zap className="w-5 h-5" />
             <span className="text-[11px] font-bold leading-none">Aaj</span>
+            {appState.activeTab === 'HOME' && (
+              <motion.span
+                layoutId="bottom-nav-active-pill"
+                transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                className="w-4 h-[2.5px] rounded-full bg-[#00F5A0] mt-0.5"
+              />
+            )}
           </button>
 
           {/* 2. Trade-Adaptive: Kaam (Service) or Maal (Retail) */}
@@ -372,7 +393,7 @@ export const VoiceCameraDock: React.FC<Props> = ({
               })
             }
             aria-current={isSlot2Active ? 'page' : undefined}
-            className={`py-1.5 rounded-full flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
+            className={`relative py-1.5 rounded-full flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
               isSlot2Active ? 'text-[#00F5A0]' : 'text-[#94A3B8] hover:text-[#F8FAFC]'
             }`}
           >
@@ -380,6 +401,13 @@ export const VoiceCameraDock: React.FC<Props> = ({
             <span className="text-[11px] font-bold leading-none">
               {isServiceTrade ? 'Kaam' : 'Maal'}
             </span>
+            {isSlot2Active && (
+              <motion.span
+                layoutId="bottom-nav-active-pill"
+                transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                className="w-4 h-[2.5px] rounded-full bg-[#00F5A0] mt-0.5"
+              />
+            )}
           </button>
 
           {/* 3. Center Protruding Bolo Rupee-Mic Logo Button */}
@@ -430,7 +458,7 @@ export const VoiceCameraDock: React.FC<Props> = ({
             type="button"
             onClick={() => appStore.setState({ activeTab: 'KHATA', focusedPartyId: null })}
             aria-current={appState.activeTab === 'KHATA' ? 'page' : undefined}
-            className={`py-1.5 rounded-full flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
+            className={`relative py-1.5 rounded-full flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
               appState.activeTab === 'KHATA'
                 ? 'text-[#00F5A0]'
                 : 'text-[#94A3B8] hover:text-[#F8FAFC]'
@@ -438,6 +466,13 @@ export const VoiceCameraDock: React.FC<Props> = ({
           >
             <BookOpen className="w-5 h-5" />
             <span className="text-[11px] font-bold leading-none">Khata</span>
+            {appState.activeTab === 'KHATA' && (
+              <motion.span
+                layoutId="bottom-nav-active-pill"
+                transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                className="w-4 h-[2.5px] rounded-full bg-[#00F5A0] mt-0.5"
+              />
+            )}
           </button>
 
           {/* 5. More */}
@@ -457,6 +492,13 @@ export const VoiceCameraDock: React.FC<Props> = ({
               )}
             </div>
             <span className="text-[11px] font-bold leading-none">More</span>
+            {isMoreTabActive && (
+              <motion.span
+                layoutId="bottom-nav-active-pill"
+                transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                className="w-4 h-[2.5px] rounded-full bg-[#00F5A0] mt-0.5"
+              />
+            )}
           </button>
         </div>
       </nav>

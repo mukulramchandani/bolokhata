@@ -1,17 +1,16 @@
 // src/client/components/snap/PhotoPlusBoloModal.tsx
 import React, { useEffect, useReducer, useRef, useState } from 'react';
-import { motion } from 'framer-motion';
 import {
   Camera,
   Flashlight,
   ImagePlus,
   Loader2,
-  Mic,
   RefreshCw,
   ScanLine,
   Sparkles,
   X,
 } from 'lucide-react';
+import { BoloKhataMicEmblem } from '../layout/BoloKhataLogo';
 import type { SnapAnalyzeResponseDto } from '@shared/contracts';
 import { formatIstTimeLabel, getCurrentIstDate } from '@shared/istDate';
 import { generateUlid } from '@shared/ulid';
@@ -365,17 +364,13 @@ export const PhotoPlusBoloModal: React.FC<Props> = ({ onClose }) => {
                   muted
                   className="w-full h-full object-cover"
                 />
-                {/* Neon Electric Cyan-Indigo Corner Reticles */}
+                {/* Neon Electric Cyan-Indigo Corner Reticles & Live Sweeping Laser */}
                 <div className="pointer-events-none absolute inset-6">
-                  <span className="absolute top-0 left-0 w-7 h-7 border-t-2 border-l-2 border-[#00E5FF] rounded-tl-xl" />
-                  <span className="absolute top-0 right-0 w-7 h-7 border-t-2 border-r-2 border-[#00E5FF] rounded-tr-xl" />
-                  <span className="absolute bottom-0 left-0 w-7 h-7 border-b-2 border-l-2 border-[#6366F1] rounded-bl-xl" />
-                  <span className="absolute bottom-0 right-0 w-7 h-7 border-b-2 border-r-2 border-[#6366F1] rounded-br-xl" />
-                  <motion.div
-                    animate={{ y: ['10%', '88%', '10%'] }}
-                    transition={{ repeat: Infinity, duration: 2.8, ease: 'easeInOut' }}
-                    className="absolute left-2 right-2 h-0.5 bg-gradient-to-r from-transparent via-[#00E5FF] to-transparent opacity-80"
-                  />
+                  <span className="absolute top-0 left-0 w-7 h-7 border-t-2 border-l-2 border-[#00E5FF] rounded-tl-xl animate-pulse" />
+                  <span className="absolute top-0 right-0 w-7 h-7 border-t-2 border-r-2 border-[#00E5FF] rounded-tr-xl animate-pulse" />
+                  <span className="absolute bottom-0 left-0 w-7 h-7 border-b-2 border-l-2 border-[#6366F1] rounded-bl-xl animate-pulse" />
+                  <span className="absolute bottom-0 right-0 w-7 h-7 border-b-2 border-r-2 border-[#6366F1] rounded-br-xl animate-pulse" />
+                  <div className="animate-ar-scan absolute left-2 right-2 h-0.5 bg-gradient-to-r from-transparent via-[#00E5FF] to-transparent shadow-[0_0_14px_rgba(0,229,255,0.9)]" />
                 </div>
                 <div className="pointer-events-none absolute bottom-4 left-4 right-4 text-center">
                   <span className="inline-block px-3.5 py-1.5 rounded-full bg-[#080C14]/80 border border-white/15 text-[11px] font-medium text-slate-200">
@@ -496,8 +491,8 @@ export const PhotoPlusBoloModal: React.FC<Props> = ({ onClose }) => {
                         : 'liquid-orb-solar'
                     }`}
                   >
-                    <Mic className="w-6 h-6 mb-0.5" />
-                    <span>{state.phase === 'RECORDING_3S_CONTEXT' ? 'Bolein...' : 'Hold Mic'}</span>
+                    <BoloKhataMicEmblem size={28} rupeeColor="#DD2476" />
+                    <span className="mt-0.5">{state.phase === 'RECORDING_3S_CONTEXT' ? 'Bolein...' : 'Hold Mic'}</span>
                   </button>
                 </div>
 

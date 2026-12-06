@@ -6,6 +6,7 @@ import {
   BellRing,
   Camera,
   Loader2,
+  MoonStar,
   Package,
   Plus,
   RefreshCw,
@@ -23,7 +24,7 @@ import type {
   VoiceTurnResponseDto,
 } from '@shared/contracts';
 import { formatInr, rupeesToPaise } from '@shared/currency';
-import { formatIstTimeLabel, getCurrentIstDate } from '@shared/istDate';
+import { formatIstTimeLabel, getCurrentIstDate, getIstHour } from '@shared/istDate';
 import { generateUlid } from '@shared/ulid';
 import { buildUpiUri, buildWhatsAppJobReadyMessage } from '@shared/whatsappTemplates';
 import { usePlatform } from '../../adapters/PlatformProvider';
@@ -57,6 +58,7 @@ export const HomeStreamScreen: React.FC<Props> = ({ onOpenManualEntry, onOpenCam
     parties,
     todayTransactions,
     todayExpenses,
+    todayGalla,
     openJobCards,
     outboundQueue,
     optimisticVoiceTurns,
@@ -69,6 +71,7 @@ export const HomeStreamScreen: React.FC<Props> = ({ onOpenManualEntry, onOpenCam
   const [proofModalUrl, setProofModalUrl] = useState<string | null>(null);
   const [mobileSheetTx, setMobileSheetTx] = useState<TransactionCardDto | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [dismissEveningNudge, setDismissEveningNudge] = useState(false);
 
   const hasActiveTimers =
     Object.keys(undoWindowsByEntityId).length > 0 ||
@@ -249,9 +252,51 @@ export const HomeStreamScreen: React.FC<Props> = ({ onOpenManualEntry, onOpenCam
 
   const totalCount =
     todayTransactions.length + todayExpenses.length + optimisticVoiceTurns.length;
+  const istHour = getIstHour();
+  const showEveningClosingNudge =
+    !dismissEveningNudge &&
+    (istHour >= 20 || istHour < 2) &&
+    totalCount > 0 &&
+    (!todayGalla || todayGalla.reconciliationStatus === 'OPEN');
+  const recentCustomers = parties
+    .filter((p) => p.partyType !== 'SUPPLIER')
+    .slice(0, 3);
 
   return (
     <div className="space-y-3">
+      {/* Evening Galla Closing Ritual Nudge (8 PM – 2 AM IST) */}
+      {showEveningClosingNudge && (
+        <div className="obsidian-glass rounded-[22px] px-3.5 py-2.5 border border-[#FF9900]/55 text-[#F8FAFC] flex items-center justify-between gap-2 shadow-lg">
+          <button
+            type="button"
+            onClick={() =>
+              appStore.setState({ activeTab: 'GALLA', gallaSubTab: 'GALLA', focusedPartyId: null })
+            }
+            className="flex items-center gap-2.5 min-w-0 text-left cursor-pointer"
+          >
+            <span className="w-8 h-8 rounded-full bg-[#FF9900]/20 border border-[#FF9900]/50 flex items-center justify-center shrink-0 text-[#FF9900]">
+              <MoonStar className="w-4 h-4" />
+            </span>
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-white truncate">
+                Dukaan band karne ka time?
+              </div>
+              <div className="text-[11px] text-[#94A3B8] truncate">
+                20s Munim-AI Summary aur Galla Cash Check →
+              </div>
+            </div>
+          </button>
+          <button
+            type="button"
+            onClick={() => setDismissEveningNudge(true)}
+            aria-label="Dismiss evening galla reminder"
+            className="w-7 h-7 rounded-full bg-white/10 flex items-center justify-center text-[#94A3B8] shrink-0 cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* Guided First Magic Moment Prompt */}
       {totalCount === 0 && (
         <div className="obsidian-glass rounded-[24px] p-4 border border-[#00F5A0]/50 text-[#F8FAFC] space-y-2.5">
@@ -482,9 +527,31 @@ export const HomeStreamScreen: React.FC<Props> = ({ onOpenManualEntry, onOpenCam
         </div>
       )}
 
+      {/* Quick Repeat Customer Khata Jump Chips */}
+      {recentCustomers.length > 0 && (
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+          {recentCustomers.map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              onClick={() => appStore.setState({ activeTab: 'KHATA', focusedPartyId: p.id })}
+              className="px-2.5 py-1 rounded-full bg-white border border-[#DCE4F0] text-[11px] font-semibold text-[#0F172A] inline-flex items-center gap-1.5 shrink-0 active:scale-95 transition-transform cursor-pointer"
+            >
+              <User className="w-3 h-3 text-[#047857]" />
+              <span className="max-w-[110px] truncate">{p.displayName || p.fullLabel}</span>
+              {p.receivablePaise > 0 && (
+                <span className="font-mono-telemetry text-[10px] font-bold text-[#78350F] tabular-inr">
+                  {formatInr(p.receivablePaise)}
+                </span>
+              )}
+            </button>
+          ))}
+        </div>
+      )}
+
       {/* Live Counter Stream: Transactions + Ready Job Cards + Expenses */}
       <div className="space-y-2.5">
-        {todayTransactions.map((tx) => {
+        {todayTransactions.map((tx, idx) => {
           const undoWin = undoWindowsByEntityId[tx.id];
           const undoRemainingMs =
             undoWin && undoWin.expiresAtMs > nowMs ? undoWin.expiresAtMs - nowMs : undefined;
@@ -492,23 +559,29 @@ export const HomeStreamScreen: React.FC<Props> = ({ onOpenManualEntry, onOpenCam
           const qsRemainingMs =
             qsWin && qsWin.expiresAtMs > nowMs ? qsWin.expiresAtMs - nowMs : undefined;
           return (
-            <TransactionCard
+            <motion.div
               key={tx.id}
-              tx={tx}
-              shop={shop}
-              partyPhoneE164={tx.partyId ? partyPhoneById.get(tx.partyId) : null}
-              onEditTx={(t) => onOpenManualEntry(t)}
-              onAddMobile={(t) => setMobileSheetTx(t)}
-              onViewProof={(url) => setProofModalUrl(url)}
-              undoRemainingMs={undoRemainingMs}
-              undoTotalMs={undoWin?.totalMs}
-              onUndoTx={() => handleUndoEntity('TRANSACTION', tx.id)}
-              quickSwitchWindow={qsWin}
-              quickSwitchRemainingMs={qsRemainingMs}
-              onSelectQuickSwitch={(opt) =>
-                performQuickSwitchAction(tx.id, opt, (d) => localStore.hydrateFromBootstrap(d))
-              }
-            />
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.2, delay: Math.min(idx, 5) * 0.03 }}
+            >
+              <TransactionCard
+                tx={tx}
+                shop={shop}
+                partyPhoneE164={tx.partyId ? partyPhoneById.get(tx.partyId) : null}
+                onEditTx={(t) => onOpenManualEntry(t)}
+                onAddMobile={(t) => setMobileSheetTx(t)}
+                onViewProof={(url) => setProofModalUrl(url)}
+                undoRemainingMs={undoRemainingMs}
+                undoTotalMs={undoWin?.totalMs}
+                onUndoTx={() => handleUndoEntity('TRANSACTION', tx.id)}
+                quickSwitchWindow={qsWin}
+                quickSwitchRemainingMs={qsRemainingMs}
+                onSelectQuickSwitch={(opt) =>
+                  performQuickSwitchAction(tx.id, opt, (d) => localStore.hydrateFromBootstrap(d))
+                }
+              />
+            </motion.div>
           );
         })}
 

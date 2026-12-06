@@ -25,6 +25,7 @@ import {
   useAppState,
 } from '../../state/appStore';
 import { findPotentialDuplicateSkus } from '../../utils/skuDuplicates';
+import { BoloKhataMicEmblem } from '../layout/BoloKhataLogo';
 import { VerifyStockInSheet } from './VerifyStockInSheet';
 
 export const InventoryScreen: React.FC = () => {
@@ -208,9 +209,13 @@ export const InventoryScreen: React.FC = () => {
           <button
             type="button"
             onClick={() => void triggerTapVoice()}
-            className="py-2.5 px-3 rounded-full bg-gradient-to-r from-[#059669] to-[#047857] text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-md active:scale-95 transition-transform"
+            className="py-2.5 px-3 rounded-full bg-gradient-to-r from-[#059669] to-[#047857] text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-md active:scale-95 transition-transform cursor-pointer"
           >
-            <Mic className={`w-4 h-4 ${orbState.phase === 'LISTENING' ? 'animate-pulse text-[#FF9900]' : ''}`} />
+            <BoloKhataMicEmblem
+              size={18}
+              rupeeColor={orbState.phase === 'LISTENING' ? '#FF9900' : '#047857'}
+              className={orbState.phase === 'LISTENING' ? 'animate-pulse' : ''}
+            />
             <span>Bolo Stock Add</span>
           </button>
         </div>

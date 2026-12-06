@@ -1,5 +1,6 @@
 // src/client/components/analytics/SalesAndMarginCards.tsx
 import React from 'react';
+import { motion } from 'framer-motion';
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -112,9 +113,12 @@ export const SalesAndMarginCards: React.FC<Props> = ({
               const isEmpty = salesSummary.grossSalesPaise <= 0;
               const isRealized = idx < realizedSegments;
               return (
-                <span
+                <motion.span
                   key={idx}
-                  className={`h-3.5 rounded-sm transition-colors ${
+                  initial={{ scaleY: 0.3, opacity: 0.35 }}
+                  animate={{ scaleY: 1, opacity: 1 }}
+                  transition={{ delay: idx * 0.014, duration: 0.2 }}
+                  className={`h-3.5 rounded-sm origin-bottom transition-colors ${
                     isEmpty
                       ? 'bg-white/10'
                       : isRealized
@@ -132,6 +136,12 @@ export const SalesAndMarginCards: React.FC<Props> = ({
               Net {formatInr(salesSummary.netCashSurplusPaise)}
             </span>
           </div>
+          {typeof salesSummary.netTaxPaise === 'number' && salesSummary.netTaxPaise > 0 && (
+            <div className="pt-1.5 border-t border-white/10 flex items-center justify-between text-[10px] font-bold text-[#00E5FF] tabular-nums">
+              <span>GST Tax Collected (Output)</span>
+              <span>{formatInr(salesSummary.netTaxPaise)}</span>
+            </div>
+          )}
         </div>
 
         {/* 7-Day Glowing Spark-Capsules */}
@@ -142,7 +152,7 @@ export const SalesAndMarginCards: React.FC<Props> = ({
               <span>Realized vs Total</span>
             </div>
             <div className="grid grid-cols-7 gap-1.5 items-end pt-1">
-              {dailyTrend.slice(-7).map((day) => {
+              {dailyTrend.slice(-7).map((day, dayIdx) => {
                 const heightPct = Math.max(
                   14,
                   Math.round((day.grossSalesPaise / maxTrendPaise) * 100),
@@ -154,15 +164,22 @@ export const SalesAndMarginCards: React.FC<Props> = ({
                 return (
                   <div key={day.dateIst} className="flex flex-col items-center gap-1">
                     <div className="w-full h-16 rounded-full bg-[#E8EEF7] p-0.5 flex items-end justify-center overflow-hidden">
-                      <div
+                      <motion.div
+                        initial={{ scaleY: 0 }}
+                        animate={{ scaleY: 1 }}
+                        transition={{
+                          delay: dayIdx * 0.045,
+                          duration: 0.34,
+                          ease: [0.22, 1, 0.36, 1],
+                        }}
                         style={{ height: `${heightPct}%` }}
-                        className="w-full rounded-full bg-[#F59E0B]/40 flex items-end overflow-hidden"
+                        className="w-full origin-bottom rounded-full bg-[#F59E0B]/40 flex items-end overflow-hidden"
                       >
                         <div
                           style={{ height: `${realizedRatio}%` }}
                           className="w-full rounded-full bg-gradient-to-t from-[#047857] to-[#00F5A0]"
                         />
-                      </div>
+                      </motion.div>
                     </div>
                     <span className="font-mono text-[9px] font-bold text-[#5C6B80]">
                       {day.shortLabel}

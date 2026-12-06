@@ -51,10 +51,10 @@ export const UndoCountdownBar: React.FC<Props> = ({
           <span>Sudharo</span>
         </button>
       </div>
-      <div className="h-[2px] w-full bg-white/10">
+      <div className="h-[2.5px] w-full bg-white/10 overflow-hidden">
         <div
-          className="h-full bg-gradient-to-r from-[#F43F5E] to-[#FF9900] transition-all duration-200"
-          style={{ width: `${pct}%` }}
+          className="h-full w-full origin-left bg-gradient-to-r from-[#F43F5E] to-[#FF9900] transition-transform duration-200 ease-linear will-change-transform"
+          style={{ transform: `scaleX(${pct / 100})` }}
         />
       </div>
     </div>

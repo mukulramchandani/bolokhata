@@ -213,9 +213,31 @@
   animation: pulseWave 1.2s ease-in-out infinite;
 }
 
+@keyframes shimmerSweep {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+
+.skeleton-shimmer {
+  background: linear-gradient(90deg, rgba(232, 238, 247, 0.75) 25%, rgba(255, 255, 255, 0.95) 50%, rgba(232, 238, 247, 0.75) 75%);
+  background-size: 200% 100%;
+  animation: shimmerSweep 1.6s ease-in-out infinite;
+}
+
+@keyframes arScanSweep {
+  0%, 100% { top: 8%; opacity: 0.75; }
+  50% { top: 88%; opacity: 1; }
+}
+
+.animate-ar-scan {
+  animation: arScanSweep 2.6s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-orb-idle,
-  .wave-bar {
+  .wave-bar,
+  .skeleton-shimmer,
+  .animate-ar-scan {
     animation: none !important;
   }
 }

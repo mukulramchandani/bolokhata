@@ -75,6 +75,7 @@ export const GallaAndReportsScreen: React.FC = () => {
   const [expCategory, setExpCategory] = useState<ExpenseCategory>('TEA_SNACKS');
   const [expDesc, setExpDesc] = useState('');
   const [expAmountInr, setExpAmountInr] = useState('');
+  const [expPaymentMode, setExpPaymentMode] = useState<'UPI' | 'CASH'>('CASH');
 
   const [briefingPlaying, setBriefingPlaying] = useState(false);
   const [briefingLoading, setBriefingLoading] = useState(false);
@@ -235,7 +236,7 @@ export const GallaAndReportsScreen: React.FC = () => {
       category: expCategory,
       description: desc,
       amountPaise: amt,
-      paymentMode: 'CASH',
+      paymentMode: expPaymentMode,
       businessDateIst: effectiveDate,
       status: 'COMMITTED',
       undoExpiresAtMs: Date.now() + 10_000,
@@ -257,7 +258,7 @@ export const GallaAndReportsScreen: React.FC = () => {
         category: expCategory,
         description: desc,
         amountPaise: amt,
-        paymentMode: 'CASH',
+        paymentMode: expPaymentMode,
         businessDateIst: effectiveDate,
       }),
     })
@@ -306,7 +307,7 @@ export const GallaAndReportsScreen: React.FC = () => {
 
   return (
     <div className="space-y-3.5 pb-6">
-      {/* Top Segmented Glass Pill Switcher */}
+      {/* Top Segmented Glass Pill Switcher with Sliding Core */}
       <div
         className={`frosted-alabaster rounded-full p-1 grid gap-1 ${
           showSpareStockTab ? 'grid-cols-3' : 'grid-cols-2'
@@ -315,36 +316,54 @@ export const GallaAndReportsScreen: React.FC = () => {
         <button
           type="button"
           onClick={() => appStore.setState({ gallaSubTab: 'GALLA' })}
-          className={`py-2.5 rounded-full text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
-            activeSubTab === 'GALLA'
-              ? 'bg-[#080C14] text-[#00F5A0] shadow-md'
-              : 'text-[#475569]'
+          className={`relative py-2.5 rounded-full text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+            activeSubTab === 'GALLA' ? 'text-[#00F5A0]' : 'text-[#475569]'
           }`}
         >
-          <Wallet className="w-3.5 h-3.5" /> Evening Galla
+          {activeSubTab === 'GALLA' && (
+            <motion.span
+              layoutId="galla-subtab-pill"
+              transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+              className="absolute inset-0 rounded-full bg-[#080C14] shadow-md"
+            />
+          )}
+          <Wallet className="w-3.5 h-3.5 relative z-10" />
+          <span className="relative z-10">Evening Galla</span>
         </button>
         <button
           type="button"
           onClick={() => appStore.setState({ gallaSubTab: 'INSIGHTS' })}
-          className={`py-2.5 rounded-full text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
-            activeSubTab === 'INSIGHTS'
-              ? 'bg-[#080C14] text-[#00E5FF] shadow-md'
-              : 'text-[#475569]'
+          className={`relative py-2.5 rounded-full text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+            activeSubTab === 'INSIGHTS' ? 'text-[#00E5FF]' : 'text-[#475569]'
           }`}
         >
-          <BarChart3 className="w-3.5 h-3.5" /> AI Insights
+          {activeSubTab === 'INSIGHTS' && (
+            <motion.span
+              layoutId="galla-subtab-pill"
+              transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+              className="absolute inset-0 rounded-full bg-[#080C14] shadow-md"
+            />
+          )}
+          <BarChart3 className="w-3.5 h-3.5 relative z-10" />
+          <span className="relative z-10">AI Insights</span>
         </button>
         {showSpareStockTab && (
           <button
             type="button"
             onClick={() => appStore.setState({ gallaSubTab: 'STOCK' })}
-            className={`py-2.5 rounded-full text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
-              activeSubTab === 'STOCK'
-                ? 'bg-[#080C14] text-[#00F5A0] shadow-md'
-                : 'text-[#475569]'
+            className={`relative py-2.5 rounded-full text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+              activeSubTab === 'STOCK' ? 'text-[#00F5A0]' : 'text-[#475569]'
             }`}
           >
-            <Package className="w-3.5 h-3.5" /> Spare Stock
+            {activeSubTab === 'STOCK' && (
+              <motion.span
+                layoutId="galla-subtab-pill"
+                transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                className="absolute inset-0 rounded-full bg-[#080C14] shadow-md"
+              />
+            )}
+            <Package className="w-3.5 h-3.5 relative z-10" />
+            <span className="relative z-10">Spare Stock</span>
           </button>
         )}
       </div>
@@ -673,6 +692,36 @@ export const GallaAndReportsScreen: React.FC = () => {
                 required
                 className="w-full px-3.5 py-2.5 rounded-2xl border border-[#DCE4F0] bg-white text-sm font-medium text-[#0F172A]"
               />
+              <div className="flex flex-wrap gap-1.5">
+                {[50, 100, 200, 500].map((amt) => (
+                  <button
+                    key={amt}
+                    type="button"
+                    onClick={() => setExpAmountInr(String(amt))}
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-bold border ${
+                      expAmountInr === String(amt)
+                        ? 'bg-[#080C14] text-[#00F5A0] border-[#080C14]'
+                        : 'bg-white text-[#475569] border-[#DCE4F0]'
+                    }`}
+                  >
+                    ₹{amt}
+                  </button>
+                ))}
+                {(['CASH', 'UPI'] as const).map((pm) => (
+                  <button
+                    key={pm}
+                    type="button"
+                    onClick={() => setExpPaymentMode(pm)}
+                    className={`ml-auto px-2.5 py-1 rounded-full text-[11px] font-bold border ${
+                      expPaymentMode === pm
+                        ? 'bg-[#047857] text-white border-[#047857]'
+                        : 'bg-white text-[#475569] border-[#DCE4F0]'
+                    }`}
+                  >
+                    {pm}
+                  </button>
+                ))}
+              </div>
               <input
                 value={expAmountInr}
                 onChange={(e) => setExpAmountInr(e.target.value)}

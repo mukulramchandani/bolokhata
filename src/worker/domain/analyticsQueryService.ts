@@ -316,6 +316,7 @@ export async function getStoreAnalyticsOverview(params: {
   const rowByDate = new Map(rows.map((r) => [r.business_date_ist, r]));
 
   let grossSalesPaise = 0;
+  let netTaxPaise = 0;
   let billCount = 0;
   let cashInPaise = 0;
   let upiInPaise = 0;
@@ -336,6 +337,7 @@ export async function getStoreAnalyticsOverview(params: {
 
   for (const r of rows) {
     grossSalesPaise += r.gross_sales_paise;
+    netTaxPaise += r.net_tax_paise;
     billCount += r.sale_bills_count;
     cashInPaise += r.cash_sales_paise;
     upiInPaise += r.upi_sales_paise;
@@ -437,6 +439,7 @@ export async function getStoreAnalyticsOverview(params: {
       udhaarRecoveredPaise,
       expensesPaise,
       netCashSurplusPaise,
+      netTaxPaise,
     },
     marginSummary: {
       verifiedGrossProfitPaise,
@@ -797,7 +800,7 @@ export async function getPartiesAgingAnalytics(params: {
   const [partiesRes, unpaidTxRes, periodCustRes] = await Promise.all([
     params.db
       .prepare(
-        `SELECT id, full_label, phone_e164, preferred_locale, receivable_paise, next_due_date_ist, last_activity_at_ms
+        `SELECT id, full_label, phone_e164, preferred_locale, receivable_paise, payable_paise, next_due_date_ist, last_activity_at_ms
          FROM parties
          WHERE shop_id = ?1 AND is_archived = 0`
       )
@@ -808,6 +811,7 @@ export async function getPartiesAgingAnalytics(params: {
         phone_e164: string | null;
         preferred_locale: ShopProfileDto['preferredLocale'] | null;
         receivable_paise: number;
+        payable_paise: number;
         next_due_date_ist: string | null;
         last_activity_at_ms: number;
       }>(),
@@ -941,6 +945,16 @@ export async function getPartiesAgingAnalytics(params: {
     })
     .filter((v): v is NonNullable<typeof v> => v !== null);
 
+  const payableSuppliers = (partiesRes.results ?? [])
+    .filter((p) => p.payable_paise > 0)
+    .sort((a, b) => b.payable_paise - a.payable_paise)
+    .map((p) => ({
+      partyId: p.id,
+      fullLabel: p.full_label,
+      phoneE164: p.phone_e164,
+      payablePaise: p.payable_paise,
+    }));
+
   return {
     agingBuckets: {
       fresh0To7DaysPaise,
@@ -950,5 +964,10 @@ export async function getPartiesAgingAnalytics(params: {
     },
     oldestOverdueParties: overdueParties.slice(0, 10),
     topCustomersBySales,
+    payableSummary: {
+      totalPayablePaise: payableSuppliers.reduce((s, p) => s + p.payablePaise, 0),
+      suppliersCount: payableSuppliers.length,
+      suppliers: payableSuppliers.slice(0, 10),
+    },
   };
 }

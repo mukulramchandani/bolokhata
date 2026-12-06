@@ -2,10 +2,11 @@
 // Screen 6: Unified Udhaar Khata & Duplicate-Safe Smart Party Bento Cards
 import React, { useState } from 'react';
 import {
+  Check,
   MessageCircle,
-  Mic,
   Plus,
   Search,
+  Send,
   Sparkles,
   Tag,
   UserCheck,
@@ -15,7 +16,8 @@ import {
 import type { PartySummaryDto } from '@shared/contracts';
 import { formatInr } from '@shared/currency';
 import { generateUlid } from '@shared/ulid';
-import { getCurrentIstDate, formatIstDateDisplay } from '@shared/istDate';
+import { formatIstDateDisplay, getCurrentIstDate, toIstDateString } from '@shared/istDate';
+import { BoloKhataMicEmblem } from '../layout/BoloKhataLogo';
 import { buildUpiUri, buildWhatsAppUdhaarReminder } from '@shared/whatsappTemplates';
 import { usePlatform } from '../../adapters/PlatformProvider';
 import { apiFetchJson, appStore, fetchAndHydrateBootstrap, useAppState } from '../../state/appStore';
@@ -40,7 +42,7 @@ export const KhataListScreen: React.FC<Props> = ({ onSelectParty }) => {
   const [partyType, setPartyType] = useState<'CUSTOMER' | 'SUPPLIER'>('CUSTOMER');
 
   const todayIst = getCurrentIstDate();
-  const totalPayablePaise = parties.reduce((sum, p) => sum + p.payablePaise, 0);
+  const totalPayablePaise = parties.reduce((sum, p) => sum + (p.payablePaise ?? 0), 0);
   const dueTodayCount = parties.filter(
     (p) => p.receivablePaise > 0 && Boolean(p.nextDueDateIst && p.nextDueDateIst <= todayIst)
   ).length;
@@ -66,6 +68,21 @@ export const KhataListScreen: React.FC<Props> = ({ onSelectParty }) => {
       ? parties.find((p) => p.phoneE164 === `+91${cleanNewDigits}`) ?? null
       : null;
 
+  const markPartyReminded = (partyId: string) => {
+    const nowMs = Date.now();
+    appStore.setState((prev) => ({
+      ...prev,
+      parties: prev.parties.map((item) =>
+        item.id === partyId ? { ...item, lastReminderSentAtMs: nowMs } : item,
+      ),
+    }));
+    void apiFetchJson(`/api/parties/${encodeURIComponent(partyId)}/mark-reminded`, {
+      method: 'POST',
+    }).catch(() => {
+      // Non-critical cooldown timestamp sync
+    });
+  };
+
   const handleQuickRemind = (e: React.MouseEvent, party: PartySummaryDto) => {
     e.stopPropagation();
     if (!shop) return;
@@ -90,8 +107,24 @@ export const KhataListScreen: React.FC<Props> = ({ onSelectParty }) => {
       dueDateIst: party.nextDueDateIst,
       upiUri,
     });
+    markPartyReminded(party.id);
     void shareBridge.openWhatsApp(party.phoneE164, msg);
   };
+
+  const sprintCandidates = parties
+    .filter(
+      (p) =>
+        p.receivablePaise > 0 &&
+        Boolean(p.phoneE164) &&
+        !(p.lastReminderSentAtMs && toIstDateString(p.lastReminderSentAtMs) === todayIst),
+    )
+    .sort((a, b) => {
+      const aDue = a.nextDueDateIst && a.nextDueDateIst <= todayIst ? 1 : 0;
+      const bDue = b.nextDueDateIst && b.nextDueDateIst <= todayIst ? 1 : 0;
+      return bDue - aDue || b.receivablePaise - a.receivablePaise;
+    });
+  const sprintTotalPaise = sprintCandidates.reduce((s, p) => s + p.receivablePaise, 0);
+  const sprintTarget = sprintCandidates[0] ?? null;
 
   const handleCreateParty = (e: React.FormEvent) => {
     e.preventDefault();
@@ -177,6 +210,40 @@ export const KhataListScreen: React.FC<Props> = ({ onSelectParty }) => {
         </article>
       </section>
 
+      {/* Morning Vasooli Sprint Deck (Cooldown-Aware 1-by-1 Collection) */}
+      {sprintTarget && (
+        <section className="obsidian-glass rounded-[24px] p-3.5 border border-[#00F5A0]/45 text-[#F8FAFC] shadow-lg">
+          <div className="flex items-center justify-between gap-2.5">
+            <div className="min-w-0 flex-1">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-[#00F5A0] flex items-center gap-1 truncate">
+                <Sparkles className="w-3 h-3 shrink-0" />
+                <span>
+                  Morning Vasooli ({sprintCandidates.length} • {formatInr(sprintTotalPaise)})
+                </span>
+              </div>
+              <p className="text-xs text-[#E2E8F0] mt-0.5 truncate">
+                Next:{' '}
+                <strong className="text-white">
+                  {sprintTarget.displayName || sprintTarget.fullLabel}
+                </strong>{' '}
+                •{' '}
+                <span className="font-display font-bold text-[#FF9900] tabular-inr">
+                  {formatInr(sprintTarget.receivablePaise)}
+                </span>
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={(e) => handleQuickRemind(e, sprintTarget)}
+              className="px-3.5 py-2 rounded-full bg-gradient-to-r from-[#00F5A0] to-[#059669] text-[#080C14] font-bold text-xs flex items-center gap-1.5 shrink-0 shadow-md active:scale-95 transition-transform cursor-pointer"
+            >
+              <Send className="w-3.5 h-3.5" />
+              <span>Send &amp; Next</span>
+            </button>
+          </div>
+        </section>
+      )}
+
       {/* Glowing Voice Command Search Bar + Add Button */}
       <div className="flex items-center gap-2">
         <div className="flex-1 obsidian-glass rounded-full px-3 py-2 flex items-center gap-2 border border-[#00E5FF]">
@@ -184,9 +251,9 @@ export const KhataListScreen: React.FC<Props> = ({ onSelectParty }) => {
             type="button"
             onClick={() => void triggerTapVoice()}
             aria-label="Speak Khata query"
-            className="text-[#00E5FF] shrink-0 cursor-pointer"
+            className="w-6 h-6 rounded-full liquid-orb-emerald flex items-center justify-center shrink-0 cursor-pointer"
           >
-            <Mic className="w-4 h-4" />
+            <BoloKhataMicEmblem size={16} rupeeColor="#00A870" />
           </button>
           <input
             type="text"
@@ -286,6 +353,9 @@ export const KhataListScreen: React.FC<Props> = ({ onSelectParty }) => {
           {filtered.map((p) => {
             const isDueToday =
               p.receivablePaise > 0 && Boolean(p.nextDueDateIst && p.nextDueDateIst <= todayIst);
+            const remindedToday = Boolean(
+              p.lastReminderSentAtMs && toIstDateString(p.lastReminderSentAtMs) === todayIst,
+            );
             return (
               <article
                 key={p.id}
@@ -300,12 +370,17 @@ export const KhataListScreen: React.FC<Props> = ({ onSelectParty }) => {
                 <div className="flex flex-col gap-1.5 min-w-0">
                   <div className="flex items-center gap-1.5 flex-wrap">
                     <h2 className="font-display text-[17px] font-bold text-[#0F172A] truncate">
-                      {p.displayName}
+                      {p.displayName || p.fullLabel}
                     </h2>
                     {p.disambiguatorTag && (
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#E8EEF7] border border-[#DCE4F0] text-[11px] font-bold text-[#0F172A]">
                         <Tag className="w-2.5 h-2.5 text-[#047857]" />
                         <span>{p.disambiguatorTag}</span>
+                      </span>
+                    )}
+                    {remindedToday && (
+                      <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-[#D1FAE5] text-[#064E3B] text-[10px] font-bold">
+                        <Check className="w-2.5 h-2.5" /> Sent Today
                       </span>
                     )}
                   </div>

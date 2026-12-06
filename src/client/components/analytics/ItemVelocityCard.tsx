@@ -1,10 +1,10 @@
 // src/client/components/analytics/ItemVelocityCard.tsx
 import React from 'react';
+import { motion } from 'framer-motion';
 import {
   Flame,
   Hourglass,
   IndianRupee,
-  Loader2,
   Package,
   ShoppingBag,
   TrendingUp,
@@ -94,9 +94,16 @@ export const ItemVelocityCard: React.FC<Props> = ({
       </div>
 
       {loading ? (
-        <div className="py-8 flex flex-col items-center justify-center gap-2 text-xs text-[#5C6B80]">
-          <Loader2 className="w-6 h-6 text-[#047857] animate-spin" />
-          <span>Item velocity compute ho rahi hai...</span>
+        <div className="space-y-2.5 py-2" aria-label="Loading item velocity">
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="rounded-2xl bg-white/80 border border-[#DCE4F0] p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="h-4 w-32 rounded-full skeleton-shimmer" />
+                <div className="h-4 w-16 rounded-full skeleton-shimmer" />
+              </div>
+              <div className="h-1.5 w-full rounded-full skeleton-shimmer" />
+            </div>
+          ))}
         </div>
       ) : safeItems.length === 0 ? (
         <div className="py-6 text-center space-y-1.5 bg-white/70 rounded-2xl border border-[#DCE4F0]">
@@ -168,9 +175,12 @@ export const ItemVelocityCard: React.FC<Props> = ({
 
                 {/* Horizontal Thrust Bar */}
                 <div className="h-1.5 rounded-full bg-[#E8EEF7] overflow-hidden">
-                  <div
+                  <motion.div
+                    initial={{ scaleX: 0 }}
+                    animate={{ scaleX: 1 }}
+                    transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
                     style={{ width: `${thrustPct}%` }}
-                    className={`h-full rounded-full ${
+                    className={`h-full origin-left rounded-full ${
                       lens === 'SLOW_DEAD'
                         ? 'bg-[#F59E0B]'
                         : lowCover

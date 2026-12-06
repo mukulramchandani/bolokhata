@@ -4,7 +4,6 @@ import React from 'react';
 import { Drawer } from 'vaul';
 import {
   Calculator,
-  Mic,
   Package,
   Plus,
   QrCode,
@@ -18,6 +17,7 @@ import { formatInr } from '@shared/currency';
 import { buildUpiUri } from '@shared/whatsappTemplates';
 import { appStore, useAppState } from '../../state/appStore';
 import { useVoiceCapture } from '../../hooks/useVoiceCapture';
+import { BoloKhataMicEmblem } from './BoloKhataLogo';
 
 interface Props {
   open: boolean;
@@ -117,7 +117,9 @@ export const MoreMenuDrawer: React.FC<Props> = ({
               <span className="text-[13px] font-medium text-[#E2E8F0] truncate">
                 Speak: &ldquo;Galla dikhao&rdquo; or &ldquo;Parchi scan karo&rdquo;
               </span>
-              <Mic className="w-4 h-4 text-[#00E5FF] shrink-0" />
+              <span className="w-7 h-7 rounded-full liquid-orb-emerald flex items-center justify-center shrink-0">
+                <BoloKhataMicEmblem size={19} rupeeColor="#00A870" />
+              </span>
             </button>
 
             {/* 2x3 Spatial Bento Launch Grid */}

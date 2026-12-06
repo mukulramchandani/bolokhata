@@ -1,13 +1,13 @@
 // src/client/components/analytics/StoreAnalyticsView.tsx
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { motion } from 'framer-motion';
 import {
   Activity,
   FileSpreadsheet,
-  Loader2,
-  Mic,
   ShoppingBag,
   Sparkles,
 } from 'lucide-react';
+import { BoloKhataMicEmblem } from '../layout/BoloKhataLogo';
 import type {
   AnalyticsRange,
   CaExportPackDto,
@@ -287,17 +287,20 @@ export const StoreAnalyticsView: React.FC = () => {
       <button
         type="button"
         onClick={() => void triggerTapVoice()}
-        className="w-full obsidian-glass rounded-full px-4 py-3 text-white shadow-lg flex items-center justify-between gap-3 active:scale-[0.98] transition-transform"
+        className="w-full obsidian-glass rounded-full px-4 py-3 text-white shadow-lg flex items-center justify-between gap-3 active:scale-[0.98] transition-transform cursor-pointer"
       >
         <div className="flex items-center gap-2.5 min-w-0">
           <span
             className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${
               orbState.phase === 'LISTENING'
                 ? 'liquid-orb-solar animate-pulse'
-                : 'bg-gradient-to-br from-[#00E5FF] to-[#6366F1]'
+                : 'liquid-orb-emerald border border-white/25'
             }`}
           >
-            <Mic className="w-4 h-4 text-[#080C14]" />
+            <BoloKhataMicEmblem
+              size={25}
+              rupeeColor={orbState.phase === 'LISTENING' ? '#DD2476' : '#00A870'}
+            />
           </span>
           <div className="min-w-0 text-left">
             <div className="text-[10px] font-bold uppercase tracking-wider text-[#00E5FF] flex items-center gap-1">
@@ -313,7 +316,7 @@ export const StoreAnalyticsView: React.FC = () => {
         </span>
       </button>
 
-      {/* 4 Horizon Selector Pills */}
+      {/* 4 Horizon Selector Pills with Smooth Sliding Obsidian Core */}
       <div className="frosted-alabaster rounded-3xl p-2 space-y-2">
         <div className="grid grid-cols-4 gap-1.5">
           {RANGE_OPTIONS.map((opt) => {
@@ -323,13 +326,18 @@ export const StoreAnalyticsView: React.FC = () => {
                 key={opt.id}
                 type="button"
                 onClick={() => appStore.setState({ analyticsRange: opt.id })}
-                className={`min-h-[38px] rounded-full text-xs font-bold transition-all ${
-                  active
-                    ? 'bg-[#080C14] text-[#00F5A0] shadow-sm'
-                    : 'text-[#475569] hover:text-[#0F172A]'
+                className={`relative min-h-[38px] rounded-full text-xs font-bold transition-colors cursor-pointer ${
+                  active ? 'text-[#00F5A0]' : 'text-[#475569] hover:text-[#0F172A]'
                 }`}
               >
-                {opt.label}
+                {active && (
+                  <motion.span
+                    layoutId="analytics-horizon-pill"
+                    transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                    className="absolute inset-0 rounded-full bg-[#080C14] shadow-sm"
+                  />
+                )}
+                <span className="relative z-10">{opt.label}</span>
               </button>
             );
           })}
@@ -345,12 +353,32 @@ export const StoreAnalyticsView: React.FC = () => {
         )}
       </div>
 
-      {/* Main Analytics Cards */}
+      {/* Main Analytics Cards or Sonic Bento Skeleton */}
       {loadingOverview && !overview ? (
-        <div className="frosted-alabaster rounded-3xl p-10 flex flex-col items-center gap-2 text-center">
-          <Loader2 className="w-7 h-7 text-[#047857] animate-spin" />
-          <div className="text-xs font-semibold text-[#5C6B80]">
-            Dukaan ka hisaab-kitaab load ho raha hai...
+        <div className="space-y-3.5" aria-label="Loading store insights">
+          <div className="frosted-alabaster rounded-[28px] p-4 space-y-3">
+            <div className="flex justify-between items-start">
+              <div className="space-y-2">
+                <div className="h-3 w-28 rounded-full skeleton-shimmer" />
+                <div className="h-8 w-36 rounded-full skeleton-shimmer" />
+              </div>
+              <div className="h-6 w-16 rounded-full skeleton-shimmer" />
+            </div>
+            <div className="h-20 rounded-2xl bg-[#080C14]/90 p-3 flex items-center gap-1.5">
+              {Array.from({ length: 12 }).map((_, i) => (
+                <span key={i} className="flex-1 h-3.5 rounded-sm bg-white/10 animate-pulse" />
+              ))}
+            </div>
+            <div className="grid grid-cols-7 gap-1.5 pt-1">
+              {Array.from({ length: 7 }).map((_, i) => (
+                <div key={i} className="h-16 rounded-full skeleton-shimmer" />
+              ))}
+            </div>
+          </div>
+          <div className="frosted-alabaster rounded-3xl p-4 space-y-2.5">
+            <div className="h-4 w-40 rounded-full skeleton-shimmer" />
+            <div className="h-6 w-28 rounded-full skeleton-shimmer" />
+            <div className="h-2 w-full rounded-full skeleton-shimmer" />
           </div>
         </div>
       ) : !overview && overviewError ? (
