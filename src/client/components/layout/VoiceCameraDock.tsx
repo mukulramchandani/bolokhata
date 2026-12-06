@@ -384,25 +384,45 @@ export const VoiceCameraDock: React.FC<Props> = ({
 
           {/* 3. Center Protruding Bolo Rupee-Mic Logo Button */}
           <div className="flex justify-center">
-            <button
-              type="button"
-              onPointerDown={(e) => void handleMicPointerDown(e)}
-              onPointerUp={() => void handleMicPointerUp()}
-              onPointerCancel={() => void handleMicPointerUp()}
-              aria-label="Bolo Voice Button"
-              className={`-mt-6 relative w-14 h-14 rounded-full text-white flex items-center justify-center ring-4 ring-[#F2F5FA] transition-transform active:scale-95 select-none touch-none cursor-pointer ${
-                orbState.phase === 'LISTENING'
-                  ? 'liquid-orb-solar'
-                  : 'liquid-orb-emerald animate-orb-idle'
-              }`}
-            >
-              <BoloKhataMicEmblem size={32} rupeeColor="#047857" />
-              {processingCount > 0 && orbState.phase !== 'LISTENING' && (
-                <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#080C14] text-[#00F5A0] text-[10px] font-extrabold flex items-center justify-center border border-[#00F5A0]">
-                  {processingCount}
-                </span>
+            <div className="relative -mt-6 flex items-center justify-center">
+              {/* Ambient Glow & Listening Ripple Aura */}
+              <span
+                aria-hidden="true"
+                className={`pointer-events-none absolute -inset-1 rounded-full blur-md transition-opacity ${
+                  orbState.phase === 'LISTENING'
+                    ? 'bg-[#FF512F]/50 opacity-100 animate-pulse'
+                    : 'bg-[#00F5A0]/25 opacity-90'
+                }`}
+              />
+              {orbState.phase === 'LISTENING' && (
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -inset-2 rounded-full border-2 border-[#FF512F]/65 animate-ping"
+                />
               )}
-            </button>
+              <button
+                type="button"
+                onPointerDown={(e) => void handleMicPointerDown(e)}
+                onPointerUp={() => void handleMicPointerUp()}
+                onPointerCancel={() => void handleMicPointerUp()}
+                aria-label="Bolo Voice Button"
+                className={`relative w-[60px] h-[60px] rounded-full text-white flex items-center justify-center ring-[4px] ring-[#080C14] border border-white/30 transition-transform duration-150 active:scale-95 select-none touch-none cursor-pointer ${
+                  orbState.phase === 'LISTENING'
+                    ? 'liquid-orb-solar'
+                    : 'liquid-orb-emerald animate-orb-idle'
+                }`}
+              >
+                <BoloKhataMicEmblem
+                  size={42}
+                  rupeeColor={orbState.phase === 'LISTENING' ? '#DD2476' : '#00A870'}
+                />
+                {processingCount > 0 && orbState.phase !== 'LISTENING' && (
+                  <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#080C14] text-[#00F5A0] text-[10px] font-extrabold flex items-center justify-center border border-[#00F5A0]">
+                    {processingCount}
+                  </span>
+                )}
+              </button>
+            </div>
           </div>
 
           {/* 4. Khata */}

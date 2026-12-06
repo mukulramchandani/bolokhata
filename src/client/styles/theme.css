@@ -144,13 +144,23 @@
 }
 
 .liquid-orb-emerald {
-  background: radial-gradient(circle at 32% 28%, #00F5A0 0%, #00D9F5 45%, #059669 100%);
-  box-shadow: 0 10px 30px rgba(0, 245, 160, 0.42), inset 0 2px 6px rgba(255, 255, 255, 0.65);
+  background:
+    radial-gradient(circle at 32% 24%, rgba(255, 255, 255, 0.28) 0%, rgba(255, 255, 255, 0) 62%),
+    linear-gradient(135deg, #00F5A0 0%, #00D488 52%, #009966 100%);
+  box-shadow:
+    0 10px 28px -4px rgba(0, 212, 136, 0.52),
+    0 4px 12px rgba(8, 12, 20, 0.36),
+    inset 0 1.5px 3px rgba(255, 255, 255, 0.55);
 }
 
 .liquid-orb-solar {
-  background: radial-gradient(circle at 32% 28%, #FF9900 0%, #FF512F 50%, #DD2476 100%);
-  box-shadow: 0 0 42px rgba(255, 81, 47, 0.62), inset 0 2px 6px rgba(255, 255, 255, 0.6);
+  background:
+    radial-gradient(circle at 32% 24%, rgba(255, 255, 255, 0.26) 0%, rgba(255, 255, 255, 0) 60%),
+    linear-gradient(135deg, #FF9900 0%, #FF512F 50%, #DD2476 100%);
+  box-shadow:
+    0 0 38px rgba(255, 81, 47, 0.65),
+    0 4px 12px rgba(8, 12, 20, 0.4),
+    inset 0 1.5px 3px rgba(255, 255, 255, 0.55);
 }
 
 /* Ambient Canvas Meshes (14% Aura) */

@@ -460,8 +460,8 @@ export const HomeStreamScreen: React.FC<Props> = ({ onOpenManualEntry, onOpenCam
                 className="obsidian-glass rounded-[22px] p-3 border border-[#00E5FF] text-[#F8FAFC] flex items-center justify-between gap-3"
               >
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-10 h-10 rounded-full liquid-orb-emerald flex items-center justify-center shrink-0 animate-pulse">
-                    <BoloKhataMicEmblem size={22} rupeeColor="#047857" />
+                  <div className="w-10 h-10 rounded-full liquid-orb-emerald border border-white/25 flex items-center justify-center shrink-0 animate-pulse">
+                    <BoloKhataMicEmblem size={28} rupeeColor="#00A870" />
                   </div>
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5 font-bold text-xs text-[#F8FAFC]">
