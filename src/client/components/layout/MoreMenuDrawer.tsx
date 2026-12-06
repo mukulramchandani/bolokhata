@@ -81,7 +81,7 @@ export const MoreMenuDrawer: React.FC<Props> = ({
       <Drawer.Portal>
         <Drawer.Overlay className="fixed inset-0 z-40 bg-[#080C14]/55 backdrop-blur-[2px]" />
         <Drawer.Content className="no-print fixed bottom-0 left-0 right-0 z-50 max-w-md mx-auto obsidian-glass rounded-t-[28px] border-t border-[#00E5FF] text-[#F8FAFC] shadow-2xl outline-none">
-          <div className="px-4 pt-3 pb-[max(env(safe-area-inset-bottom),20px)] space-y-3.5 max-h-[88vh] overflow-y-auto">
+          <div className="px-4 pt-3 pb-[max(env(safe-area-inset-bottom,0px),20px)] space-y-3.5 max-h-[calc(100dvh-env(safe-area-inset-top,0px)-16px)] overflow-y-auto">
             {/* Drag Handle */}
             <div className="w-10 h-1 rounded-full bg-[#94A3B8]/50 mx-auto" />
 

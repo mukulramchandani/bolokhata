@@ -375,10 +375,10 @@ export const KhataListScreen: React.FC<Props> = ({ onSelectParty }) => {
 
       {/* Add Party Bottom Sheet */}
       {showAdd && (
-        <div className="fixed inset-0 z-50 bg-[#080C14]/70 backdrop-blur-xs flex items-end justify-center">
+        <div className="fixed inset-0 z-50 bg-[#080C14]/70 backdrop-blur-xs flex items-end justify-center pt-[calc(env(safe-area-inset-top,0px)+12px)]">
           <form
             onSubmit={handleCreateParty}
-            className="w-full max-w-md frosted-alabaster rounded-t-[28px] border-t border-[#DCE4F0] p-4 pb-[max(env(safe-area-inset-bottom),20px)] space-y-3 shadow-2xl"
+            className="w-full max-w-md frosted-alabaster rounded-t-[28px] border-t border-[#DCE4F0] p-4 pb-[max(env(safe-area-inset-bottom,0px),20px)] max-h-[calc(100dvh-env(safe-area-inset-top,0px)-16px)] overflow-y-auto space-y-3 shadow-2xl"
           >
             <div className="w-10 h-1 rounded-full bg-[#CBD5E1] mx-auto" />
             <div className="flex items-center justify-between">

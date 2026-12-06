@@ -825,11 +825,12 @@ describe('BoloKhata V1.0 End-to-End Edge Worker + D1 + R2 Integration', () => {
     ).toBe(15_000);
   });
 
-  it('emits Cash/UPI/Udhaar chips + draftPreview on missing payment mode and never speaks stale question after clarify commit', async () => {
+  it('auto-commits missing payment mode directly as UPI with 10s quick-switch instead of blocking modal', async () => {
     const g = await apiJson<{ shopId: string }>('/api/auth/guest', {
       method: 'POST',
       body: { turnstileToken: 'dev-pass-clarify', preferredLocale: 'hi-IN' },
     });
+    const cookie = extractSessionCookie(g.res);
     const shopId = g.json.data.shopId;
     const todayIst = getCurrentIstDate();
 
@@ -944,38 +945,35 @@ describe('BoloKhata V1.0 End-to-End Edge Worker + D1 + R2 Integration', () => {
       audioMimeType: 'audio/webm',
     });
 
-    expect(turnRes.response.gateOutcome).toBe('CLARIFICATION_ASKED');
-    expect(turnRes.response.clarificationChips?.map((c) => c.patchPayload.value)).toEqual([
-      'CASH',
+    expect(turnRes.response.gateOutcome).toBe('COMMITTED');
+    expect(turnRes.response.committedTransaction?.upiPaidPaise).toBe(30_000);
+    expect(turnRes.response.committedTransaction?.cashPaidPaise).toBe(0);
+    expect(turnRes.response.quickSwitch?.options.map((o) => o.patchValue)).toEqual([
       'UPI',
+      'CASH',
       'UDHAAR',
     ]);
-    expect(turnRes.response.clarificationDraftPreview).toMatchObject({
-      partyName: 'Raju',
-      totalAmountPaise: 30_000,
-      txType: 'SALE_BILL',
-    });
+    expect(
+      turnRes.response.quickSwitch?.options.find((o) => o.patchValue === 'UPI')?.isSelected
+    ).toBe(true);
+    expect(turnRes.response.tts.spokenText).toContain('UPI');
+    expect(turnRes.response.tts.spokenText).not.toContain('?');
+    expect(turnRes.response.tts.spokenText.toLowerCase()).not.toContain('karna hai');
 
-    const committed = await orch.resolveClarificationChip({
-      auth: {
-        sessionId: generateUlid(),
-        sessionState: 'GUEST_ACTIVE',
-        clientIpHash: 'hash',
-        userAgentShort: 'vitest',
-        shop: shopProfile,
-      },
-      pendingTurnId: turnRes.response.voiceTurnId,
-      idempotencyKey: generateUlid(),
-      chosenField: 'payment_mode',
-      value: 'UPI',
-      businessDateIst: todayIst,
-      deferTts: true,
-    });
-
-    expect(committed.gateOutcome).toBe('COMMITTED');
-    expect(committed.committedTransaction?.upiPaidPaise).toBe(30_000);
-    expect(committed.tts.spokenText).toContain('UPI');
-    expect(committed.tts.spokenText).not.toContain('?');
-    expect(committed.tts.spokenText.toLowerCase()).not.toContain('karna hai');
+    // Quick-switch pill tap (UPI -> CASH within 10s window) patches transaction cleanly
+    const txId = turnRes.response.committedTransaction!.id;
+    const switched = await apiJson<{ id: string; cashPaidPaise: number; upiPaidPaise: number }>(
+      `/api/transactions/${encodeURIComponent(txId)}`,
+      {
+        method: 'PATCH',
+        cookie,
+        body: {
+          paymentLegs: [{ paymentMode: 'CASH', amountPaise: 30_000 }],
+        },
+      }
+    );
+    expect(switched.status).toBe(200);
+    expect(switched.json.data.cashPaidPaise).toBe(30_000);
+    expect(switched.json.data.upiPaidPaise).toBe(0);
   });
 });

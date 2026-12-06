@@ -70,7 +70,7 @@ export const QuickCostModal: React.FC<Props> = ({ target, onClose, onSaved }) =>
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-[#080C14]/75 backdrop-blur-md flex items-end justify-center p-2 sm:p-4"
+      className="fixed inset-0 z-50 bg-[#080C14]/75 backdrop-blur-md flex items-end justify-center p-2 pt-[calc(env(safe-area-inset-top,0px)+12px)] pb-[max(env(safe-area-inset-bottom,0px),12px)] sm:p-4"
       onClick={(e) => e.target === e.currentTarget && onClose()}
     >
       <motion.form

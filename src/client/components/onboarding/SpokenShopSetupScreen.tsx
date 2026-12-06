@@ -279,8 +279,8 @@ export const SpokenShopSetupScreen: React.FC<Props> = ({ shop }) => {
     : ['Voice Billing', 'Walk & Talk Stock', 'Udhaar Khata'];
 
   return (
-    <div className="min-h-screen bg-[#F2F5FA] text-[#0F172A]">
-      <div className="max-w-md mx-auto min-h-screen ambient-mesh-cyan flex flex-col justify-between px-4 py-4 gap-3.5">
+    <div className="min-h-[100dvh] w-full overflow-x-clip bg-[#F2F5FA] text-[#0F172A]">
+      <div className="max-w-md w-full mx-auto min-h-[100dvh] overflow-x-clip ambient-mesh-cyan flex flex-col justify-between px-4 pt-[calc(env(safe-area-inset-top,0px)+14px)] pb-[max(env(safe-area-inset-bottom,0px),16px)] pl-[max(env(safe-area-inset-left,0px),16px)] pr-[max(env(safe-area-inset-right,0px),16px)] gap-3.5">
         {/* Top Obsidian AI Voice Capsule */}
         <header
           onClick={handlePlayWelcomeVoice}
@@ -529,7 +529,7 @@ export const SpokenShopSetupScreen: React.FC<Props> = ({ shop }) => {
                 animate={{ y: 0 }}
                 exit={{ y: '100%' }}
                 transition={{ duration: 0.28, ease: [0.2, 0, 0, 1] }}
-                className="w-full max-w-md obsidian-glass rounded-t-[28px] border-t border-[#00E5FF]/50 p-5 text-[#F8FAFC] space-y-3"
+                className="w-full max-w-md obsidian-glass rounded-t-[28px] border-t border-[#00E5FF]/50 p-5 pb-[max(env(safe-area-inset-bottom,0px),20px)] max-h-[calc(100dvh-env(safe-area-inset-top,0px)-16px)] overflow-y-auto text-[#F8FAFC] space-y-3"
               >
                 <div className="flex items-center justify-between">
                   <span className="font-display text-lg font-bold">Dukaan Details</span>

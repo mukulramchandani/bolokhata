@@ -400,7 +400,7 @@ export const InventoryScreen: React.FC = () => {
       {/* Obsidian Merge Duplicate SKUs Modal */}
       {showMerge && (
         <div
-          className="fixed inset-0 z-50 bg-[#080C14]/75 backdrop-blur-md flex items-end justify-center p-2 sm:p-4"
+          className="fixed inset-0 z-50 bg-[#080C14]/75 backdrop-blur-md flex items-end justify-center p-2 pt-[calc(env(safe-area-inset-top,0px)+12px)] pb-[max(env(safe-area-inset-bottom,0px),12px)] sm:p-4"
           onClick={(e) => e.target === e.currentTarget && setShowMerge(false)}
         >
           <form

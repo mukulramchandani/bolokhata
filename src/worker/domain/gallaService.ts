@@ -483,6 +483,53 @@ export async function undoExpense(params: {
   };
 }
 
+export async function patchExpense(params: {
+  db: D1Database;
+  shopId: string;
+  expenseId: string;
+  paymentMode: 'CASH' | 'UPI';
+}): Promise<ExpenseDto> {
+  const nowMs = Date.now();
+  const row = await params.db
+    .prepare(
+      `SELECT id, category, description, amount_paise, payment_mode, business_date_ist, status, undo_expires_at_ms, created_at_ms
+       FROM expenses WHERE shop_id = ?1 AND id = ?2 LIMIT 1`
+    )
+    .bind(params.shopId, params.expenseId)
+    .first<{
+      id: string;
+      category: ExpenseDto['category'];
+      description: string;
+      amount_paise: number;
+      payment_mode: 'CASH' | 'UPI';
+      business_date_ist: string;
+      status: 'COMMITTED' | 'UNDONE';
+      undo_expires_at_ms: number;
+      created_at_ms: number;
+    }>();
+
+  if (!row || row.status !== 'COMMITTED') {
+    throw new Error('ENTITY_NOT_FOUND');
+  }
+
+  await params.db
+    .prepare(`UPDATE expenses SET payment_mode = ?1, updated_at_ms = ?2 WHERE shop_id = ?3 AND id = ?4`)
+    .bind(params.paymentMode, nowMs, params.shopId, row.id)
+    .run();
+
+  return {
+    id: row.id,
+    category: row.category,
+    description: row.description,
+    amountPaise: row.amount_paise,
+    paymentMode: params.paymentMode,
+    businessDateIst: row.business_date_ist,
+    status: row.status,
+    undoExpiresAtMs: row.undo_expires_at_ms,
+    createdAtMs: row.created_at_ms,
+  };
+}
+
 export async function buildCaExportPack(params: {
   db: D1Database;
   shop: ShopProfileDto;

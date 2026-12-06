@@ -90,12 +90,21 @@
   --shadow-dock: 0 18px 40px -12px rgba(8, 12, 20, 0.36);
 }
 
+:root {
+  --sat: env(safe-area-inset-top, 0px);
+  --sab: env(safe-area-inset-bottom, 0px);
+  --sal: env(safe-area-inset-left, 0px);
+  --sar: env(safe-area-inset-right, 0px);
+}
+
 @layer base {
   html, body {
     background-color: var(--color-canvas);
     color: var(--color-ink-primary);
     font-family: var(--font-sans);
     line-height: 1.45;
+    min-height: 100dvh;
+    overflow-x: clip;
     -webkit-tap-highlight-color: transparent;
     overscroll-behavior-y: contain;
     -webkit-font-smoothing: antialiased;

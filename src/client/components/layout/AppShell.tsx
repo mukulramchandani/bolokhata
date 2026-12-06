@@ -90,15 +90,17 @@ export const AppShell: React.FC<Props> = ({ children }) => {
   const showTopIsland = !isSettingsScreen && !isInsightsActive;
 
   return (
-    <div className="min-h-screen bg-[#E8EEF7]/60 text-[#0F172A]">
+    <div className="min-h-[100dvh] w-full overflow-x-clip bg-[#E8EEF7]/60 text-[#0F172A]">
       <div
-        className={`max-w-md mx-auto min-h-screen ${ambientClass} flex flex-col relative ${
-          isSettingsScreen ? 'pb-6' : 'pb-28'
+        className={`max-w-md w-full mx-auto min-h-[100dvh] overflow-x-clip ${ambientClass} flex flex-col relative ${
+          isSettingsScreen
+            ? 'pb-[calc(env(safe-area-inset-bottom,0px)+1.5rem)]'
+            : 'pb-[calc(env(safe-area-inset-bottom,0px)+7.5rem)]'
         }`}
       >
-        {/* Shared Morphing Top Dynamic Shop Island */}
-        {showTopIsland && (
-          <header className="no-print sticky top-2 z-20 px-3 pt-2.5">
+        {/* Shared Morphing Top Dynamic Shop Island OR Safe-Area Status Bar Shield */}
+        {showTopIsland ? (
+          <header className="no-print sticky top-0 z-20 px-3 pl-[max(env(safe-area-inset-left,0px),12px)] pr-[max(env(safe-area-inset-right,0px),12px)] pt-[calc(env(safe-area-inset-top,0px)+10px)] pb-1.5 bg-gradient-to-b from-[#F2F5FA] via-[#F2F5FA]/95 to-transparent backdrop-blur-[8px]">
             <div className="obsidian-glass rounded-full px-3 py-1.5 flex items-center justify-between gap-2 border border-[#CBD5E1]/25">
               <button
                 type="button"
@@ -142,6 +144,11 @@ export const AppShell: React.FC<Props> = ({ children }) => {
               )}
             </div>
           </header>
+        ) : (
+          <div
+            aria-hidden="true"
+            className="no-print sticky top-0 z-20 w-full h-[calc(env(safe-area-inset-top,0px)+8px)] bg-[#F2F5FA]/92 backdrop-blur-md pointer-events-none shrink-0"
+          />
         )}
 
         {/* iOS Safari Outbound Queue Warning */}

@@ -2,6 +2,7 @@
 import { Hono } from 'hono';
 import {
   CreateExpenseReqSchema,
+  PatchExpenseReqSchema,
   ReconcileGallaReqSchema,
   UndoReqSchema,
 } from '@shared/contracts';
@@ -15,6 +16,7 @@ import {
   computeLiveGallaSummary,
   createExpense,
   listExpenses,
+  patchExpense,
   reconcileGalla,
   resolveEffectiveGallaDate,
   undoExpense,
@@ -68,6 +70,26 @@ expenseRoutes.post('/:id/undo', async (c) => {
     requestId: c.get('requestId'),
     serverTimeMs: Date.now(),
     data: undone,
+  });
+});
+
+expenseRoutes.patch('/:id', async (c) => {
+  const auth = c.get('auth')!;
+  const id = c.req.param('id');
+  const body = PatchExpenseReqSchema.parse(await c.req.json());
+
+  const updated = await patchExpense({
+    db: c.env.DB,
+    shopId: auth.shop.id,
+    expenseId: id,
+    paymentMode: body.paymentMode,
+  });
+
+  return c.json({
+    ok: true,
+    requestId: c.get('requestId'),
+    serverTimeMs: Date.now(),
+    data: updated,
   });
 });
 

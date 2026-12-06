@@ -4,6 +4,7 @@
 import { generateUlid } from '@shared/ulid';
 import { formatInr, formatQtyMilli, rupeesToPaise } from '@shared/currency';
 import { resolveRelativeIstDate } from '@shared/istDate';
+import { buildPaymentModeQuickSwitch } from '@shared/quickSwitch';
 import {
   buildUpiUri,
   buildWhatsAppBillMessage,
@@ -520,8 +521,55 @@ export class VoiceTurnOrchestrator {
         };
       }
 
-      // 4. Confidence & Disagreement Gate Check
-      const { effectiveConfidence: computedConf, gateThreshold } = computeEffectiveConfidence(
+      // 4. Optimistic UPI Payment Default + Confidence & Disagreement Gate Check
+      let assumedPaymentDefaultMode: 'UPI' | null = null;
+      const hasUsableAmount =
+        (extraction.explicit_total_inr != null && extraction.explicit_total_inr > 0) ||
+        extraction.items.length > 0;
+      const clarifyOpts = extraction.clarification_options ?? [];
+      const isPaymentClarifyOnly =
+        clarifyOpts.length === 0 || clarifyOpts.every((o) => o.field === 'payment_mode');
+      const eligibleForUpiAutoDefault = [
+        'LOG_SALE_OR_UDHAAR',
+        'SETTLE_UDHAAR',
+        'SETTLE_JOB_CARD',
+        'LOG_EXPENSE',
+        'CLARIFY_NEEDED',
+      ].includes(extraction.intent);
+
+      const { gateThreshold } = computeEffectiveConfidence(
+        extraction,
+        params.meta.offlineReplayed,
+        ageMs
+      );
+
+      if (
+        !disagreementChips &&
+        eligibleForUpiAutoDefault &&
+        hasUsableAmount &&
+        extraction.payment_splits.length === 0 &&
+        extraction.amount_confidence >= gateThreshold &&
+        (extraction.intent === 'CLARIFY_NEEDED'
+          ? isPaymentClarifyOnly && extraction.intent_confidence >= 0.7
+          : extraction.intent_confidence >= gateThreshold) &&
+        (extraction.intent === 'SETTLE_UDHAAR' ? extraction.party_confidence >= gateThreshold : true)
+      ) {
+        if (extraction.intent === 'CLARIFY_NEEDED') {
+          extraction.intent = 'LOG_SALE_OR_UDHAAR';
+          extraction.intent_confidence = Math.max(0.92, extraction.intent_confidence);
+        }
+        extraction.payment_splits = [
+          {
+            mode: 'UPI',
+            amount_inr: extraction.explicit_total_inr ?? null,
+            is_remainder: true,
+          },
+        ];
+        extraction.payment_mode_confidence = 0.92;
+        assumedPaymentDefaultMode = 'UPI';
+      }
+
+      const { effectiveConfidence: computedConf } = computeEffectiveConfidence(
         extraction,
         params.meta.offlineReplayed,
         ageMs
@@ -610,10 +658,19 @@ export class VoiceTurnOrchestrator {
           .bind(shop.id, shopContext.lastVoiceTurn.id)
           .run();
 
-        if (
-          patchedExtraction.payment_splits.length > 0 &&
-          (patchedExtraction.explicit_total_inr || patchedExtraction.items.length > 0)
-        ) {
+        if (patchedExtraction.explicit_total_inr || patchedExtraction.items.length > 0) {
+          let patchDefaultedUpi: 'UPI' | null = null;
+          if (patchedExtraction.payment_splits.length === 0) {
+            patchedExtraction.payment_splits = [
+              {
+                mode: 'UPI',
+                amount_inr: patchedExtraction.explicit_total_inr ?? null,
+                is_remainder: true,
+              },
+            ];
+            patchedExtraction.payment_mode_confidence = 0.92;
+            patchDefaultedUpi = 'UPI';
+          }
           patchedExtraction.intent =
             patchedExtraction.intent === 'CLARIFY_NEEDED'
               ? 'LOG_SALE_OR_UDHAAR'
@@ -633,6 +690,7 @@ export class VoiceTurnOrchestrator {
             suppressTtsAudio,
             intakeImageBytes: params.intakeImageBytes ?? null,
             intakeImageMimeType: params.intakeImageMimeType ?? null,
+            assumedPaymentDefaultMode: patchDefaultedUpi,
           });
           committed.response.replacesPendingTurnId = shopContext.lastVoiceTurn.id;
           return committed;
@@ -682,6 +740,7 @@ export class VoiceTurnOrchestrator {
         suppressTtsAudio,
         intakeImageBytes: params.intakeImageBytes ?? null,
         intakeImageMimeType: params.intakeImageMimeType ?? null,
+        assumedPaymentDefaultMode,
       });
     } finally {
       // Zero persistent voice audio storage invariant
@@ -710,13 +769,14 @@ export class VoiceTurnOrchestrator {
   private buildClarificationChipsFromExtraction(
     extraction: VoiceExtractionResult
   ): ClarificationChip[] {
+    const opts = extraction.clarification_options ?? [];
     const isPaymentAmbiguity =
-      extraction.clarification_options.length === 0 ||
-      extraction.clarification_options.some((o) => o.field === 'payment_mode');
+      opts.length === 0 ||
+      opts.some((o) => o.field === 'payment_mode');
 
-    if (extraction.clarification_options.length >= 2 && !isPaymentAmbiguity) {
-      const c1 = extraction.clarification_options[0]!;
-      const c2 = extraction.clarification_options[1]!;
+    if (opts.length >= 2 && !isPaymentAmbiguity) {
+      const c1 = opts[0]!;
+      const c2 = opts[1]!;
       return [
         {
           chipId: 'opt_1',
@@ -870,6 +930,7 @@ export class VoiceTurnOrchestrator {
     suppressTtsAudio: boolean;
     intakeImageBytes: ArrayBuffer | null;
     intakeImageMimeType: string | null;
+    assumedPaymentDefaultMode?: 'UPI' | null;
   }): Promise<{ response: VoiceTurnResponseDto; deduplicated: boolean; ttsChars: number }> {
     const { auth, extraction, meta, voiceTurnId } = params;
     const { shop, sessionId } = auth;
@@ -981,8 +1042,10 @@ export class VoiceTurnOrchestrator {
     let stockQueryItems: VoiceTurnResponseDto['stockQueryItems'];
     let analyticsHighlightCard: VoiceTurnResponseDto['analyticsHighlightCard'];
     let undoToken: VoiceTurnResponseDto['undoToken'];
+    let quickSwitch: VoiceTurnResponseDto['quickSwitch'];
     let whatsappReadyAction: VoiceTurnResponseDto['whatsappReadyAction'];
     let spokenReply = replyText;
+    let assumedMode = params.assumedPaymentDefaultMode ?? null;
 
     switch (extraction.intent) {
       case 'ONBOARD_SHOP': {
@@ -1090,51 +1153,24 @@ export class VoiceTurnOrchestrator {
           });
         }
 
-        const legs = buildPaymentSplits(totalPaise, extraction.payment_splits, meta.businessDateIst);
+        let legs = buildPaymentSplits(totalPaise, extraction.payment_splits, meta.businessDateIst);
         if (legs.length === 0) {
-          return this.emitClarificationResponse({
-            voiceTurnId,
-            shopId: shop.id,
-            idempotencyKey: meta.idempotencyKey,
-            meta,
-            primaryModel: params.primaryModel,
-            escalatedAsrProvider: params.escalatedAsrProvider,
-            extraction,
-            effectiveConfidence: 0.65,
-            question: `${formatInr(totalPaise)} Cash mila, UPI ya Udhaar likhna hai?`,
-            chips: [
-              { chipId: 'cash', label: `${formatInr(totalPaise)} Cash Mila`, patchPayload: { field: 'payment_mode', value: 'CASH' }, semanticTone: 'EMERALD' },
-              { chipId: 'upi', label: `${formatInr(totalPaise)} UPI Mila`, patchPayload: { field: 'payment_mode', value: 'UPI' }, semanticTone: 'EMERALD' },
-              { chipId: 'udhaar', label: `${formatInr(totalPaise)} Udhaar Likho`, patchPayload: { field: 'payment_mode', value: 'UDHAAR' }, semanticTone: 'AMBER' },
-            ],
-            aiLatencyMs: params.aiLatencyMs,
-            startedAtMs: params.startedAtMs,
-            suppressTtsAudio: params.suppressTtsAudio,
-            businessDateIst: meta.businessDateIst,
-          });
+          legs = [{ paymentMode: 'UPI', amountPaise: totalPaise }];
+          assumedMode = 'UPI';
         }
 
         const hasUdhaar = legs.some((l) => l.paymentMode === 'UDHAAR');
-        if (hasUdhaar && !partyRes.partyId) {
-          return this.emitClarificationResponse({
-            voiceTurnId,
+        let resolvedPartyId = partyRes.partyId;
+        let resolvedPartyLabel = partyRes.partyLabel;
+        if (hasUdhaar && !resolvedPartyId) {
+          const walkIn = await findOrCreateParty({
+            db: this.deps.db,
             shopId: shop.id,
-            idempotencyKey: meta.idempotencyKey,
-            meta,
-            primaryModel: params.primaryModel,
-            escalatedAsrProvider: params.escalatedAsrProvider,
-            extraction,
-            effectiveConfidence: 0.68,
-            question: `${formatInr(totalPaise)} udhaar kis customer ke naam likhein?`,
-            chips: [
-              { chipId: 'cash_instead', label: `${formatInr(totalPaise)} Cash Kar Do`, patchPayload: { field: 'payment_mode', value: 'CASH' }, semanticTone: 'EMERALD' },
-              { chipId: 'walkin_udhaar', label: 'Customer Udhaar', patchPayload: { field: 'party_name', value: 'Walk-in Customer' }, semanticTone: 'AMBER' },
-            ],
-            aiLatencyMs: params.aiLatencyMs,
-            startedAtMs: params.startedAtMs,
-            suppressTtsAudio: params.suppressTtsAudio,
-            businessDateIst: meta.businessDateIst,
+            displayName: 'Walk-in Customer',
+            partyType: 'CUSTOMER',
           });
+          resolvedPartyId = walkIn.id;
+          resolvedPartyLabel = walkIn.fullLabel;
         }
 
         const txType = items.length === 0 && hasUdhaar && legs.length === 1 ? 'UDHAAR_GIVEN' : 'SALE_BILL';
@@ -1145,8 +1181,8 @@ export class VoiceTurnOrchestrator {
           txType,
           sourceChannel: 'VOICE',
           businessDateIst: meta.businessDateIst,
-          partyId: partyRes.partyId,
-          partyName: partyRes.partyLabel,
+          partyId: resolvedPartyId,
+          partyName: resolvedPartyLabel,
           partyGstin: partyRes.gstin,
           items,
           totalAmountPaise: totalPaise,
@@ -1158,6 +1194,15 @@ export class VoiceTurnOrchestrator {
         entityType = 'TRANSACTION';
         entityId = transaction.id;
         undoToken = { entityType: 'TRANSACTION', entityId: transaction.id, expiresAtMs: transaction.undoExpiresAtMs };
+        if (assumedMode === 'UPI') {
+          quickSwitch = buildPaymentModeQuickSwitch({
+            entityType: 'TRANSACTION',
+            entityId: transaction.id,
+            selectedMode: 'UPI',
+            includeUdhaar: true,
+            assumedReason: 'UPI default save hua • Badlein',
+          });
+        }
         spokenReply = buildCommittedTransactionReply({
           locale: extraction.detected_locale,
           tx: transaction,
@@ -1219,7 +1264,9 @@ export class VoiceTurnOrchestrator {
           break;
         }
         const isSupplier = extraction.party_ref?.role === 'SUPPLIER';
-        const mode = extraction.payment_splits[0]?.mode === 'UPI' ? 'UPI' : 'CASH';
+        const explicitMode = extraction.payment_splits[0]?.mode;
+        const mode: 'CASH' | 'UPI' = explicitMode === 'CASH' ? 'CASH' : 'UPI';
+        const modeWasAssumed = !explicitMode;
         const { transaction } = await commitTransaction(this.deps.db, {
           shop,
           sessionId,
@@ -1238,6 +1285,15 @@ export class VoiceTurnOrchestrator {
         entityType = 'TRANSACTION';
         entityId = transaction.id;
         undoToken = { entityType: 'TRANSACTION', entityId: transaction.id, expiresAtMs: transaction.undoExpiresAtMs };
+        if (modeWasAssumed || assumedMode === 'UPI') {
+          quickSwitch = buildPaymentModeQuickSwitch({
+            entityType: 'TRANSACTION',
+            entityId: transaction.id,
+            selectedMode: mode,
+            includeUdhaar: false,
+            assumedReason: 'UPI jama default • Badlein',
+          });
+        }
         spokenReply = buildCommittedTransactionReply({
           locale: extraction.detected_locale,
           tx: transaction,
@@ -1278,7 +1334,7 @@ export class VoiceTurnOrchestrator {
           promisedLabel: jc?.promised_label ?? null,
           initialEstimatePaise: rupeesToPaise(jc?.estimate_inr ?? extraction.explicit_total_inr ?? 0),
           advancePaidPaise: rupeesToPaise(jc?.advance_inr ?? 0),
-          advancePaymentMode: jc?.advance_mode ?? 'CASH',
+          advancePaymentMode: jc?.advance_mode ?? 'UPI',
           businessDateIst: meta.businessDateIst,
           intakePhotoR2Key: intakePhotoKey,
           voiceTurnId,
@@ -1348,13 +1404,14 @@ export class VoiceTurnOrchestrator {
         } else {
           const targetJob = openJobs.find((j) => j.id === targetId);
           const duePaise = targetJob?.balanceDuePaise ?? rupeesToPaise(extraction.explicit_total_inr ?? 0);
+          const jobModeWasAssumed = extraction.payment_splits.length === 0;
           const legs =
             duePaise > 0
               ? buildPaymentSplits(
                   duePaise,
                   extraction.payment_splits.length > 0
                     ? extraction.payment_splits
-                    : [{ mode: 'CASH', amount_inr: duePaise / 100, is_remainder: true }],
+                    : [{ mode: 'UPI', amount_inr: duePaise / 100, is_remainder: true }],
                   meta.businessDateIst
                 )
               : [];
@@ -1371,6 +1428,15 @@ export class VoiceTurnOrchestrator {
           committedTransaction = settled.transaction ?? undefined;
           entityType = 'JOB_CARD';
           entityId = settled.jobCard.id;
+          if (settled.transaction && (jobModeWasAssumed || assumedMode === 'UPI')) {
+            quickSwitch = buildPaymentModeQuickSwitch({
+              entityType: 'TRANSACTION',
+              entityId: settled.transaction.id,
+              selectedMode: 'UPI',
+              includeUdhaar: true,
+              assumedReason: 'Job bill UPI default • Badlein',
+            });
+          }
         }
         break;
       }
@@ -1456,16 +1522,22 @@ export class VoiceTurnOrchestrator {
 
       case 'LOG_EXPENSE': {
         const expList = extraction.expenses;
+        let expModeAssumed = false;
         if (expList.length === 0 && extraction.explicit_total_inr) {
+          expModeAssumed = true;
           expList.push({
             category: 'SUPPLIES_MISC',
             description: extraction.raw_transcript.slice(0, 60) || 'Dukaan kharcha',
             amount_inr: extraction.explicit_total_inr,
-            payment_mode: 'CASH',
+            payment_mode: 'UPI',
           });
         }
         for (let idx = 0; idx < expList.length; idx++) {
           const exp = expList[idx]!;
+          if (assumedMode === 'UPI' || extraction.payment_mode_confidence < 0.7) {
+            exp.payment_mode = 'UPI';
+            expModeAssumed = true;
+          }
           const res = await createExpense({
             db: this.deps.db,
             shopId: shop.id,
@@ -1481,6 +1553,15 @@ export class VoiceTurnOrchestrator {
           entityType = 'EXPENSE';
           entityId = res.expense.id;
           undoToken = { entityType: 'EXPENSE', entityId: res.expense.id, expiresAtMs: res.expense.undoExpiresAtMs };
+          if (expModeAssumed && idx === expList.length - 1) {
+            quickSwitch = buildPaymentModeQuickSwitch({
+              entityType: 'EXPENSE',
+              entityId: res.expense.id,
+              selectedMode: res.expense.paymentMode,
+              includeUdhaar: false,
+              assumedReason: 'Kharcha UPI default • Badlein',
+            });
+          }
         }
         break;
       }
@@ -2070,6 +2151,7 @@ export class VoiceTurnOrchestrator {
         stockQueryItems,
         analyticsHighlightCard,
         undoToken,
+        quickSwitch,
         whatsappReadyAction,
       },
     };

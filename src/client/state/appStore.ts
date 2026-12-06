@@ -14,14 +14,17 @@ import type {
   GallaSummaryDto,
   InventoryItemDto,
   JobCardDto,
+  OptimisticQuickSwitchOption,
   PartySummaryDto,
   ShopProfileDto,
+  SnapAnalyzeResponseDto,
   StockStagingDto,
   TransactionCardDto,
   UsageQuotaDto,
   VoiceTurnResponseDto,
 } from '@shared/contracts';
 import { getCurrentIstDate } from '@shared/istDate';
+import { formatInr } from '@shared/currency';
 import type { OutboundQueueRecord } from '../adapters/storage/dexieSchema';
 import { toastNotifier } from './toastNotifier';
 
@@ -75,6 +78,15 @@ export interface EntityUndoWindow {
   totalMs: number;
 }
 
+export interface EntityQuickSwitchWindow {
+  entityType: 'TRANSACTION' | 'EXPENSE' | 'STOCK_STAGING' | 'JOB_CARD';
+  entityId: string;
+  assumedReason: string;
+  expiresAtMs: number;
+  totalMs: number;
+  options: OptimisticQuickSwitchOption[];
+}
+
 export interface CrystallizedTurnSummary {
   voiceTurnId: string;
   transcript: string;
@@ -114,6 +126,7 @@ export interface AppState {
   activeQrModalUri: { upiUri: string; amountPaise: number; label: string } | null;
   optimisticVoiceTurns: OptimisticVoiceTurn[];
   undoWindowsByEntityId: Record<string, EntityUndoWindow>;
+  quickSwitchWindowsByEntityId: Record<string, EntityQuickSwitchWindow>;
   liveActivities: LiveActivityItem[];
   latestAnalyticsHighlight: NonNullable<VoiceTurnResponseDto['analyticsHighlightCard']> | null;
   latestAnalyticsHighlightTranscript: string | null;
@@ -149,6 +162,7 @@ const initialState: AppState = {
   activeQrModalUri: null,
   optimisticVoiceTurns: [],
   undoWindowsByEntityId: {},
+  quickSwitchWindowsByEntityId: {},
   liveActivities: [],
   latestAnalyticsHighlight: null,
   latestAnalyticsHighlightTranscript: null,
@@ -448,6 +462,16 @@ export const appStore = {
       }
     }
 
+    const nextQuickSwitch = { ...state.quickSwitchWindowsByEntityId };
+    if (out.quickSwitch) {
+      const qsExpires = Math.min(nowMs + 10_000, Math.max(nowMs + 8_000, out.quickSwitch.expiresAtMs));
+      nextQuickSwitch[out.quickSwitch.entityId] = {
+        ...out.quickSwitch,
+        expiresAtMs: qsExpires,
+        totalMs: 10_000,
+      };
+    }
+
     let nextCrystallized = state.lastCrystallizedTurn;
     if (out.committedTransaction && out.committedTransaction.status === 'COMMITTED') {
       const ctx = out.committedTransaction;
@@ -493,6 +517,7 @@ export const appStore = {
       totalReceivablePaise: nextRec,
       firstBillSavedOnce: nextFirstSaved,
       undoWindowsByEntityId: nextUndoWindows,
+      quickSwitchWindowsByEntityId: nextQuickSwitch,
       liveActivities: nextActivities,
       latestAnalyticsHighlight: out.analyticsHighlightCard ?? state.latestAnalyticsHighlight,
       latestAnalyticsHighlightTranscript: out.analyticsHighlightCard
@@ -535,20 +560,206 @@ export const appStore = {
     emit();
   },
   pruneExpiredUndoWindows(nowMs: number = Date.now()): void {
-    const entries = Object.entries(state.undoWindowsByEntityId);
-    if (entries.length === 0) return;
+    const undoEntries = Object.entries(state.undoWindowsByEntityId);
+    const switchEntries = Object.entries(state.quickSwitchWindowsByEntityId);
+    if (undoEntries.length === 0 && switchEntries.length === 0) return;
+
     let changed = false;
-    const next: Record<string, EntityUndoWindow> = {};
-    for (const [id, win] of entries) {
+    const nextUndo: Record<string, EntityUndoWindow> = {};
+    for (const [id, win] of undoEntries) {
       if (win.expiresAtMs > nowMs) {
-        next[id] = win;
+        nextUndo[id] = win;
+      } else {
+        changed = true;
+      }
+    }
+    const nextSwitch: Record<string, EntityQuickSwitchWindow> = {};
+    for (const [id, win] of switchEntries) {
+      if (win.expiresAtMs > nowMs) {
+        nextSwitch[id] = win;
       } else {
         changed = true;
       }
     }
     if (!changed) return;
-    state = { ...state, undoWindowsByEntityId: next };
+    state = {
+      ...state,
+      undoWindowsByEntityId: nextUndo,
+      quickSwitchWindowsByEntityId: nextSwitch,
+    };
     emit();
+  },
+  applySnapAutoCommitted(snap: SnapAnalyzeResponseDto, nowMs: number = Date.now()): void {
+    const tx = snap.committedTransaction;
+    if (!snap.autoCommitted || !tx) return;
+    appStore.optimisticUpsertTransaction(tx);
+
+    const nextUndo = { ...state.undoWindowsByEntityId };
+    if (snap.undoToken) {
+      const expiresAtMs = Math.min(nowMs + 10_000, snap.undoToken.expiresAtMs + 4_500);
+      if (expiresAtMs > nowMs) {
+        nextUndo[tx.id] = {
+          entityType: 'TRANSACTION',
+          entityId: tx.id,
+          label: tx.partyName || 'Parchi Bill',
+          expiresAtMs,
+          totalMs: 10_000,
+        };
+      }
+    }
+    const nextQuickSwitch = { ...state.quickSwitchWindowsByEntityId };
+    if (snap.quickSwitch) {
+      nextQuickSwitch[snap.quickSwitch.entityId] = {
+        ...snap.quickSwitch,
+        expiresAtMs: nowMs + 10_000,
+        totalMs: 10_000,
+      };
+    }
+
+    const modeParts: string[] = [];
+    if (tx.cashPaidPaise > 0) modeParts.push('CASH');
+    if (tx.upiPaidPaise > 0) modeParts.push('UPI');
+    if (tx.udhaarBalancePaise > 0) modeParts.push('UDHAAR');
+
+    state = {
+      ...state,
+      undoWindowsByEntityId: nextUndo,
+      quickSwitchWindowsByEntityId: nextQuickSwitch,
+      lastCrystallizedTurn: {
+        voiceTurnId: snap.snapDraftId,
+        transcript: snap.voiceContextTranscript || 'AR Parchi Scan',
+        partyLabel: tx.partyName,
+        items: snap.items.slice(0, 4).map((it) => ({
+          label: `${it.normalizedName} ${it.qtyMilli / 1000}${it.unitLabel}`,
+          amountPaise: it.computedLineTotalPaise,
+        })),
+        totalAmountPaise: tx.totalAmountPaise,
+        modeLabel: modeParts.join(' + ') || 'SAVED',
+        tone: tx.udhaarBalancePaise > 0 && tx.cashPaidPaise + tx.upiPaidPaise === 0 ? 'AMBER' : 'EMERALD',
+        createdAtMs: nowMs,
+      },
+    };
+    emit();
+  },
+  optimisticApplyQuickSwitchChoice(
+    entityId: string,
+    option: OptimisticQuickSwitchOption
+  ): OptimisticSnapshot | null {
+    const win = state.quickSwitchWindowsByEntityId[entityId];
+    const snap = appStore.captureOptimisticSnapshot();
+    const nowMs = Date.now();
+
+    if (option.patchKind === 'PAYMENT_MODE') {
+      const targetMode = option.patchValue as 'UPI' | 'CASH' | 'UDHAAR';
+      if (win?.entityType === 'EXPENSE' || state.todayExpenses.some((e) => e.id === entityId)) {
+        const exp = state.todayExpenses.find((e) => e.id === entityId);
+        if (!exp) return null;
+        const nextMode: 'CASH' | 'UPI' = targetMode === 'CASH' ? 'CASH' : 'UPI';
+        if (exp.paymentMode !== nextMode) {
+          let nextGalla = state.todayGalla;
+          if (nextGalla && exp.businessDateIst === nextGalla.businessDateIst) {
+            const cashDelta = nextMode === 'CASH' ? exp.amountPaise : -exp.amountPaise;
+            nextGalla = {
+              ...nextGalla,
+              cashExpensesOutPaise: Math.max(0, nextGalla.cashExpensesOutPaise + cashDelta),
+              expectedClosingCashPaise: nextGalla.expectedClosingCashPaise - cashDelta,
+            };
+          }
+          state = {
+            ...state,
+            todayExpenses: state.todayExpenses.map((e) =>
+              e.id === entityId ? { ...e, paymentMode: nextMode } : e
+            ),
+            todayGalla: nextGalla,
+          };
+        }
+      } else {
+        const tx = state.todayTransactions.find((t) => t.id === entityId);
+        if (!tx) return null;
+        const amt = tx.totalAmountPaise;
+        const updatedTx: TransactionCardDto = {
+          ...tx,
+          cashPaidPaise: targetMode === 'CASH' ? amt : 0,
+          upiPaidPaise: targetMode === 'UPI' ? amt : 0,
+          advanceAdjustedPaise: 0,
+          udhaarBalancePaise: targetMode === 'UDHAAR' ? amt : 0,
+        };
+        appStore.optimisticUpsertTransaction(updatedTx);
+      }
+    } else if (option.patchKind === 'TOTAL_AMOUNT') {
+      const nextTotalPaise = Math.max(100, Number(option.patchValue || 0));
+      const tx = state.todayTransactions.find((t) => t.id === entityId);
+      if (!tx) return null;
+      const prevTotal = tx.totalAmountPaise;
+      const updatedTx: TransactionCardDto = {
+        ...tx,
+        subtotalPaise: nextTotalPaise,
+        totalAmountPaise: nextTotalPaise,
+        cashPaidPaise: tx.cashPaidPaise > 0 ? nextTotalPaise : 0,
+        upiPaidPaise: tx.upiPaidPaise > 0 ? nextTotalPaise : 0,
+        udhaarBalancePaise: tx.udhaarBalancePaise > 0 ? nextTotalPaise : 0,
+      };
+      appStore.optimisticUpsertTransaction(updatedTx);
+
+      if (win) {
+        const nextOptions = win.options.map((opt) => {
+          if (opt.patchKind !== 'TOTAL_AMOUNT') return opt;
+          return {
+            ...opt,
+            label: opt.patchValue === String(nextTotalPaise) ? `Audit ${formatInr(prevTotal)}` : opt.label,
+            patchValue: String(prevTotal),
+            isSelected: false,
+          };
+        });
+        state = {
+          ...state,
+          quickSwitchWindowsByEntityId: {
+            ...state.quickSwitchWindowsByEntityId,
+            [entityId]: {
+              ...win,
+              assumedReason: `Updated to ${formatInr(nextTotalPaise)} • Tap swap`,
+              expiresAtMs: Math.max(win.expiresAtMs, nowMs + 8_000),
+              options: nextOptions,
+            },
+          },
+        };
+        emit();
+        return snap;
+      }
+    }
+
+    if (win) {
+      const nextOptions = win.options.map((opt) =>
+        opt.patchKind === 'PAYMENT_MODE'
+          ? { ...opt, isSelected: opt.patchValue === option.patchValue }
+          : opt
+      );
+      const nextCryst =
+        state.lastCrystallizedTurn && state.todayTransactions[0]?.id === entityId
+          ? {
+              ...state.lastCrystallizedTurn,
+              modeLabel: option.patchKind === 'PAYMENT_MODE' ? option.patchValue : state.lastCrystallizedTurn.modeLabel,
+              tone: (option.patchValue === 'UDHAAR' ? 'AMBER' : 'EMERALD') as 'EMERALD' | 'AMBER',
+            }
+          : state.lastCrystallizedTurn;
+      state = {
+        ...state,
+        lastCrystallizedTurn: nextCryst,
+        quickSwitchWindowsByEntityId: {
+          ...state.quickSwitchWindowsByEntityId,
+          [entityId]: {
+            ...win,
+            assumedReason:
+              option.patchKind === 'PAYMENT_MODE'
+                ? `${option.label} selected • Change in`
+                : win.assumedReason,
+            options: nextOptions,
+          },
+        },
+      };
+    }
+    emit();
+    return snap;
   },
   removeCommittedEntityLocally(
     entityType: 'TRANSACTION' | 'JOB_CARD' | 'EXPENSE',
@@ -557,6 +768,8 @@ export const appStore = {
     mutationSeq += 1;
     const nextUndo = { ...state.undoWindowsByEntityId };
     delete nextUndo[entityId];
+    const nextQuickSwitch = { ...state.quickSwitchWindowsByEntityId };
+    delete nextQuickSwitch[entityId];
 
     let nextGalla = state.todayGalla;
     let nextParties = state.parties;
@@ -589,6 +802,7 @@ export const appStore = {
     state = {
       ...state,
       undoWindowsByEntityId: nextUndo,
+      quickSwitchWindowsByEntityId: nextQuickSwitch,
       todayGalla: nextGalla,
       parties: nextParties,
       totalReceivablePaise: nextRec,
@@ -798,6 +1012,12 @@ export const appStore = {
         cleanedUndo[id] = win;
       }
     }
+    const cleanedSwitch: Record<string, EntityQuickSwitchWindow> = {};
+    for (const [id, win] of Object.entries(state.quickSwitchWindowsByEntityId)) {
+      if (win.expiresAtMs > nowMs && validIds.has(id)) {
+        cleanedSwitch[id] = win;
+      }
+    }
     state = {
       ...state,
       authStatus: 'AUTHENTICATED',
@@ -814,6 +1034,7 @@ export const appStore = {
       lowStockCount: data.lowStockCount,
       firstBillSavedOnce: state.firstBillSavedOnce || hasBillsOrJobs,
       undoWindowsByEntityId: cleanedUndo,
+      quickSwitchWindowsByEntityId: cleanedSwitch,
     };
     emit();
   },

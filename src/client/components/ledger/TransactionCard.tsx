@@ -1,12 +1,17 @@
 // src/client/components/ledger/TransactionCard.tsx
 import React from 'react';
 import { Image as ImageIcon, MessageCircle, Pencil, Phone, Printer, QrCode } from 'lucide-react';
-import type { ShopProfileDto, TransactionCardDto } from '@shared/contracts';
+import type {
+  OptimisticQuickSwitchOption,
+  ShopProfileDto,
+  TransactionCardDto,
+} from '@shared/contracts';
 import { formatInr } from '@shared/currency';
 import { formatIstTimeLabel } from '@shared/istDate';
 import { buildUpiUri, buildWhatsAppBillMessage } from '@shared/whatsappTemplates';
 import { usePlatform } from '../../adapters/PlatformProvider';
-import { appStore } from '../../state/appStore';
+import { appStore, type EntityQuickSwitchWindow } from '../../state/appStore';
+import { QuickSwitchStrip } from '../voice/QuickSwitchStrip';
 import { UndoCountdownBar } from '../voice/UndoCountdownBar';
 
 interface Props {
@@ -19,6 +24,9 @@ interface Props {
   undoRemainingMs?: number;
   undoTotalMs?: number;
   onUndoTx?: () => void;
+  quickSwitchWindow?: EntityQuickSwitchWindow;
+  quickSwitchRemainingMs?: number;
+  onSelectQuickSwitch?: (option: OptimisticQuickSwitchOption) => void;
 }
 
 function getInitials(label: string): string {
@@ -37,6 +45,9 @@ export const TransactionCard: React.FC<Props> = ({
   undoRemainingMs,
   undoTotalMs,
   onUndoTx,
+  quickSwitchWindow,
+  quickSwitchRemainingMs,
+  onSelectQuickSwitch,
 }) => {
   const { shareBridge, printBridge } = usePlatform();
   const hasPhone = Boolean(partyPhoneE164 && partyPhoneE164.replace(/\D/g, '').length >= 10);
@@ -275,6 +286,17 @@ export const TransactionCard: React.FC<Props> = ({
           </button>
         </div>
       </footer>
+
+      {quickSwitchWindow &&
+        typeof quickSwitchRemainingMs === 'number' &&
+        quickSwitchRemainingMs > 0 &&
+        onSelectQuickSwitch && (
+          <QuickSwitchStrip
+            quickSwitch={quickSwitchWindow}
+            remainingMs={quickSwitchRemainingMs}
+            onSelect={onSelectQuickSwitch}
+          />
+        )}
 
       {showUndo && onUndoTx && (
         <UndoCountdownBar

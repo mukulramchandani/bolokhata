@@ -190,8 +190,8 @@ export const AuthAndConsentScreen: React.FC = () => {
   }, [authMode, channel]);
 
   return (
-    <div className="min-h-screen bg-[#F2F5FA] text-[#0F172A]">
-      <div className="max-w-md mx-auto min-h-screen ambient-mesh-emerald flex flex-col justify-between px-4 py-4 gap-4">
+    <div className="min-h-[100dvh] w-full overflow-x-clip bg-[#F2F5FA] text-[#0F172A]">
+      <div className="max-w-md w-full mx-auto min-h-[100dvh] overflow-x-clip ambient-mesh-emerald flex flex-col justify-between px-4 pt-[calc(env(safe-area-inset-top,0px)+14px)] pb-[max(env(safe-area-inset-bottom,0px),16px)] pl-[max(env(safe-area-inset-left,0px),16px)] pr-[max(env(safe-area-inset-right,0px),16px)] gap-4">
         {/* Top Floating Pill Header */}
         <header className="flex items-center justify-between gap-2">
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full obsidian-glass text-[#F8FAFC] border border-white/15">

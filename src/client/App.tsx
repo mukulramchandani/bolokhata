@@ -45,7 +45,7 @@ const DynamicUpiQrModal: React.FC = () => {
   if (!activeQrModalUri) return null;
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#080C14]/70 backdrop-blur-xs flex items-end sm:items-center justify-center p-3">
+    <div className="fixed inset-0 z-50 bg-[#080C14]/70 backdrop-blur-xs flex items-end sm:items-center justify-center p-3 pt-[calc(env(safe-area-inset-top,0px)+12px)] pb-[max(env(safe-area-inset-bottom,0px),12px)]">
       <div className="frosted-alabaster rounded-[24px] p-4 max-w-sm w-full border-2 border-[#059669] space-y-3 shadow-2xl">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
@@ -176,7 +176,7 @@ const RootRouter: React.FC = () => {
 
   if (appState.authStatus === 'CHECKING') {
     return (
-      <div className="min-h-screen bg-[#F2F5FA] ambient-mesh-emerald flex flex-col items-center justify-center gap-3 px-4">
+      <div className="min-h-[100dvh] bg-[#F2F5FA] ambient-mesh-emerald flex flex-col items-center justify-center gap-3 px-4 pt-[env(safe-area-inset-top,0px)] pb-[env(safe-area-inset-bottom,0px)]">
         <BoloKhataLogo size={64} className="animate-pulse rounded-full shadow-lg" />
         <div className="font-display text-sm font-bold text-[#475569]">
           BoloKhata OS khul raha hai...
@@ -283,8 +283,12 @@ export const App: React.FC = () => (
         richColors
         closeButton
         expand={false}
-        offset={{ top: 12 }}
-        mobileOffset={{ top: 12, left: 12, right: 12 }}
+        offset={{ top: 'calc(env(safe-area-inset-top, 0px) + 12px)' }}
+        mobileOffset={{
+          top: 'calc(env(safe-area-inset-top, 0px) + 12px)',
+          left: 12,
+          right: 12,
+        }}
         toastOptions={{
           className: 'font-sans text-xs font-bold rounded-full shadow-lg',
         }}

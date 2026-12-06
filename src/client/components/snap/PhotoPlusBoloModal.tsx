@@ -17,7 +17,7 @@ import { formatIstTimeLabel, getCurrentIstDate } from '@shared/istDate';
 import { generateUlid } from '@shared/ulid';
 import { usePlatform } from '../../adapters/PlatformProvider';
 import { Earcons } from '../../adapters/media/earconsAndHaptics';
-import { apiFetchJson, appStore, useAppState } from '../../state/appStore';
+import { apiFetchJson, appStore, fetchAndHydrateBootstrap, useAppState } from '../../state/appStore';
 import { transitionSnapComposer } from '../../state/snapComposerMachine';
 import { VerifyStockInSheet } from '../inventory/VerifyStockInSheet';
 import { MathMismatchReviewSheet } from './MathMismatchReviewSheet';
@@ -33,7 +33,7 @@ const ROLE_HINTS = [
 ];
 
 export const PhotoPlusBoloModal: React.FC<Props> = ({ onClose }) => {
-  const { audioRecorder, cameraBridge, syncCoordinator } = usePlatform();
+  const { audioRecorder, cameraBridge, localStore, syncCoordinator } = usePlatform();
   const { shop, focusedPartyId } = useAppState();
 
   const [state, dispatch] = useReducer(transitionSnapComposer, { phase: 'CAMERA_ACTIVE' });
@@ -225,6 +225,20 @@ export const PhotoPlusBoloModal: React.FC<Props> = ({ onClose }) => {
         body: fd,
       });
 
+      if (res.data.autoCommitted && res.data.committedTransaction) {
+        Earcons.committed();
+        appStore.applySnapAutoCommitted(res.data);
+        appStore.showToast(
+          res.data.hasGrandTotalMismatch ? 'AMBER' : 'EMERALD',
+          res.data.tts.spokenText || 'Parchi bill save ho gaya!',
+        );
+        void fetchAndHydrateBootstrap((d) => localStore.hydrateFromBootstrap(d)).catch(() => undefined);
+        void audioRecorder.playTtsPayload(res.data.tts);
+        dispatch({ type: 'CLOSE_RESET' });
+        onClose();
+        return;
+      }
+
       if (res.data.documentRole === 'SUPPLIER_STOCK_IN' && res.data.stagingRecord) {
         Earcons.verifyStaging();
       } else if (res.data.hasGrandTotalMismatch) {
@@ -274,8 +288,8 @@ export const PhotoPlusBoloModal: React.FC<Props> = ({ onClose }) => {
   return (
     <div className="fixed inset-0 z-50 bg-[#080C14] flex justify-center">
       <div className="relative w-full max-w-md h-[100dvh] flex flex-col justify-between overflow-hidden text-white">
-        {/* Top AR Vision Status Header */}
-        <header className="relative z-20 flex items-center justify-between px-4 pt-4 pb-2 bg-gradient-to-b from-[#080C14] via-[#080C14]/85 to-transparent">
+        {/* Top AR Vision Status Header (Safe-Area Protected) */}
+        <header className="relative z-20 flex items-center justify-between px-4 pt-[calc(env(safe-area-inset-top,0px)+12px)] pb-2 bg-gradient-to-b from-[#080C14] via-[#080C14]/85 to-transparent">
           <button
             type="button"
             onClick={onClose}
@@ -405,8 +419,8 @@ export const PhotoPlusBoloModal: React.FC<Props> = ({ onClose }) => {
           />
         </div>
 
-        {/* Bottom AR Control / Fusion Deck */}
-        <div className="relative z-20 px-4 pt-2 pb-5 space-y-3 bg-gradient-to-t from-[#080C14] via-[#080C14]/95 to-transparent">
+        {/* Bottom AR Control / Fusion Deck (Safe-Area Protected) */}
+        <div className="relative z-20 px-4 pt-2 pb-[max(env(safe-area-inset-bottom,0px),20px)] space-y-3 bg-gradient-to-t from-[#080C14] via-[#080C14]/95 to-transparent">
           {/* Role Selector Pills */}
           <div className="flex items-center justify-center gap-1.5">
             {ROLE_HINTS.map((r) => (

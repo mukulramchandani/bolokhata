@@ -241,7 +241,7 @@ export const SettingsPrivacyScreen: React.FC = () => {
   return (
     <div className="space-y-4 pb-8">
       {/* Spatial Control Center Top Header */}
-      <header className="flex items-center justify-between pt-1">
+      <header className="flex items-center justify-between gap-2 pt-2">
         <button
           type="button"
           onClick={() => appStore.setState({ activeTab: 'HOME' })}
@@ -611,7 +611,7 @@ export const SettingsPrivacyScreen: React.FC = () => {
       {/* DPDP Permanent Erase Confirmation Modal */}
       {showEraseModal && (
         <div
-          className="fixed inset-0 z-50 bg-[#080C14]/80 backdrop-blur-md flex items-end sm:items-center justify-center p-3"
+          className="fixed inset-0 z-50 bg-[#080C14]/80 backdrop-blur-md flex items-end sm:items-center justify-center p-3 pt-[calc(env(safe-area-inset-top,0px)+12px)] pb-[max(env(safe-area-inset-bottom,0px),14px)]"
           onClick={(e) => e.target === e.currentTarget && setShowEraseModal(false)}
         >
           <motion.div

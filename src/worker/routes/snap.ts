@@ -8,6 +8,7 @@ import {
 } from '@shared/contracts';
 import { generateUlid } from '@shared/ulid';
 import { formatInr, rupeesToPaise } from '@shared/currency';
+import { buildPaymentModeQuickSwitch } from '@shared/quickSwitch';
 import type { HonoAppEnv } from '../env';
 import { sessionAuthMiddleware } from '../middleware/sessionAuth';
 import { enforceAndIncrementQuota, recordQuotaUsage } from '../middleware/quotaGuard';
@@ -224,8 +225,9 @@ snapRoutes.post('/analyze', async (c) => {
       confidence: pl.confidence,
     }));
 
-    // Match party if named
+    // Match or auto-create party for named bills
     let partyId: string | null = result.matched_party_id ?? meta.focusedPartyId ?? null;
+    let partyNameResolved: string | null = result.party_name_extracted ?? null;
     if (!partyId && result.party_name_extracted) {
       const partyCandidates: PartyCandidate[] = parties.map((p) => ({
         id: p.id,
@@ -239,10 +241,16 @@ snapRoutes.post('/analyze', async (c) => {
       const match = resolveShopParty(result.party_name_extracted, null, partyCandidates);
       if (match.status === 'MATCHED_SINGLE') {
         partyId = match.party.id;
+        partyNameResolved = match.party.fullLabel;
       }
     }
 
     let stagingRecord = undefined;
+    let autoCommitted = false;
+    let committedTransaction = undefined;
+    let undoToken = undefined;
+    let quickSwitch = undefined;
+
     if (isSupplier) {
       const stagingLines: StockStagingLineDto[] = auditedItems.map((it) => ({
         itemName: it.normalizedName,
@@ -269,15 +277,102 @@ snapRoutes.post('/analyze', async (c) => {
         printedOrWrittenTotalPaise: writtenGrandPaise,
         mathMismatchPaise: audit.mismatchPaise,
         suggestedPaymentMode:
-          result.payment_status_hint === 'CASH' || result.payment_status_hint === 'UPI'
+          result.payment_status_hint === 'CASH' || result.payment_status_hint === 'UDHAAR'
             ? result.payment_status_hint
-            : 'UDHAAR',
+            : 'UPI',
+      });
+    } else if (audit.computedGrandTotalPaise > 0) {
+      // Zero-modal optimistic Customer Parchi commit: default to UPI unless Cash/Udhaar specified,
+      // and attach 10s quick-switch pills (mode + optional handwritten slip total if mismatched).
+      let initialMode: 'CASH' | 'UPI' | 'UDHAAR' =
+        result.payment_status_hint === 'CASH'
+          ? 'CASH'
+          : result.payment_status_hint === 'UDHAAR'
+            ? 'UDHAAR'
+            : 'UPI';
+      if (initialMode === 'UDHAAR' && !partyId && !partyNameResolved) {
+        initialMode = 'UPI';
+      }
+      if (!partyId && partyNameResolved) {
+        const createdParty = await findOrCreateParty({
+          db: c.env.DB,
+          shopId: auth.shop.id,
+          displayName: partyNameResolved,
+          partyType: 'CUSTOMER',
+        });
+        partyId = createdParty.id;
+        partyNameResolved = createdParty.fullLabel;
+      }
+
+      const lineItemsForCommit =
+        auditedItems.length > 0
+          ? auditedItems.map((it) => ({
+              inventoryItemId: it.inventoryItemId,
+              itemName: it.normalizedName,
+              qtyMilli: it.qtyMilli,
+              unitLabel: it.unitLabel,
+              unitPricePaise: it.unitPricePaise,
+              gstRateBps: 0 as const,
+            }))
+          : [
+              {
+                inventoryItemId: null,
+                itemName: partyNameResolved ? `${partyNameResolved} Parchi` : 'Kaccha Parchi Bill',
+                qtyMilli: 1000,
+                unitLabel: 'pcs',
+                unitPricePaise: audit.computedGrandTotalPaise,
+                gstRateBps: 0 as const,
+              },
+            ];
+
+      const committedRes = await commitTransaction(c.env.DB, {
+        shop: auth.shop,
+        sessionId: auth.sessionId,
+        idempotencyKey: meta.idempotencyKey,
+        txType: 'SALE_BILL',
+        sourceChannel: 'PHOTO_PLUS_BOLO',
+        businessDateIst: result.bill_date_ist ?? meta.businessDateIst,
+        partyId,
+        partyName: partyNameResolved,
+        items: lineItemsForCommit,
+        totalAmountPaise: audit.computedGrandTotalPaise,
+        paymentLegs: [{ paymentMode: initialMode, amountPaise: audit.computedGrandTotalPaise }],
+        handwrittenTotalPaise: writtenGrandPaise,
+        mathMismatchPaise: audit.mismatchPaise,
+        mathResolutionChoice: audit.hasGrandTotalMismatch ? 'USED_COMPUTED' : 'EXACT_MATCH',
+        proofPhotoR2Key: r2Key,
+      });
+
+      autoCommitted = true;
+      committedTransaction = committedRes.transaction;
+      undoToken = {
+        entityType: 'TRANSACTION' as const,
+        entityId: committedRes.transaction.id,
+        expiresAtMs: committedRes.transaction.undoExpiresAtMs,
+      };
+      quickSwitch = buildPaymentModeQuickSwitch({
+        entityType: 'TRANSACTION',
+        entityId: committedRes.transaction.id,
+        selectedMode: initialMode,
+        includeUdhaar: true,
+        assumedReason:
+          audit.hasGrandTotalMismatch && writtenGrandPaise
+            ? `Sahi jor ${formatInr(audit.computedGrandTotalPaise)} (${initialMode}) • Badlein`
+            : `${initialMode} parchi save • Badlein`,
+        extraMismatchTotalPaise:
+          audit.hasGrandTotalMismatch && writtenGrandPaise && writtenGrandPaise > 0
+            ? writtenGrandPaise
+            : null,
       });
     }
 
-    const spokenText = audit.hasGrandTotalMismatch && writtenGrandPaise !== null
-      ? `Dhyan dein! Parchi pe ${formatInr(writtenGrandPaise)} likha hai, par sahi jor ${formatInr(audit.computedGrandTotalPaise)} hota hai.`
-      : result.spoken_summary_draft;
+    const spokenText = autoCommitted && committedTransaction
+      ? audit.hasGrandTotalMismatch && writtenGrandPaise !== null
+        ? `Sahi jor ${formatInr(audit.computedGrandTotalPaise)} save hua, parchi pe ${formatInr(writtenGrandPaise)} tha.`
+        : `${formatInr(committedTransaction.totalAmountPaise)} ${committedTransaction.upiPaidPaise > 0 ? 'UPI' : committedTransaction.cashPaidPaise > 0 ? 'Cash' : 'Udhaar'} parchi save hui.`
+      : audit.hasGrandTotalMismatch && writtenGrandPaise !== null
+        ? `Dhyan dein! Parchi pe ${formatInr(writtenGrandPaise)} likha hai, par sahi jor ${formatInr(audit.computedGrandTotalPaise)} hota hai.`
+        : result.spoken_summary_draft;
 
     const tts = new ResilientTtsChain({
       gcpSpeechServiceAccountJson: c.env.GCP_SPEECH_SERVICE_ACCOUNT_JSON,
@@ -315,6 +410,10 @@ snapRoutes.post('/analyze', async (c) => {
       hasLineLevelMismatch: audit.hasLineLevelMismatch,
       hasGrandTotalMismatch: audit.hasGrandTotalMismatch,
       stagingRecord,
+      autoCommitted,
+      committedTransaction,
+      undoToken,
+      quickSwitch,
       tts: ttsOut.payload,
     };
 

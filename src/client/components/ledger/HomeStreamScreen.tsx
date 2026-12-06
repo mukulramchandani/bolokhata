@@ -39,9 +39,11 @@ import { TransactionCard } from './TransactionCard';
 import { AddMobileNumberSheet } from './AddMobileNumberSheet';
 import { BoloKhataMicEmblem } from '../layout/BoloKhataLogo';
 import { ClarificationSheet } from '../voice/ClarificationSheet';
+import { QuickSwitchStrip } from '../voice/QuickSwitchStrip';
 import { UndoCountdownBar } from '../voice/UndoCountdownBar';
 import { AnalyticsVoiceHighlightCard } from '../voice/AnalyticsVoiceHighlightCard';
 import { DeferredPwaInstallBanner } from '../onboarding/DeferredPwaInstallBanner';
+import { performQuickSwitchAction } from '../../state/quickSwitchActions';
 
 interface Props {
   onOpenManualEntry: (tx?: TransactionCardDto) => void;
@@ -59,6 +61,7 @@ export const HomeStreamScreen: React.FC<Props> = ({ onOpenManualEntry, onOpenCam
     outboundQueue,
     optimisticVoiceTurns,
     undoWindowsByEntityId,
+    quickSwitchWindowsByEntityId,
     latestAnalyticsHighlight,
     latestAnalyticsHighlightTranscript,
     lastCrystallizedTurn,
@@ -67,9 +70,11 @@ export const HomeStreamScreen: React.FC<Props> = ({ onOpenManualEntry, onOpenCam
   const [mobileSheetTx, setMobileSheetTx] = useState<TransactionCardDto | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
-  const hasActiveUndo = Object.keys(undoWindowsByEntityId).length > 0;
+  const hasActiveTimers =
+    Object.keys(undoWindowsByEntityId).length > 0 ||
+    Object.keys(quickSwitchWindowsByEntityId).length > 0;
   useEffect(() => {
-    if (!hasActiveUndo) return;
+    if (!hasActiveTimers) return;
     setNowMs(Date.now());
     const timer = window.setInterval(() => {
       const now = Date.now();
@@ -77,7 +82,7 @@ export const HomeStreamScreen: React.FC<Props> = ({ onOpenManualEntry, onOpenCam
       appStore.pruneExpiredUndoWindows(now);
     }, 250);
     return () => window.clearInterval(timer);
-  }, [hasActiveUndo]);
+  }, [hasActiveTimers]);
 
   useEffect(() => {
     if (!lastCrystallizedTurn) return;
@@ -483,6 +488,9 @@ export const HomeStreamScreen: React.FC<Props> = ({ onOpenManualEntry, onOpenCam
           const undoWin = undoWindowsByEntityId[tx.id];
           const undoRemainingMs =
             undoWin && undoWin.expiresAtMs > nowMs ? undoWin.expiresAtMs - nowMs : undefined;
+          const qsWin = quickSwitchWindowsByEntityId[tx.id];
+          const qsRemainingMs =
+            qsWin && qsWin.expiresAtMs > nowMs ? qsWin.expiresAtMs - nowMs : undefined;
           return (
             <TransactionCard
               key={tx.id}
@@ -495,6 +503,11 @@ export const HomeStreamScreen: React.FC<Props> = ({ onOpenManualEntry, onOpenCam
               undoRemainingMs={undoRemainingMs}
               undoTotalMs={undoWin?.totalMs}
               onUndoTx={() => handleUndoEntity('TRANSACTION', tx.id)}
+              quickSwitchWindow={qsWin}
+              quickSwitchRemainingMs={qsRemainingMs}
+              onSelectQuickSwitch={(opt) =>
+                performQuickSwitchAction(tx.id, opt, (d) => localStore.hydrateFromBootstrap(d))
+              }
             />
           );
         })}
@@ -578,6 +591,9 @@ export const HomeStreamScreen: React.FC<Props> = ({ onOpenManualEntry, onOpenCam
           const undoWin = undoWindowsByEntityId[exp.id];
           const undoRemainingMs =
             undoWin && undoWin.expiresAtMs > nowMs ? undoWin.expiresAtMs - nowMs : undefined;
+          const qsWin = quickSwitchWindowsByEntityId[exp.id];
+          const qsRemainingMs =
+            qsWin && qsWin.expiresAtMs > nowMs ? qsWin.expiresAtMs - nowMs : undefined;
           return (
             <div
               key={exp.id}
@@ -596,6 +612,17 @@ export const HomeStreamScreen: React.FC<Props> = ({ onOpenManualEntry, onOpenCam
                   -{formatInr(exp.amountPaise)}
                 </div>
               </div>
+              {qsWin && qsRemainingMs !== undefined && qsRemainingMs > 0 && (
+                <QuickSwitchStrip
+                  quickSwitch={qsWin}
+                  remainingMs={qsRemainingMs}
+                  onSelect={(opt) =>
+                    performQuickSwitchAction(exp.id, opt, (d) =>
+                      localStore.hydrateFromBootstrap(d)
+                    )
+                  }
+                />
+              )}
               {undoRemainingMs !== undefined && undoRemainingMs > 0 && (
                 <UndoCountdownBar
                   compact
@@ -621,7 +648,7 @@ export const HomeStreamScreen: React.FC<Props> = ({ onOpenManualEntry, onOpenCam
 
       {/* Proof Image Lightbox */}
       {proofModalUrl && (
-        <div className="fixed inset-0 z-50 bg-[#080C14]/85 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-[#080C14]/85 backdrop-blur-xs flex items-center justify-center p-4 pt-[calc(env(safe-area-inset-top,0px)+16px)] pb-[calc(env(safe-area-inset-bottom,0px)+16px)]">
           <div className="relative max-w-md w-full obsidian-glass rounded-[24px] overflow-hidden border border-[#00E5FF]/50 shadow-2xl">
             <button
               type="button"

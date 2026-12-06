@@ -8,7 +8,7 @@
   "display": "standalone",
   "orientation": "portrait",
   "background_color": "#F2F5FA",
-  "theme_color": "#080C14",
+  "theme_color": "#F2F5FA",
   "lang": "hi-IN",
   "dir": "ltr",
   "categories": ["business", "finance", "productivity"],

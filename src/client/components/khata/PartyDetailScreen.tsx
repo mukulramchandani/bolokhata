@@ -294,7 +294,7 @@ export const PartyDetailScreen: React.FC<Props> = ({ partyId, onBack, onEditTx }
       )}
 
       {proofUrl && (
-        <div className="fixed inset-0 z-50 bg-[#080C14]/85 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-[#080C14]/85 backdrop-blur-xs flex items-center justify-center p-4 pt-[calc(env(safe-area-inset-top,0px)+16px)] pb-[max(env(safe-area-inset-bottom,0px),16px)]">
           <div className="relative max-w-md w-full obsidian-glass rounded-[24px] overflow-hidden border border-[#00E5FF]/50 shadow-2xl">
             <button
               type="button"

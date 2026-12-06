@@ -18,13 +18,13 @@ export const SupplierReorderSheet: React.FC<Props> = ({ shop, groups, loading, o
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-[#080C14]/80 backdrop-blur-md flex items-end justify-center p-2 sm:p-4"
+      className="fixed inset-0 z-50 bg-[#080C14]/80 backdrop-blur-md flex items-end justify-center p-2 pt-[calc(env(safe-area-inset-top,0px)+12px)] pb-[max(env(safe-area-inset-bottom,0px),12px)] sm:p-4"
       onClick={(e) => e.target === e.currentTarget && onClose()}
     >
       <motion.div
         initial={{ opacity: 0, y: 36 }}
         animate={{ opacity: 1, y: 0 }}
-        className="w-full max-w-md bg-[#F2F5FA] border border-white/50 rounded-[28px] overflow-hidden shadow-2xl flex flex-col max-h-[90dvh]"
+        className="w-full max-w-md bg-[#F2F5FA] border border-white/50 rounded-[28px] overflow-hidden shadow-2xl flex flex-col max-h-[calc(100dvh-env(safe-area-inset-top,0px)-24px)]"
       >
         <div className="obsidian-glass px-5 py-4 text-white flex items-center justify-between shrink-0">
           <div>

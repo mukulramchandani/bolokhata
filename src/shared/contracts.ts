@@ -335,6 +335,23 @@ export interface TtsResponsePayload {
   audioBase64?: string;
 }
 
+export interface OptimisticQuickSwitchOption {
+  id: string;
+  label: string;
+  isSelected: boolean;
+  tone: 'EMERALD' | 'AMBER' | 'CYAN';
+  patchKind: 'PAYMENT_MODE' | 'TOTAL_AMOUNT' | 'DOC_ROLE';
+  patchValue: string;
+}
+
+export interface OptimisticQuickSwitchDto {
+  entityType: 'TRANSACTION' | 'EXPENSE' | 'STOCK_STAGING' | 'JOB_CARD';
+  entityId: string;
+  assumedReason: string;
+  expiresAtMs: number;
+  options: OptimisticQuickSwitchOption[];
+}
+
 export interface VoiceTurnResponseDto {
   voiceTurnId: string;
   replacesPendingTurnId?: string;
@@ -359,6 +376,7 @@ export interface VoiceTurnResponseDto {
     entityId: string;
     expiresAtMs: number;
   };
+  quickSwitch?: OptimisticQuickSwitchDto;
   whatsappReadyAction?: {
     buttonLabel: string;
     recipientPhoneE164?: string;
@@ -541,8 +559,12 @@ export const CreateExpenseReqSchema = z.object({
   category: z.enum(['TEA_SNACKS', 'TRANSPORT_FREIGHT', 'UTILITIES_RENT', 'STAFF_WAGES', 'SUPPLIES_MISC']),
   description: z.string().trim().min(1).max(120),
   amountPaise: z.number().int().positive(),
-  paymentMode: z.enum(['CASH', 'UPI']).default('CASH'),
+  paymentMode: z.enum(['CASH', 'UPI']).default('UPI'),
   businessDateIst: IstDateSchema,
+});
+
+export const PatchExpenseReqSchema = z.object({
+  paymentMode: z.enum(['CASH', 'UPI']),
 });
 
 export const ReconcileGallaReqSchema = z.object({
@@ -793,6 +815,10 @@ export interface SnapAnalyzeResponseDto {
   hasLineLevelMismatch: boolean;
   hasGrandTotalMismatch: boolean;
   stagingRecord?: StockStagingDto;
+  autoCommitted?: boolean;
+  committedTransaction?: TransactionCardDto;
+  undoToken?: VoiceTurnResponseDto['undoToken'];
+  quickSwitch?: OptimisticQuickSwitchDto;
   tts: TtsResponsePayload;
 }
 

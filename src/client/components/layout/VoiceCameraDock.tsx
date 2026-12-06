@@ -17,9 +17,11 @@ import {
   Zap,
 } from 'lucide-react';
 import { appStore, apiFetchJson, fetchAndHydrateBootstrap, useAppState } from '../../state/appStore';
+import { performQuickSwitchAction } from '../../state/quickSwitchActions';
 import { useVoiceCapture } from '../../hooks/useVoiceCapture';
 import { usePlatform } from '../../adapters/PlatformProvider';
 import { Earcons } from '../../adapters/media/earconsAndHaptics';
+import { QuickSwitchStrip } from '../voice/QuickSwitchStrip';
 import { BoloKhataMicEmblem } from './BoloKhataLogo';
 import { MoreMenuDrawer } from './MoreMenuDrawer';
 
@@ -58,8 +60,20 @@ export const VoiceCameraDock: React.FC<Props> = ({
   );
   const activeUndo = undoEntries[0] ?? null;
 
+  const quickSwitchEntries = useMemo(
+    () =>
+      Object.values(appState.quickSwitchWindowsByEntityId).sort(
+        (a, b) => b.expiresAtMs - a.expiresAtMs
+      ),
+    [appState.quickSwitchWindowsByEntityId]
+  );
+  const activeQuickSwitch =
+    (activeUndo && appState.quickSwitchWindowsByEntityId[activeUndo.entityId]) ||
+    quickSwitchEntries[0] ||
+    null;
+
   useEffect(() => {
-    if (!activeUndo) return;
+    if (!activeUndo && !activeQuickSwitch) return;
     setNowMs(Date.now());
     const id = window.setInterval(() => {
       const t = Date.now();
@@ -67,7 +81,7 @@ export const VoiceCameraDock: React.FC<Props> = ({
       appStore.pruneExpiredUndoWindows(t);
     }, 200);
     return () => window.clearInterval(id);
-  }, [activeUndo]);
+  }, [activeUndo, activeQuickSwitch]);
 
   const isServiceTrade = appState.shop?.primaryVerticalMode === 'SERVICE_JOB_CARDS';
   const readyJobsCount = appState.openJobCards.filter((j) => j.status === 'READY').length;
@@ -125,6 +139,9 @@ export const VoiceCameraDock: React.FC<Props> = ({
   const undoPct = activeUndo
     ? Math.max(0, Math.min(100, (undoRemainingMs / Math.max(1, activeUndo.totalMs)) * 100))
     : 0;
+  const quickSwitchRemainingMs = activeQuickSwitch
+    ? Math.max(0, activeQuickSwitch.expiresAtMs - nowMs)
+    : 0;
 
   return (
     <>
@@ -142,7 +159,7 @@ export const VoiceCameraDock: React.FC<Props> = ({
               animate={{ y: 0 }}
               exit={{ y: '100%' }}
               transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
-              className="obsidian-glass rounded-t-[28px] px-4 pt-4 pb-[max(env(safe-area-inset-bottom),22px)] border-t-2 border-[#FF512F] text-[#F8FAFC] flex flex-col justify-between gap-5 min-h-[58vh]"
+              className="obsidian-glass rounded-t-[28px] px-4 pt-4 pb-[max(env(safe-area-inset-bottom,0px),22px)] border-t-2 border-[#FF512F] text-[#F8FAFC] flex flex-col justify-between gap-5 min-h-[54vh] max-h-[calc(100dvh-env(safe-area-inset-top,0px)-16px)] overflow-y-auto"
             >
               {/* Status Header Pills */}
               <div className="flex items-center justify-between gap-2">
@@ -235,7 +252,7 @@ export const VoiceCameraDock: React.FC<Props> = ({
       {/* Bottom Floating Nav Dock & 10s Laser Undo Capsule */}
       <nav
         aria-label="Primary navigation"
-        className="no-print pointer-events-none fixed bottom-0 left-0 right-0 z-30 max-w-md mx-auto px-3 pb-[max(env(safe-area-inset-bottom),10px)] space-y-2"
+        className="no-print pointer-events-none fixed bottom-0 left-0 right-0 z-30 max-w-md mx-auto pl-[max(env(safe-area-inset-left,0px),12px)] pr-[max(env(safe-area-inset-right,0px),12px)] pb-[max(env(safe-area-inset-bottom,0px),10px)] space-y-2"
       >
         <div className="pointer-events-auto space-y-2">
           {/* Background Voice Status Pill when away from HOME */}
@@ -268,7 +285,28 @@ export const VoiceCameraDock: React.FC<Props> = ({
             </div>
           )}
 
-          {/* 10s Laser Undo Capsule (Screen 3) */}
+          {/* 10s Optimistic Quick-Switch Pill + 10s Laser Undo Capsule (Screen 3) */}
+          <AnimatePresence>
+            {activeQuickSwitch && quickSwitchRemainingMs > 0 && orbState.phase !== 'LISTENING' && (
+              <motion.div
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: 10 }}
+              >
+                <QuickSwitchStrip
+                  compact
+                  quickSwitch={activeQuickSwitch}
+                  remainingMs={quickSwitchRemainingMs}
+                  onSelect={(opt) =>
+                    performQuickSwitchAction(activeQuickSwitch.entityId, opt, (d) =>
+                      localStore.hydrateFromBootstrap(d)
+                    )
+                  }
+                />
+              </motion.div>
+            )}
+          </AnimatePresence>
+
           <AnimatePresence>
             {activeUndo && undoRemainingMs > 0 && orbState.phase !== 'LISTENING' && (
               <motion.div

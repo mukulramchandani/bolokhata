@@ -341,21 +341,21 @@ describe('Sonic Lumina Features & Enhancements', () => {
             result: {
               detected_locale: 'hi-IN',
               acoustic_quality: 'CLEAN',
-              raw_transcript: 'Raju ko 450 kaatta diya',
+              raw_transcript: 'Raju ko shayad 450 diya',
               intent: 'CLARIFY_NEEDED',
               intent_confidence: 0.9,
-              amount_confidence: 0.92,
+              amount_confidence: 0.52,
               party_confidence: 0.9,
-              payment_mode_confidence: 0.3,
+              payment_mode_confidence: 0.4,
               items: [],
               explicit_total_inr: 450,
               payment_splits: [],
               party_ref: { spoken_name: 'Raju', role: 'CUSTOMER' },
               expenses: [],
-              clarification_question: 'Cash mila ya Udhaar?',
+              clarification_question: 'Amount confirm karein: ₹450 ya ₹480?',
               clarification_options: [
-                { label: 'Cash Mila', field: 'payment_mode', value: 'CASH' },
-                { label: 'Udhaar Likho', field: 'payment_mode', value: 'UDHAAR' },
+                { label: '₹450', field: 'explicit_total_inr', value: '450' },
+                { label: '₹480', field: 'explicit_total_inr', value: '480' },
               ],
             },
           };
@@ -487,8 +487,12 @@ describe('Sonic Lumina Features & Enhancements', () => {
     });
 
     expect(second.response.replacesPendingTurnId).toBe(first.response.voiceTurnId);
-    expect(second.response.gateOutcome).toBe('CLARIFICATION_ASKED');
-    expect(second.response.clarificationDraftPreview?.totalAmountPaise).toBe(55_000);
+    expect(second.response.gateOutcome).toBe('COMMITTED');
+    expect(second.response.committedTransaction?.totalAmountPaise).toBe(55_000);
+    expect(second.response.committedTransaction?.upiPaidPaise).toBe(55_000);
+    expect(second.response.quickSwitch?.options.find((o) => o.patchValue === 'UPI')?.isSelected).toBe(
+      true,
+    );
 
     const oldRow = await typedEnv.DB.prepare(
       `SELECT pending_draft_json FROM voice_turns WHERE shop_id = ?1 AND id = ?2`,
@@ -496,5 +500,206 @@ describe('Sonic Lumina Features & Enhancements', () => {
       .bind(shopId, first.response.voiceTurnId)
       .first<{ pending_draft_json: string | null }>();
     expect(oldRow?.pending_draft_json).toBeNull();
+  });
+
+  it('supports optimistic Snap auto-commit + 10s quick-switch payment mode & slip total swapping in appStore', () => {
+    const todayIst = getCurrentIstDate();
+    const now = Date.now();
+    appStore.setState({
+      parties: [
+        {
+          id: 'party-sharma',
+          partyType: 'CUSTOMER',
+          displayName: 'Sharma Ji',
+          disambiguatorTag: null,
+          fullLabel: 'Sharma Ji',
+          phoneE164: '+919999988888',
+          preferredLocale: 'hi-IN',
+          gstin: null,
+          receivablePaise: 0,
+          payablePaise: 0,
+          nextDueDateIst: null,
+          lastReminderSentAtMs: null,
+          lastActivityAtMs: now,
+        },
+      ],
+      todayTransactions: [],
+      todayExpenses: [],
+      totalReceivablePaise: 0,
+      undoWindowsByEntityId: {},
+      quickSwitchWindowsByEntityId: {},
+      todayGalla: {
+        businessDateIst: todayIst,
+        openingCashPaise: 0,
+        cashSalesInPaise: 0,
+        cashUdhaarCollectedPaise: 0,
+        cashJobAdvancesInPaise: 0,
+        cashExpensesOutPaise: 0,
+        cashSupplierPaidOutPaise: 0,
+        expectedClosingCashPaise: 0,
+        actualCountedCashPaise: null,
+        variancePaise: null,
+        reconciliationStatus: 'OPEN',
+        upiTotalInPaise: 0,
+        newUdhaarGivenPaise: 0,
+      },
+    });
+
+    appStore.applySnapAutoCommitted(
+      {
+        snapDraftId: 'snap-1',
+        documentRole: 'CUSTOMER_KACCHA_BILL',
+        legibility: 'CLEAR',
+        detectedLocale: 'hi-IN',
+        proofPhotoR2Key: 'shops/s1/bills/snap-1.jpg',
+        proofPhotoUrl: '/api/media/shops/s1/bills/snap-1.jpg',
+        voiceContextTranscript: 'Sharma ji parchi',
+        partyId: 'party-sharma',
+        partyNameExtracted: 'Sharma Ji',
+        invoiceNumberExtracted: null,
+        billDateIst: todayIst,
+        paymentStatusHint: 'UNKNOWN',
+        items: [
+          {
+            inventoryItemId: null,
+            rawText: 'Atta',
+            normalizedName: 'Atta',
+            qtyMilli: 1000,
+            unitLabel: 'bag',
+            unitPricePaise: 41_000,
+            writtenLineTotalPaise: 41_000,
+            computedLineTotalPaise: 41_000,
+            confidence: 0.95,
+          },
+        ],
+        computedSubtotalPaise: 41_000,
+        taxPaise: 0,
+        computedGrandTotalPaise: 41_000,
+        writtenGrandTotalPaise: 39_000,
+        mathMismatchPaise: 2_000,
+        hasLineLevelMismatch: false,
+        hasGrandTotalMismatch: true,
+        autoCommitted: true,
+        committedTransaction: {
+          id: 'tx-snap-1',
+          txType: 'SALE_BILL',
+          invoiceNumber: 'INV-1',
+          partyId: 'party-sharma',
+          partyName: 'Sharma Ji',
+          sourceChannel: 'PHOTO_PLUS_BOLO',
+          businessDateIst: todayIst,
+          isGstInvoice: false,
+          subtotalPaise: 41_000,
+          cgstPaise: 0,
+          sgstPaise: 0,
+          igstPaise: 0,
+          totalAmountPaise: 41_000,
+          cashPaidPaise: 0,
+          upiPaidPaise: 41_000,
+          advanceAdjustedPaise: 0,
+          udhaarBalancePaise: 0,
+          dueDateIst: null,
+          proofPhotoUrl: '/api/media/shops/s1/bills/snap-1.jpg',
+          itemsSummary: 'Atta (1 bag)',
+          status: 'COMMITTED',
+          undoExpiresAtMs: now + 10_000,
+          createdAtMs: now,
+        },
+        undoToken: { entityType: 'TRANSACTION', entityId: 'tx-snap-1', expiresAtMs: now + 10_000 },
+        quickSwitch: {
+          entityType: 'TRANSACTION',
+          entityId: 'tx-snap-1',
+          assumedReason: 'Sahi jor ₹410 (UPI) • Badlein',
+          expiresAtMs: now + 10_000,
+          options: [
+            { id: 'mode_upi', label: 'UPI', isSelected: true, tone: 'CYAN', patchKind: 'PAYMENT_MODE', patchValue: 'UPI' },
+            { id: 'mode_cash', label: 'Cash', isSelected: false, tone: 'EMERALD', patchKind: 'PAYMENT_MODE', patchValue: 'CASH' },
+            { id: 'mode_udhaar', label: 'Udhaar', isSelected: false, tone: 'AMBER', patchKind: 'PAYMENT_MODE', patchValue: 'UDHAAR' },
+            { id: 'total_handwritten', label: 'Slip ₹390', isSelected: false, tone: 'AMBER', patchKind: 'TOTAL_AMOUNT', patchValue: '39000' },
+          ],
+        },
+        tts: {
+          mode: 'CLIENT_SPEECH_SYNTHESIS',
+          provider: 'client-webspeech',
+          locale: 'hi-IN',
+          spokenText: 'Sahi jor ₹410 UPI save hua.',
+        },
+      },
+      now,
+    );
+
+    expect(appStore.getState().todayTransactions[0]?.upiPaidPaise).toBe(41_000);
+    expect(appStore.getState().todayGalla?.upiTotalInPaise).toBe(41_000);
+    expect(appStore.getState().quickSwitchWindowsByEntityId['tx-snap-1']?.options).toHaveLength(4);
+
+    // Tap quick-switch option: change payment mode from default UPI -> UDHAAR in 0ms
+    const udhaarOpt = appStore
+      .getState()
+      .quickSwitchWindowsByEntityId['tx-snap-1']!.options.find((o) => o.patchValue === 'UDHAAR')!;
+    appStore.optimisticApplyQuickSwitchChoice('tx-snap-1', udhaarOpt);
+
+    expect(appStore.getState().todayTransactions[0]?.upiPaidPaise).toBe(0);
+    expect(appStore.getState().todayTransactions[0]?.udhaarBalancePaise).toBe(41_000);
+    expect(appStore.getState().todayGalla?.upiTotalInPaise).toBe(0);
+    expect(appStore.getState().todayGalla?.newUdhaarGivenPaise).toBe(41_000);
+    expect(appStore.getState().totalReceivablePaise).toBe(41_000);
+
+    // Tap quick-switch option: swap Sahi Jor (₹410) -> Handwritten Slip Total (₹390)
+    const slipOpt = appStore
+      .getState()
+      .quickSwitchWindowsByEntityId['tx-snap-1']!.options.find((o) => o.patchKind === 'TOTAL_AMOUNT')!;
+    appStore.optimisticApplyQuickSwitchChoice('tx-snap-1', slipOpt);
+    expect(appStore.getState().todayTransactions[0]?.totalAmountPaise).toBe(39_000);
+    expect(appStore.getState().totalReceivablePaise).toBe(39_000);
+  });
+
+  it('supports PATCH /api/expenses/:id to flip defaulted UPI expense to CASH with live Galla drawer adjustment', async () => {
+    const guestRes = await apiJson<{ shopId: string }>('/api/auth/guest', {
+      method: 'POST',
+      body: { turnstileToken: 'dev-pass-test', preferredLocale: 'hi-IN' },
+    });
+    const cookie = extractSessionCookie(guestRes.res);
+    const consentHash = await sha256Hex(getCanonicalDpdpNoticeString('hi-IN'));
+    await apiJson('/api/onboarding/consent', {
+      method: 'POST',
+      cookie,
+      body: {
+        noticeVersion: DPDP_NOTICE_VERSION,
+        noticeLocale: 'hi-IN',
+        noticeTextSha256: consentHash,
+        micEphemeralConsented: true,
+        cameraOcrConsented: true,
+        dataRightsAcknowledged: true,
+      },
+    });
+    const todayIst = getCurrentIstDate();
+    const expRes = await apiJson<{ id: string; paymentMode: string }>('/api/expenses', {
+      method: 'POST',
+      cookie,
+      body: {
+        idempotencyKey: generateUlid(),
+        category: 'TEA_SNACKS',
+        description: 'Chai Nashta',
+        amountPaise: 5_000,
+        businessDateIst: todayIst,
+      },
+    });
+    expect(expRes.status).toBe(200);
+    expect(expRes.json.data.paymentMode).toBe('UPI');
+
+    const switched = await apiJson<{ id: string; paymentMode: string }>(
+      `/api/expenses/${encodeURIComponent(expRes.json.data.id)}`,
+      {
+        method: 'PATCH',
+        cookie,
+        body: { paymentMode: 'CASH' },
+      },
+    );
+    expect(switched.status).toBe(200);
+    expect(switched.json.data.paymentMode).toBe('CASH');
+
+    const gallaRes = await apiJson<{ cashExpensesOutPaise: number }>('/api/galla/today', { cookie });
+    expect(gallaRes.status).toBe(200);
+    expect(gallaRes.json.data.cashExpensesOutPaise).toBe(5_000);
   });
 });

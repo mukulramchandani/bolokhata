@@ -64,7 +64,7 @@ export const JobCardDetailSheet: React.FC<Props> = ({
   const [partName, setPartName] = useState('');
   const [partPriceInr, setPartPriceInr] = useState('');
   const [pickupMessage, setPickupMessage] = useState<string | null>(null);
-  const [settleMode, setSettleMode] = useState<'CASH' | 'UPI' | 'UDHAAR'>('CASH');
+  const [settleMode, setSettleMode] = useState<'CASH' | 'UPI' | 'UDHAAR'>('UPI');
   const [showPhotoLightbox, setShowPhotoLightbox] = useState(false);
 
   const stageIdx = computeJobProgressStage(job);
@@ -234,7 +234,7 @@ export const JobCardDetailSheet: React.FC<Props> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-[#080C14]/75 backdrop-blur-md flex items-end justify-center p-2 sm:p-4"
+      className="fixed inset-0 z-50 bg-[#080C14]/75 backdrop-blur-md flex items-end justify-center p-2 pt-[calc(env(safe-area-inset-top,0px)+12px)] pb-[max(env(safe-area-inset-bottom,0px),10px)] sm:p-4"
       onClick={(e) => e.target === e.currentTarget && onClose()}
     >
       <motion.div
@@ -242,7 +242,7 @@ export const JobCardDetailSheet: React.FC<Props> = ({
         animate={{ opacity: 1, y: 0 }}
         exit={{ opacity: 0, y: 24 }}
         transition={{ duration: 0.28, ease: [0.2, 0, 0, 1] }}
-        className="w-full max-w-md bg-[#F2F5FA] border border-white/50 rounded-[28px] shadow-2xl overflow-hidden flex flex-col max-h-[92dvh]"
+        className="w-full max-w-md bg-[#F2F5FA] border border-white/50 rounded-[28px] shadow-2xl overflow-hidden flex flex-col max-h-[calc(100dvh-env(safe-area-inset-top,0px)-24px)]"
       >
         {/* Top Obsidian Cockpit Header */}
         <div className="obsidian-glass px-5 pt-4 pb-5 text-white shrink-0">
