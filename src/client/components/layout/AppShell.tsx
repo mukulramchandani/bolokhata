@@ -70,12 +70,12 @@ export const AppShell: React.FC<Props> = ({ children }) => {
     activeTab === 'STOCK' || (activeTab === 'SECONDARY' && !isServiceTrade);
 
   const islandSubtitle = (() => {
-    if (isInsightsActive) return 'AI Insights OS';
+    if (isInsightsActive) return 'AI Insights & Munafa';
     if (activeTab === 'GALLA') return 'Evening Galla';
-    if (activeTab === 'KHATA') return 'Khata OS';
-    if (isJobsActive) return '4-Stage Kaam OS';
-    if (isStockActive) return 'Maal Radar OS';
-    return isServiceTrade ? 'Service OS' : 'Dukaan OS';
+    if (activeTab === 'KHATA') return 'Udhaar Khata';
+    if (isJobsActive) return '4-Stage Kaam Tracker';
+    if (isStockActive) return 'Maal & Stock';
+    return isServiceTrade ? 'Service Billing & Khata' : 'Billing, Khata & Stock';
   })();
 
   const ambientClass =

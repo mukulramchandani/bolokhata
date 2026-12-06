@@ -5,6 +5,7 @@ import { generateUlid } from '@shared/ulid';
 import { computeLineTotalPaise } from '@shared/currency';
 import type {
   InventoryItemDto,
+  InventoryMovementDto,
   ShopProfileDto,
   StockStagingDto,
   StockStagingLineDto,
@@ -23,13 +24,26 @@ interface InvRow {
   unit_label: string;
   selling_price_paise: number;
   last_purchase_price_paise: number;
+  mrp_paise: number | null;
   gst_rate_bps: number;
   track_quantity: number;
   current_qty_milli: number;
   low_stock_threshold_milli: number;
   shelf_photo_r2_key: string | null;
+  preferred_supplier_party_id: string | null;
+  preferred_supplier_name: string | null;
   usage_frequency: number;
 }
+
+const INV_SELECT_SQL = `
+  SELECT i.id, i.canonical_name, i.normalized_key, i.phonetic_code, i.aliases_json, i.unit_label,
+         i.selling_price_paise, i.last_purchase_price_paise, i.mrp_paise, i.gst_rate_bps,
+         i.track_quantity, i.current_qty_milli, i.low_stock_threshold_milli,
+         i.shelf_photo_r2_key, i.preferred_supplier_party_id,
+         p.full_label AS preferred_supplier_name, i.usage_frequency
+  FROM inventory_items i
+  LEFT JOIN parties p ON p.id = i.preferred_supplier_party_id AND p.shop_id = i.shop_id AND p.is_archived = 0
+`;
 
 interface StagingRow {
   id: string;
@@ -57,10 +71,13 @@ export function mapInventoryRow(r: InvRow): InventoryItemDto {
     unitLabel: r.unit_label,
     sellingPricePaise: r.selling_price_paise,
     lastPurchasePricePaise: r.last_purchase_price_paise,
+    mrpPaise: r.mrp_paise ?? null,
     gstRateBps: r.gst_rate_bps,
     trackQuantity: r.track_quantity === 1,
     currentQtyMilli: r.current_qty_milli,
     lowStockThresholdMilli: r.low_stock_threshold_milli,
+    preferredSupplierPartyId: r.preferred_supplier_party_id ?? null,
+    preferredSupplierName: r.preferred_supplier_name ?? null,
     shelfPhotoUrl: r.shelf_photo_r2_key ? `/api/media/${r.shelf_photo_r2_key}` : null,
     usageFrequency: r.usage_frequency,
   };
@@ -91,18 +108,12 @@ export async function listInventoryAndStaging(params: {
   lowStockOnly?: boolean;
 }): Promise<{ items: InventoryItemDto[]; pendingStaging: StockStagingDto[] }> {
   const sql = params.lowStockOnly
-    ? `SELECT id, canonical_name, normalized_key, phonetic_code, aliases_json, unit_label,
-              selling_price_paise, last_purchase_price_paise, gst_rate_bps, track_quantity,
-              current_qty_milli, low_stock_threshold_milli, shelf_photo_r2_key, usage_frequency
-       FROM inventory_items
-       WHERE shop_id = ?1 AND is_archived = 0 AND track_quantity = 1 AND current_qty_milli <= low_stock_threshold_milli
-       ORDER BY current_qty_milli ASC LIMIT 80`
-    : `SELECT id, canonical_name, normalized_key, phonetic_code, aliases_json, unit_label,
-              selling_price_paise, last_purchase_price_paise, gst_rate_bps, track_quantity,
-              current_qty_milli, low_stock_threshold_milli, shelf_photo_r2_key, usage_frequency
-       FROM inventory_items
-       WHERE shop_id = ?1 AND is_archived = 0
-       ORDER BY usage_frequency DESC, updated_at_ms DESC LIMIT 80`;
+    ? `${INV_SELECT_SQL}
+       WHERE i.shop_id = ?1 AND i.is_archived = 0 AND i.track_quantity = 1 AND i.current_qty_milli <= i.low_stock_threshold_milli
+       ORDER BY i.current_qty_milli ASC LIMIT 250`
+    : `${INV_SELECT_SQL}
+       WHERE i.shop_id = ?1 AND i.is_archived = 0
+       ORDER BY i.usage_frequency DESC, i.updated_at_ms DESC LIMIT 250`;
 
   const [invRes, stgRes] = await Promise.all([
     params.db.prepare(sql).bind(params.shopId).all<InvRow>(),
@@ -126,12 +137,25 @@ export async function listInventoryAndStaging(params: {
   };
 }
 
+export async function listInventoryItemsByIds(
+  db: D1Database,
+  shopId: string,
+  itemIds: string[]
+): Promise<InventoryItemDto[]> {
+  const uniqueIds = Array.from(new Set(itemIds.filter(Boolean)));
+  if (uniqueIds.length === 0) return [];
+  const { items } = await listInventoryAndStaging({ db, shopId });
+  const wanted = new Set(uniqueIds);
+  return items.filter((it) => wanted.has(it.id));
+}
+
 export async function upsertWalkTalkStock(params: {
   db: D1Database;
   shopId: string;
   businessDateIst: string;
   voiceTurnId?: string | null;
   shelfPhotoR2Key?: string | null;
+  preferredSupplierPartyId?: string | null;
   counts: Array<{
     itemName: string;
     qtyMilli: number;
@@ -169,6 +193,7 @@ export async function upsertWalkTalkStock(params: {
                  current_qty_milli = ?1,
                  selling_price_paise = CASE WHEN ?2 > 0 THEN ?2 ELSE selling_price_paise END,
                  shelf_photo_r2_key = COALESCE(?3, shelf_photo_r2_key),
+                 preferred_supplier_party_id = COALESCE(?7, preferred_supplier_party_id),
                  usage_frequency = usage_frequency + 1,
                  updated_at_ms = ?4
              WHERE shop_id = ?5 AND id = ?6`
@@ -179,7 +204,8 @@ export async function upsertWalkTalkStock(params: {
             params.shelfPhotoR2Key ?? null,
             nowMs,
             params.shopId,
-            matched.id
+            matched.id,
+            params.preferredSupplierPartyId ?? null
           )
       );
       statements.push(
@@ -225,9 +251,9 @@ export async function upsertWalkTalkStock(params: {
               id, shop_id, canonical_name, normalized_key, phonetic_code, aliases_json,
               unit_label, selling_price_paise, last_purchase_price_paise, mrp_paise,
               gst_rate_bps, track_quantity, current_qty_milli, low_stock_threshold_milli,
-              shelf_photo_r2_key, usage_frequency, merged_into_item_id, is_archived,
+              shelf_photo_r2_key, preferred_supplier_party_id, usage_frequency, merged_into_item_id, is_archived,
               created_at_ms, updated_at_ms
-            ) VALUES (?1, ?2, ?3, ?4, ?5, '[]', ?6, ?7, 0, NULL, 0, 1, ?8, 3000, ?9, 1, NULL, 0, ?10, ?10)`
+            ) VALUES (?1, ?2, ?3, ?4, ?5, '[]', ?6, ?7, 0, NULL, 0, 1, ?8, 3000, ?9, ?11, 1, NULL, 0, ?10, ?10)`
           )
           .bind(
             newId,
@@ -239,7 +265,8 @@ export async function upsertWalkTalkStock(params: {
             entry.sellingPricePaise ?? 0,
             entry.qtyMilli,
             params.shelfPhotoR2Key ?? null,
-            nowMs
+            nowMs,
+            params.preferredSupplierPartyId ?? null
           )
       );
       statements.push(
@@ -779,12 +806,7 @@ export async function mergeInventorySkus(params: {
   ]);
 
   const row = await params.db
-    .prepare(
-      `SELECT id, canonical_name, normalized_key, phonetic_code, aliases_json, unit_label,
-              selling_price_paise, last_purchase_price_paise, gst_rate_bps, track_quantity,
-              current_qty_milli, low_stock_threshold_milli, shelf_photo_r2_key, usage_frequency
-       FROM inventory_items WHERE shop_id = ?1 AND id = ?2`
-    )
+    .prepare(`${INV_SELECT_SQL} WHERE i.shop_id = ?1 AND i.id = ?2`)
     .bind(params.shopId, tgt.id)
     .first<InvRow>();
   return mapInventoryRow(row!);
@@ -862,13 +884,465 @@ export async function updateInventoryItemCost(params: {
   ]);
 
   const updated = await params.db
-    .prepare(
-      `SELECT id, canonical_name, normalized_key, phonetic_code, aliases_json, unit_label,
-              selling_price_paise, last_purchase_price_paise, gst_rate_bps, track_quantity,
-              current_qty_milli, low_stock_threshold_milli, shelf_photo_r2_key, usage_frequency
-       FROM inventory_items WHERE shop_id = ?1 AND id = ?2`
-    )
+    .prepare(`${INV_SELECT_SQL} WHERE i.shop_id = ?1 AND i.id = ?2`)
     .bind(params.shopId, existing.id)
     .first<InvRow>();
   return mapInventoryRow(updated!);
+}
+
+async function resolveSupplierIdForSku(params: {
+  db: D1Database;
+  shopId: string;
+  preferredSupplierPartyId?: string | null;
+  supplierName?: string | null;
+}): Promise<string | null | undefined> {
+  if (params.preferredSupplierPartyId !== undefined && params.preferredSupplierPartyId !== null) {
+    return params.preferredSupplierPartyId;
+  }
+  if (params.supplierName !== undefined) {
+    const clean = (params.supplierName ?? '').trim();
+    if (!clean) return null;
+    const sup = await findOrCreateParty({
+      db: params.db,
+      shopId: params.shopId,
+      displayName: clean,
+      partyType: 'SUPPLIER',
+    });
+    return sup.id;
+  }
+  if (params.preferredSupplierPartyId === null) return null;
+  return undefined;
+}
+
+export async function createInventoryItem(params: {
+  db: D1Database;
+  shopId: string;
+  sessionId: string;
+  businessDateIst: string;
+  input: {
+    canonicalName: string;
+    unitLabel: string;
+    sellingPricePaise: number;
+    lastPurchasePricePaise: number;
+    mrpPaise?: number | null;
+    gstRateBps: number;
+    trackQuantity: boolean;
+    currentQtyMilli: number;
+    lowStockThresholdMilli: number;
+    preferredSupplierPartyId?: string | null;
+    supplierName?: string | null;
+    aliases?: string[];
+  };
+}): Promise<InventoryItemDto> {
+  const cleanName = params.input.canonicalName.trim();
+  const normKey = normalizeLookupKey(cleanName) || cleanName.toLowerCase();
+  const phonetic = computeIndicPhoneticCode(cleanName) || 'SKU';
+
+  const dup = await params.db
+    .prepare(
+      `SELECT id FROM inventory_items WHERE shop_id = ?1 AND normalized_key = ?2 AND is_archived = 0 LIMIT 1`
+    )
+    .bind(params.shopId, normKey)
+    .first<{ id: string }>();
+
+  if (dup) {
+    throw new Error('VALIDATION_ERROR: Yeh item pehle se Maal list mein hai — usse tap karke edit karein.');
+  }
+
+  const nowMs = Date.now();
+  const newId = generateUlid(nowMs);
+  const supplierId = await resolveSupplierIdForSku({
+    db: params.db,
+    shopId: params.shopId,
+    preferredSupplierPartyId: params.input.preferredSupplierPartyId,
+    supplierName: params.input.supplierName,
+  });
+
+  const cleanAliases = Array.from(
+    new Set((params.input.aliases ?? []).map((a) => a.trim()).filter((a) => a && a.toLowerCase() !== cleanName.toLowerCase()))
+  ).slice(0, 20);
+
+  const stmts: D1PreparedStatement[] = [
+    params.db
+      .prepare(
+        `INSERT INTO inventory_items (
+          id, shop_id, canonical_name, normalized_key, phonetic_code, aliases_json,
+          unit_label, selling_price_paise, last_purchase_price_paise, mrp_paise,
+          gst_rate_bps, track_quantity, current_qty_milli, low_stock_threshold_milli,
+          shelf_photo_r2_key, preferred_supplier_party_id, usage_frequency, merged_into_item_id, is_archived,
+          created_at_ms, updated_at_ms
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, NULL, ?15, 1, NULL, 0, ?16, ?16)`
+      )
+      .bind(
+        newId,
+        params.shopId,
+        cleanName,
+        normKey,
+        phonetic,
+        JSON.stringify(cleanAliases),
+        params.input.unitLabel.trim() || 'pcs',
+        params.input.sellingPricePaise,
+        params.input.lastPurchasePricePaise,
+        params.input.mrpPaise ?? null,
+        params.input.gstRateBps,
+        params.input.trackQuantity ? 1 : 0,
+        params.input.currentQtyMilli,
+        params.input.lowStockThresholdMilli,
+        supplierId ?? null,
+        nowMs
+      ),
+    params.db
+      .prepare(
+        `INSERT INTO audit_logs (
+          id, shop_id, actor_session_id, action_type, entity_type, entity_id,
+          before_snapshot_json, after_snapshot_json, created_at_ms
+        ) VALUES (?1, ?2, ?3, 'STOCK_IN_APPROVED', 'INVENTORY_ITEM', ?4, NULL, ?5, ?6)`
+      )
+      .bind(
+        generateUlid(nowMs),
+        params.shopId,
+        params.sessionId,
+        newId,
+        JSON.stringify({
+          event: 'SKU_CREATED',
+          canonicalName: cleanName,
+          currentQtyMilli: params.input.currentQtyMilli,
+          sellingPricePaise: params.input.sellingPricePaise,
+          lastPurchasePricePaise: params.input.lastPurchasePricePaise,
+        }),
+        nowMs
+      ),
+  ];
+
+  if (params.input.trackQuantity && params.input.currentQtyMilli !== 0) {
+    stmts.push(
+      params.db
+        .prepare(
+          `INSERT INTO inventory_movements (
+            id, shop_id, inventory_item_id, movement_type, delta_qty_milli, qty_after_milli,
+            unit_cost_or_price_paise, reference_type, reference_id, business_date_ist, created_at_ms
+          ) VALUES (?1, ?2, ?3, 'MANUAL_ADJUSTMENT', ?4, ?4, ?5, 'MANUAL', ?3, ?6, ?7)`
+        )
+        .bind(
+          generateUlid(nowMs),
+          params.shopId,
+          newId,
+          params.input.currentQtyMilli,
+          params.input.lastPurchasePricePaise > 0
+            ? params.input.lastPurchasePricePaise
+            : params.input.sellingPricePaise,
+          params.businessDateIst,
+          nowMs
+        )
+    );
+  }
+
+  await params.db.batch(stmts);
+  const created = await params.db
+    .prepare(`${INV_SELECT_SQL} WHERE i.shop_id = ?1 AND i.id = ?2`)
+    .bind(params.shopId, newId)
+    .first<InvRow>();
+  return mapInventoryRow(created!);
+}
+
+export async function updateInventoryItem(params: {
+  db: D1Database;
+  shopId: string;
+  sessionId: string;
+  inventoryItemId: string;
+  businessDateIst: string;
+  patch: {
+    canonicalName?: string;
+    unitLabel?: string;
+    sellingPricePaise?: number;
+    lastPurchasePricePaise?: number;
+    mrpPaise?: number | null;
+    gstRateBps?: number;
+    trackQuantity?: boolean;
+    currentQtyMilli?: number;
+    lowStockThresholdMilli?: number;
+    preferredSupplierPartyId?: string | null;
+    supplierName?: string | null;
+    aliases?: string[];
+  };
+}): Promise<InventoryItemDto> {
+  const existing = await params.db
+    .prepare(
+      `SELECT id, canonical_name, normalized_key, phonetic_code, aliases_json, unit_label,
+              selling_price_paise, last_purchase_price_paise, mrp_paise, gst_rate_bps,
+              track_quantity, current_qty_milli, low_stock_threshold_milli,
+              preferred_supplier_party_id
+       FROM inventory_items
+       WHERE shop_id = ?1 AND id = ?2 AND is_archived = 0
+       LIMIT 1`
+    )
+    .bind(params.shopId, params.inventoryItemId)
+    .first<{
+      id: string;
+      canonical_name: string;
+      normalized_key: string;
+      phonetic_code: string;
+      aliases_json: string;
+      unit_label: string;
+      selling_price_paise: number;
+      last_purchase_price_paise: number;
+      mrp_paise: number | null;
+      gst_rate_bps: number;
+      track_quantity: number;
+      current_qty_milli: number;
+      low_stock_threshold_milli: number;
+      preferred_supplier_party_id: string | null;
+    }>();
+
+  if (!existing) throw new Error('ENTITY_NOT_FOUND');
+
+  const nowMs = Date.now();
+  const nextName = params.patch.canonicalName ? params.patch.canonicalName.trim() : existing.canonical_name;
+  const nextNorm = params.patch.canonicalName
+    ? normalizeLookupKey(nextName) || nextName.toLowerCase()
+    : existing.normalized_key;
+  const nextPhonetic = params.patch.canonicalName
+    ? computeIndicPhoneticCode(nextName) || 'SKU'
+    : existing.phonetic_code;
+
+  if (params.patch.canonicalName && nextNorm !== existing.normalized_key) {
+    const dup = await params.db
+      .prepare(
+        `SELECT id FROM inventory_items WHERE shop_id = ?1 AND normalized_key = ?2 AND is_archived = 0 AND id != ?3 LIMIT 1`
+      )
+      .bind(params.shopId, nextNorm, existing.id)
+      .first<{ id: string }>();
+    if (dup) {
+      throw new Error('VALIDATION_ERROR: Yeh item naam pehle se maujood hai.');
+    }
+  }
+
+  const nextUnit = params.patch.unitLabel ? params.patch.unitLabel.trim() || 'pcs' : existing.unit_label;
+  const nextSell = params.patch.sellingPricePaise ?? existing.selling_price_paise;
+  const nextCost = params.patch.lastPurchasePricePaise ?? existing.last_purchase_price_paise;
+  const nextMrp = params.patch.mrpPaise !== undefined ? params.patch.mrpPaise : existing.mrp_paise;
+  const nextGst = params.patch.gstRateBps ?? existing.gst_rate_bps;
+  const nextTrack =
+    params.patch.trackQuantity !== undefined
+      ? params.patch.trackQuantity
+        ? 1
+        : 0
+      : existing.track_quantity;
+  const nextQty = params.patch.currentQtyMilli ?? existing.current_qty_milli;
+  const nextThreshold = params.patch.lowStockThresholdMilli ?? existing.low_stock_threshold_milli;
+  const nextAliasesJson =
+    params.patch.aliases !== undefined
+      ? JSON.stringify(
+          Array.from(
+            new Set(
+              params.patch.aliases
+                .map((a) => a.trim())
+                .filter((a) => a && a.toLowerCase() !== nextName.toLowerCase())
+            )
+          ).slice(0, 20)
+        )
+      : existing.aliases_json;
+
+  const resolvedSup = await resolveSupplierIdForSku({
+    db: params.db,
+    shopId: params.shopId,
+    preferredSupplierPartyId: params.patch.preferredSupplierPartyId,
+    supplierName: params.patch.supplierName,
+  });
+  const nextSupplierId =
+    resolvedSup !== undefined ? resolvedSup : existing.preferred_supplier_party_id;
+
+  const stmts: D1PreparedStatement[] = [
+    params.db
+      .prepare(
+        `UPDATE inventory_items
+         SET canonical_name = ?1,
+             normalized_key = ?2,
+             phonetic_code = ?3,
+             aliases_json = ?4,
+             unit_label = ?5,
+             selling_price_paise = ?6,
+             last_purchase_price_paise = ?7,
+             mrp_paise = ?8,
+             gst_rate_bps = ?9,
+             track_quantity = ?10,
+             current_qty_milli = ?11,
+             low_stock_threshold_milli = ?12,
+             preferred_supplier_party_id = ?13,
+             updated_at_ms = ?14
+         WHERE shop_id = ?15 AND id = ?16`
+      )
+      .bind(
+        nextName,
+        nextNorm,
+        nextPhonetic,
+        nextAliasesJson,
+        nextUnit,
+        nextSell,
+        nextCost,
+        nextMrp,
+        nextGst,
+        nextTrack,
+        nextQty,
+        nextThreshold,
+        nextSupplierId ?? null,
+        nowMs,
+        params.shopId,
+        existing.id
+      ),
+    params.db
+      .prepare(
+        `INSERT INTO audit_logs (
+          id, shop_id, actor_session_id, action_type, entity_type, entity_id,
+          before_snapshot_json, after_snapshot_json, created_at_ms
+        ) VALUES (?1, ?2, ?3, 'STOCK_IN_APPROVED', 'INVENTORY_ITEM', ?4, ?5, ?6, ?7)`
+      )
+      .bind(
+        generateUlid(nowMs),
+        params.shopId,
+        params.sessionId,
+        existing.id,
+        JSON.stringify({
+          canonicalName: existing.canonical_name,
+          currentQtyMilli: existing.current_qty_milli,
+          sellingPricePaise: existing.selling_price_paise,
+          lastPurchasePricePaise: existing.last_purchase_price_paise,
+        }),
+        JSON.stringify({
+          event: 'SKU_UPDATED',
+          canonicalName: nextName,
+          currentQtyMilli: nextQty,
+          sellingPricePaise: nextSell,
+          lastPurchasePricePaise: nextCost,
+          preferredSupplierPartyId: nextSupplierId ?? null,
+        }),
+        nowMs
+      ),
+  ];
+
+  const qtyDelta = nextQty - existing.current_qty_milli;
+  if (qtyDelta !== 0) {
+    stmts.push(
+      params.db
+        .prepare(
+          `INSERT INTO inventory_movements (
+            id, shop_id, inventory_item_id, movement_type, delta_qty_milli, qty_after_milli,
+            unit_cost_or_price_paise, reference_type, reference_id, business_date_ist, created_at_ms
+          ) VALUES (?1, ?2, ?3, 'MANUAL_ADJUSTMENT', ?4, ?5, ?6, 'MANUAL', ?3, ?7, ?8)`
+        )
+        .bind(
+          generateUlid(nowMs),
+          params.shopId,
+          existing.id,
+          qtyDelta,
+          nextQty,
+          nextCost > 0 ? nextCost : nextSell,
+          params.businessDateIst,
+          nowMs
+        )
+    );
+  }
+
+  if (nextCost > 0 && nextCost !== existing.last_purchase_price_paise) {
+    const backfillStmts = await build7DayCostBackfillStatements({
+      db: params.db,
+      shopId: params.shopId,
+      inventoryItemId: existing.id,
+      purchaseUnitPricePaise: nextCost,
+      referenceDateIst: params.businessDateIst,
+      nowMs,
+    });
+    stmts.push(...backfillStmts);
+  }
+
+  await params.db.batch(stmts);
+  const updated = await params.db
+    .prepare(`${INV_SELECT_SQL} WHERE i.shop_id = ?1 AND i.id = ?2`)
+    .bind(params.shopId, existing.id)
+    .first<InvRow>();
+  return mapInventoryRow(updated!);
+}
+
+export async function archiveInventoryItem(params: {
+  db: D1Database;
+  shopId: string;
+  sessionId: string;
+  inventoryItemId: string;
+}): Promise<{ deletedId: string }> {
+  const existing = await params.db
+    .prepare(
+      `SELECT id, canonical_name, current_qty_milli
+       FROM inventory_items
+       WHERE shop_id = ?1 AND id = ?2 AND is_archived = 0
+       LIMIT 1`
+    )
+    .bind(params.shopId, params.inventoryItemId)
+    .first<{ id: string; canonical_name: string; current_qty_milli: number }>();
+
+  if (!existing) throw new Error('ENTITY_NOT_FOUND');
+
+  const nowMs = Date.now();
+  await params.db.batch([
+    params.db
+      .prepare(
+        `UPDATE inventory_items SET is_archived = 1, updated_at_ms = ?1 WHERE shop_id = ?2 AND id = ?3`
+      )
+      .bind(nowMs, params.shopId, existing.id),
+    params.db
+      .prepare(
+        `INSERT INTO audit_logs (
+          id, shop_id, actor_session_id, action_type, entity_type, entity_id,
+          before_snapshot_json, after_snapshot_json, created_at_ms
+        ) VALUES (?1, ?2, ?3, 'STOCK_IN_APPROVED', 'INVENTORY_ITEM', ?4, ?5, ?6, ?7)`
+      )
+      .bind(
+        generateUlid(nowMs),
+        params.shopId,
+        params.sessionId,
+        existing.id,
+        JSON.stringify({ canonicalName: existing.canonical_name, currentQtyMilli: existing.current_qty_milli }),
+        JSON.stringify({ event: 'SKU_DELETED' }),
+        nowMs
+      ),
+  ]);
+
+  return { deletedId: existing.id };
+}
+
+export async function listInventoryMovements(params: {
+  db: D1Database;
+  shopId: string;
+  inventoryItemId: string;
+}): Promise<InventoryMovementDto[]> {
+  const res = await params.db
+    .prepare(
+      `SELECT id, movement_type, delta_qty_milli, qty_after_milli,
+              unit_cost_or_price_paise, reference_type, business_date_ist, created_at_ms
+       FROM inventory_movements
+       WHERE shop_id = ?1 AND inventory_item_id = ?2
+       ORDER BY created_at_ms DESC
+       LIMIT 12`
+    )
+    .bind(params.shopId, params.inventoryItemId)
+    .all<{
+      id: string;
+      movement_type: string;
+      delta_qty_milli: number;
+      qty_after_milli: number;
+      unit_cost_or_price_paise: number | null;
+      reference_type: string | null;
+      business_date_ist: string;
+      created_at_ms: number;
+    }>();
+
+  return (res.results ?? []).map((r) => ({
+    id: r.id,
+    movementType: r.movement_type,
+    deltaQtyMilli: r.delta_qty_milli,
+    qtyAfterMilli: r.qty_after_milli,
+    unitCostOrPricePaise: r.unit_cost_or_price_paise,
+    referenceType: r.reference_type,
+    businessDateIst: r.business_date_ist,
+    createdAtMs: r.created_at_ms,
+  }));
 }

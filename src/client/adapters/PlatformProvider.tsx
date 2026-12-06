@@ -30,6 +30,23 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         appStore.setState({ outboundQueue: records });
       },
       onItemSynced(summary) {
+        const resp = summary.responseData as
+          | {
+              intent?: string;
+              stockQueryItems?: import('@shared/contracts').InventoryItemDto[];
+              updatedInventoryItems?: import('@shared/contracts').InventoryItemDto[];
+            }
+          | undefined;
+        const invUpdates =
+          resp?.updatedInventoryItems && resp.updatedInventoryItems.length > 0
+            ? resp.updatedInventoryItems
+            : resp?.intent === 'WALK_TALK_STOCK' && resp.stockQueryItems && resp.stockQueryItems.length > 0
+              ? resp.stockQueryItems
+              : [];
+        if (invUpdates.length > 0) {
+          appStore.upsertInventoryItemsLocally(invUpdates);
+          void localStore.upsertInventoryItems(invUpdates).catch(() => undefined);
+        }
         appStore.showToast('EMERALD', `Sync ho gaya: ${summary.label}`);
         void fetchAndHydrateBootstrap((d) => localStore.hydrateFromBootstrap(d)).catch(() => undefined);
       },

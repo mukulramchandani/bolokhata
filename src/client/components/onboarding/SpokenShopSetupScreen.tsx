@@ -371,7 +371,7 @@ export const SpokenShopSetupScreen: React.FC<Props> = ({ shop }) => {
                 ) : (
                   <Store className="w-3 h-3" />
                 )}
-                <span>{isServiceTrade ? 'Service OS' : 'Retail OS'}</span>
+                <span>{isServiceTrade ? 'Service Billing' : 'Retail Billing'}</span>
               </span>
             </div>
 

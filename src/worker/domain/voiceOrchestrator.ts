@@ -59,6 +59,7 @@ import {
 import {
   approveStockInStaging,
   listInventoryAndStaging,
+  listInventoryItemsByIds,
   upsertWalkTalkStock,
 } from './inventoryService';
 import { computeLiveGallaSummary, createExpense, reconcileGalla, undoExpense } from './gallaService';
@@ -1041,6 +1042,7 @@ export class VoiceTurnOrchestrator {
     let updatedShopProfile: ShopProfileDto | undefined;
     let dueReminders: VoiceTurnResponseDto['dueReminders'];
     let stockQueryItems: VoiceTurnResponseDto['stockQueryItems'];
+    let updatedInventoryItems: VoiceTurnResponseDto['updatedInventoryItems'];
     let analyticsHighlightCard: VoiceTurnResponseDto['analyticsHighlightCard'];
     let undoToken: VoiceTurnResponseDto['undoToken'];
     let quickSwitch: VoiceTurnResponseDto['quickSwitch'];
@@ -1194,6 +1196,14 @@ export class VoiceTurnOrchestrator {
         committedTransaction = transaction;
         entityType = 'TRANSACTION';
         entityId = transaction.id;
+        if (shop.enableInventory && transaction.items && transaction.items.length > 0) {
+          const txItemIds = transaction.items
+            .map((it) => it.inventoryItemId)
+            .filter((id): id is string => Boolean(id));
+          if (txItemIds.length > 0) {
+            updatedInventoryItems = await listInventoryItemsByIds(this.deps.db, shop.id, txItemIds);
+          }
+        }
         undoToken = { entityType: 'TRANSACTION', entityId: transaction.id, expiresAtMs: transaction.undoExpiresAtMs };
         if (assumedMode === 'UPI') {
           quickSwitch = buildPaymentModeQuickSwitch({
@@ -1285,6 +1295,14 @@ export class VoiceTurnOrchestrator {
         committedTransaction = transaction;
         entityType = 'TRANSACTION';
         entityId = transaction.id;
+        if (shop.enableInventory && transaction.items && transaction.items.length > 0) {
+          const txItemIds = transaction.items
+            .map((it) => it.inventoryItemId)
+            .filter((id): id is string => Boolean(id));
+          if (txItemIds.length > 0) {
+            updatedInventoryItems = await listInventoryItemsByIds(this.deps.db, shop.id, txItemIds);
+          }
+        }
         undoToken = { entityType: 'TRANSACTION', entityId: transaction.id, expiresAtMs: transaction.undoExpiresAtMs };
         if (modeWasAssumed || assumedMode === 'UPI') {
           quickSwitch = buildPaymentModeQuickSwitch({
@@ -1443,6 +1461,16 @@ export class VoiceTurnOrchestrator {
       }
 
       case 'WALK_TALK_STOCK': {
+        let walkSupplierId: string | null = null;
+        if (extraction.party_ref?.spoken_name) {
+          const supRes = await resolveOrAskParty({
+            ...extraction.party_ref,
+            role: 'SUPPLIER',
+          });
+          if (supRes.ok) {
+            walkSupplierId = supRes.partyId;
+          }
+        }
         const counts = extraction.items.map((it) => {
           const { qtyMilli, unitLabel } = normalizeSpokenUnitAndQty(it.qty, it.unit, extraction.raw_transcript);
           return {
@@ -1457,10 +1485,15 @@ export class VoiceTurnOrchestrator {
           shopId: shop.id,
           businessDateIst: meta.businessDateIst,
           voiceTurnId,
+          preferredSupplierPartyId: walkSupplierId,
           counts,
         });
+        updatedInventoryItems = stockQueryItems;
         entityType = 'INVENTORY';
         entityId = stockQueryItems[0]?.id ?? null;
+        if ((!extraction.spoken_confirmation_draft || extraction.spoken_confirmation_draft === 'Ho gaya!') && stockQueryItems[0]) {
+          spokenReply = `${stockQueryItems[0].canonicalName} ${formatQtyMilli(stockQueryItems[0].currentQtyMilli)} ${stockQueryItems[0].unitLabel} stock mein save ho gaya.`;
+        }
         break;
       }
 
@@ -1493,6 +1526,12 @@ export class VoiceTurnOrchestrator {
         });
         stagedStockIn = approved.staging;
         committedTransaction = approved.transaction;
+        const afterInv = await listInventoryAndStaging({ db: this.deps.db, shopId: shop.id });
+        const approvedNames = new Set(target.lines.map((l) => l.itemName.trim().toLowerCase()));
+        updatedInventoryItems = afterInv.items.filter((it) =>
+          approvedNames.has(it.canonicalName.toLowerCase()) ||
+          target.lines.some((l) => l.matchedInventoryItemId === it.id)
+        );
         entityType = 'STOCK_STAGING';
         entityId = approved.staging.id;
         break;
@@ -1618,6 +1657,7 @@ export class VoiceTurnOrchestrator {
         if (returnItems.length > 0 && shop.enableInventory) {
           const { items: invCatalog } = await listInventoryAndStaging({ db: this.deps.db, shopId: shop.id });
           const restoreStmts: D1PreparedStatement[] = [];
+          const restoredIds: string[] = [];
           const nowMs = Date.now();
           for (const ret of returnItems) {
             const matchedInv =
@@ -1625,6 +1665,7 @@ export class VoiceTurnOrchestrator {
               invCatalog.find((i) => i.canonicalName.toLowerCase() === ret.itemName.toLowerCase());
             if (matchedInv && matchedInv.trackQuantity) {
               const nextQty = matchedInv.currentQtyMilli + ret.qtyMilli;
+              restoredIds.push(matchedInv.id);
               restoreStmts.push(
                 this.deps.db
                   .prepare(
@@ -1654,6 +1695,7 @@ export class VoiceTurnOrchestrator {
           }
           if (restoreStmts.length > 0) {
             await this.deps.db.batch(restoreStmts);
+            updatedInventoryItems = await listInventoryItemsByIds(this.deps.db, shop.id, restoredIds);
           }
         }
 
@@ -2225,6 +2267,14 @@ export class VoiceTurnOrchestrator {
           committedTransaction = res.card;
           entityType = 'TRANSACTION';
           entityId = res.card.id;
+          if (shop.enableInventory && res.card.items && res.card.items.length > 0) {
+            const undoneItemIds = res.card.items
+              .map((it) => it.inventoryItemId)
+              .filter((id): id is string => Boolean(id));
+            if (undoneItemIds.length > 0) {
+              updatedInventoryItems = await listInventoryItemsByIds(this.deps.db, shop.id, undoneItemIds);
+            }
+          }
           spokenReply = buildCommittedTransactionReply({
             locale: extraction.detected_locale,
             tx: res.card,
@@ -2298,6 +2348,7 @@ export class VoiceTurnOrchestrator {
         updatedShopProfile,
         dueReminders,
         stockQueryItems,
+        updatedInventoryItems,
         analyticsHighlightCard,
         undoToken,
         quickSwitch,

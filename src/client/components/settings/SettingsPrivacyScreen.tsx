@@ -604,7 +604,7 @@ export const SettingsPrivacyScreen: React.FC = () => {
       {/* Required v1.1 Footer */}
       <footer className="text-center pt-1 pb-4">
         <p className="font-mono text-[11px] font-bold tracking-wide text-[#5C6B80]">
-          BoloKhata OS • v1.1 • Built for Bharat
+          BoloKhata • v1.1 • Built for Bharat
         </p>
       </footer>
 

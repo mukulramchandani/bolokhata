@@ -1,14 +1,24 @@
 // src/worker/routes/inventory.ts
 import { Hono } from 'hono';
-import { ApproveStockInReqSchema, MergeSkuReqSchema, QuickSetItemCostReqSchema } from '@shared/contracts';
+import {
+  ApproveStockInReqSchema,
+  CreateInventoryItemReqSchema,
+  MergeSkuReqSchema,
+  QuickSetItemCostReqSchema,
+  UpdateInventoryItemReqSchema,
+} from '@shared/contracts';
 import { generateUlid } from '@shared/ulid';
 import { getCurrentIstDate } from '@shared/istDate';
 import type { HonoAppEnv } from '../env';
 import { sessionAuthMiddleware } from '../middleware/sessionAuth';
 import {
   approveStockInStaging,
+  archiveInventoryItem,
+  createInventoryItem,
   listInventoryAndStaging,
+  listInventoryMovements,
   mergeInventorySkus,
+  updateInventoryItem,
   updateInventoryItemCost,
   upsertWalkTalkStock,
 } from '../domain/inventoryService';
@@ -37,6 +47,26 @@ inventoryRoutes.get('/', async (c) => {
     requestId: c.get('requestId'),
     serverTimeMs: Date.now(),
     data,
+  });
+});
+
+inventoryRoutes.post('/', async (c) => {
+  const auth = c.get('auth')!;
+  const body = CreateInventoryItemReqSchema.parse(await c.req.json());
+
+  const item = await createInventoryItem({
+    db: c.env.DB,
+    shopId: auth.shop.id,
+    sessionId: auth.sessionId,
+    businessDateIst: getCurrentIstDate(),
+    input: body,
+  });
+
+  return c.json({
+    ok: true,
+    requestId: c.get('requestId'),
+    serverTimeMs: Date.now(),
+    data: item,
   });
 });
 
@@ -203,6 +233,23 @@ inventoryRoutes.post('/merge', async (c) => {
   });
 });
 
+inventoryRoutes.get('/:id/movements', async (c) => {
+  const auth = c.get('auth')!;
+  const inventoryItemId = c.req.param('id');
+  const movements = await listInventoryMovements({
+    db: c.env.DB,
+    shopId: auth.shop.id,
+    inventoryItemId,
+  });
+
+  return c.json({
+    ok: true,
+    requestId: c.get('requestId'),
+    serverTimeMs: Date.now(),
+    data: { movements },
+  });
+});
+
 inventoryRoutes.patch('/:id/cost', async (c) => {
   const auth = c.get('auth')!;
   const inventoryItemId = c.req.param('id');
@@ -223,5 +270,46 @@ inventoryRoutes.patch('/:id/cost', async (c) => {
     requestId: c.get('requestId'),
     serverTimeMs: Date.now(),
     data: updated,
+  });
+});
+
+inventoryRoutes.patch('/:id', async (c) => {
+  const auth = c.get('auth')!;
+  const inventoryItemId = c.req.param('id');
+  const body = UpdateInventoryItemReqSchema.parse(await c.req.json());
+
+  const updated = await updateInventoryItem({
+    db: c.env.DB,
+    shopId: auth.shop.id,
+    sessionId: auth.sessionId,
+    inventoryItemId,
+    businessDateIst: getCurrentIstDate(),
+    patch: body,
+  });
+
+  return c.json({
+    ok: true,
+    requestId: c.get('requestId'),
+    serverTimeMs: Date.now(),
+    data: updated,
+  });
+});
+
+inventoryRoutes.delete('/:id', async (c) => {
+  const auth = c.get('auth')!;
+  const inventoryItemId = c.req.param('id');
+
+  const res = await archiveInventoryItem({
+    db: c.env.DB,
+    shopId: auth.shop.id,
+    sessionId: auth.sessionId,
+    inventoryItemId,
+  });
+
+  return c.json({
+    ok: true,
+    requestId: c.get('requestId'),
+    serverTimeMs: Date.now(),
+    data: res,
   });
 });

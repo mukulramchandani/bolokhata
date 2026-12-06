@@ -2,6 +2,7 @@
 import React, { useState } from 'react';
 import { motion } from 'framer-motion';
 import { IndianRupee, Sparkles, X } from 'lucide-react';
+import type { InventoryItemDto } from '@shared/contracts';
 import { formatInr, paiseToRupees, rupeesToPaise } from '@shared/currency';
 import { apiFetchJson, appStore } from '../../state/appStore';
 
@@ -42,14 +43,15 @@ export const QuickCostModal: React.FC<Props> = ({ target, onClose, onSaved }) =>
     const activityId = `quick-cost:${target.inventoryItemId}`;
     appStore.beginLiveActivity(activityId, `${target.canonicalName} ka khareed bhav save ho raha hai...`);
 
-    void apiFetchJson(`/api/inventory/${encodeURIComponent(target.inventoryItemId)}/cost`, {
+    void apiFetchJson<InventoryItemDto>(`/api/inventory/${encodeURIComponent(target.inventoryItemId)}/cost`, {
       method: 'PATCH',
       body: JSON.stringify({
         purchaseUnitPricePaise: costPaise,
         ...(sellingPaise && sellingPaise > 0 ? { sellingUnitPricePaise: sellingPaise } : {}),
       }),
     })
-      .then(() => {
+      .then((res) => {
+        if (res.data) appStore.upsertInventoryItemsLocally([res.data]);
         appStore.finishLiveActivity(
           activityId,
           'EMERALD',

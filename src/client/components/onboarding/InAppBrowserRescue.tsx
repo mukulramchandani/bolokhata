@@ -29,7 +29,7 @@ export const InAppBrowserRescue: React.FC<Props> = ({ info, onContinueAnyway }) 
           <div className="flex items-center justify-between gap-2">
             <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full obsidian-glass text-[#F8FAFC] border border-white/15">
               <BoloKhataLogo size={24} />
-              <span className="font-display font-bold text-sm">BoloKhata OS</span>
+              <span className="font-display font-bold text-sm">BoloKhata</span>
             </div>
             <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#FEF3C7] text-[#78350F] text-xs font-bold border border-[#F59E0B]/40">
               <Smartphone className="w-3.5 h-3.5" />

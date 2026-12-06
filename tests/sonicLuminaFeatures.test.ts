@@ -979,4 +979,209 @@ describe('Sonic Lumina Features & Enhancements', () => {
     expect(markRes.status).toBe(200);
     expect(markRes.json.data.remindedAtMs).toBeGreaterThan(0);
   });
+
+  it('supports manual SKU add, distributor assignment, edit, movement history, voice stock response & archive delete', async () => {
+    const guestRes = await apiJson<{ sessionId: string }>('/api/auth/guest', {
+      method: 'POST',
+      body: {
+        deviceInstallId: `sku-crud-${generateUlid()}`,
+        preferredLocale: 'hi-IN',
+        turnstileToken: 'test-pass',
+      },
+    });
+    const cookie = extractSessionCookie(guestRes.res);
+    const consentHash = await sha256Hex(getCanonicalDpdpNoticeString('hi-IN'));
+    await apiJson('/api/onboarding/consent', {
+      method: 'POST',
+      cookie,
+      body: {
+        noticeVersion: DPDP_NOTICE_VERSION,
+        noticeLocale: 'hi-IN',
+        noticeTextSha256: consentHash,
+        micEphemeralConsented: true,
+        cameraOcrConsented: true,
+        dataRightsAcknowledged: true,
+      },
+    });
+
+    // 1. Create SKU with cost, selling price, MRP, GST, initial stock & new distributor
+    const createRes = await apiJson<InventoryItemDto>('/api/inventory', {
+      method: 'POST',
+      cookie,
+      body: {
+        canonicalName: 'Ashirvaad Atta 5kg',
+        unitLabel: 'bag',
+        sellingPricePaise: 26_500,
+        lastPurchasePricePaise: 22_000,
+        mrpPaise: 28_000,
+        gstRateBps: 500,
+        trackQuantity: true,
+        currentQtyMilli: 12_000,
+        lowStockThresholdMilli: 4000,
+        supplierName: 'Annapurna Distributors',
+        aliases: ['atta', 'ashirvaad'],
+      },
+    });
+    expect(createRes.status).toBe(200);
+    expect(createRes.json.data.canonicalName).toBe('Ashirvaad Atta 5kg');
+    expect(createRes.json.data.preferredSupplierName).toContain('Annapurna Distributors');
+    expect(createRes.json.data.lastPurchasePricePaise).toBe(22_000);
+    expect(createRes.json.data.mrpPaise).toBe(28_000);
+
+    const skuId = createRes.json.data.id;
+
+    // 2. Verify GET /api/inventory returns no-store & populated supplier metadata
+    const listRes = await apiJson<{ items: InventoryItemDto[] }>('/api/inventory', { cookie });
+    expect(listRes.status).toBe(200);
+    expect(listRes.res.headers.get('cache-control')).toBe('no-store');
+    expect(listRes.json.data.items.some((i) => i.id === skuId && i.preferredSupplierName?.includes('Annapurna'))).toBe(true);
+
+    // 3. Edit SKU (price, cost, stock qty, distributor)
+    const patchRes = await apiJson<InventoryItemDto>(`/api/inventory/${encodeURIComponent(skuId)}`, {
+      method: 'PATCH',
+      cookie,
+      body: {
+        canonicalName: 'Aashirvaad Shudh Atta 5kg',
+        sellingPricePaise: 27_000,
+        lastPurchasePricePaise: 22_500,
+        currentQtyMilli: 18_000,
+        supplierName: 'Bharat Grain Depot',
+      },
+    });
+    expect(patchRes.status).toBe(200);
+    expect(patchRes.json.data.canonicalName).toBe('Aashirvaad Shudh Atta 5kg');
+    expect(patchRes.json.data.currentQtyMilli).toBe(18_000);
+    expect(patchRes.json.data.preferredSupplierName).toContain('Bharat Grain Depot');
+
+    // 4. Verify movements logged for create (+12) and edit (+6)
+    const movRes = await apiJson<{ movements: Array<{ deltaQtyMilli: number; qtyAfterMilli: number }> }>(
+      `/api/inventory/${encodeURIComponent(skuId)}/movements`,
+      { cookie },
+    );
+    expect(movRes.status).toBe(200);
+    expect(movRes.json.data.movements).toHaveLength(2);
+    expect(movRes.json.data.movements[0]?.qtyAfterMilli).toBe(18_000);
+
+    // 5. Delete (soft-archive) SKU and verify it disappears from GET /api/inventory
+    const delRes = await apiJson<{ deletedId: string }>(`/api/inventory/${encodeURIComponent(skuId)}`, {
+      method: 'DELETE',
+      cookie,
+    });
+    expect(delRes.status).toBe(200);
+    expect(delRes.json.data.deletedId).toBe(skuId);
+
+    const listAfterDel = await apiJson<{ items: InventoryItemDto[] }>('/api/inventory', { cookie });
+    expect(listAfterDel.json.data.items.some((i) => i.id === skuId)).toBe(false);
+  });
+
+  it('populates updatedInventoryItems on WALK_TALK_STOCK voice turn responses', async () => {
+    const shopId = generateUlid();
+    const todayIst = getCurrentIstDate();
+    const nowMs = Date.now();
+
+    await typedEnv.DB.prepare(
+      `INSERT INTO shops (id, shop_name, trade_category, primary_vertical_mode, enable_inventory, preferred_locale, next_invoice_seq, next_job_seq, created_at_ms, updated_at_ms)
+       VALUES (?1, 'Walk Talk Kirana', 'KIRANA_GROCERY', 'RETAIL_STOCK', 1, 'hi-IN', 1, 1, ?2, ?2)`,
+    )
+      .bind(shopId, nowMs)
+      .run();
+
+    const mockExtractor: IMultimodalExtractor = {
+      async extractVoiceTurn() {
+        return {
+          model: 'gemini-3-flash-preview',
+          latencyMs: 40,
+          result: {
+            detected_locale: 'hi-IN',
+            acoustic_quality: 'CLEAN',
+            raw_transcript: 'Surf Excel 30 packet add karo Mahaveer Distributors se',
+            intent: 'WALK_TALK_STOCK',
+            intent_confidence: 0.96,
+            amount_confidence: 0.95,
+            party_confidence: 0.95,
+            payment_mode_confidence: 0.95,
+            party_ref: { spoken_name: 'Mahaveer Distributors', role: 'SUPPLIER' },
+            items: [{ name: 'Surf Excel', qty: 30, unit: 'pkt', unit_price_inr: 20, item_kind: 'PRODUCT' }],
+            explicit_total_inr: null,
+            payment_splits: [],
+            expenses: [],
+            clarification_options: [],
+            spoken_confirmation_draft: 'Surf Excel 30 packet stock mein save ho gaya.',
+          },
+        };
+      },
+      async reconcileTranscript() {
+        throw new Error('not used');
+      },
+      async extractSnapBill() {
+        throw new Error('not used');
+      },
+    };
+    const mockAsr: IAsrProvider = { name: 'gcp-chirp-2', async transcribe() { return null; } };
+    const mockTts: ITtsProvider = {
+      async synthesize({ text, locale }) {
+        return { latencyMs: 2, payload: { mode: 'CLIENT_SPEECH_SYNTHESIS', provider: 'client-webspeech', locale, spokenText: text } };
+      },
+    };
+
+    const orch = new VoiceTurnOrchestrator({
+      db: typedEnv.DB,
+      mediaBucket: typedEnv.MEDIA_BUCKET,
+      extractor: mockExtractor,
+      primaryAsr: mockAsr,
+      fallbackAsr: mockAsr,
+      tts: mockTts,
+    });
+
+    const out = await orch.processVoiceTurn({
+      auth: {
+        sessionId: generateUlid(),
+        sessionState: 'GUEST_ACTIVE',
+        clientIpHash: 'hash',
+        userAgentShort: 'vitest',
+        shop: {
+          id: shopId,
+          shopName: 'Walk Talk Kirana',
+          ownerName: null,
+          tradeCategory: 'KIRANA_GROCERY',
+          primaryVerticalMode: 'RETAIL_STOCK',
+          enableJobCards: false,
+          enableInventory: true,
+          preferredLocale: 'hi-IN',
+          cityLocality: null,
+          stateCode: null,
+          isGuest: true,
+          phoneE164: null,
+          upiVpa: null,
+          upiPayeeName: null,
+          gstEnabled: false,
+          gstin: null,
+          defaultGstRateBps: 0,
+          onboardingStep: 'COMPLETED',
+          nextInvoiceSeq: 1,
+          nextJobSeq: 1,
+          voicePipelineFlag: 'SINGLE_HOP_GEMINI',
+        },
+      },
+      meta: {
+        idempotencyKey: generateUlid(),
+        businessDateIst: todayIst,
+        clientRecordedAtMs: nowMs,
+        audioDurationMs: 1900,
+        audioSnrDb: 22,
+        activeScreenContext: 'INVENTORY',
+        offlineReplayed: false,
+        deferTts: true,
+      },
+      audioBytes: new Uint8Array([1, 2, 3, 4]).buffer,
+      mimeType: 'audio/webm',
+    });
+
+    expect(out.response.gateOutcome).toBe('COMMITTED');
+    expect(out.response.intent).toBe('WALK_TALK_STOCK');
+    expect(out.response.updatedInventoryItems).toHaveLength(1);
+    expect(out.response.updatedInventoryItems?.[0]?.canonicalName).toBe('Surf Excel');
+    expect(out.response.updatedInventoryItems?.[0]?.currentQtyMilli).toBe(30_000);
+    expect(out.response.updatedInventoryItems?.[0]?.preferredSupplierName).toContain('Mahaveer Distributors');
+  });
 });

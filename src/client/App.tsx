@@ -179,7 +179,7 @@ const RootRouter: React.FC = () => {
       <div className="min-h-[100dvh] bg-[#F2F5FA] ambient-mesh-emerald flex flex-col items-center justify-center gap-3 px-4 pt-[env(safe-area-inset-top,0px)] pb-[env(safe-area-inset-bottom,0px)]">
         <BoloKhataLogo size={64} className="animate-pulse rounded-full shadow-lg" />
         <div className="font-display text-sm font-bold text-[#475569]">
-          BoloKhata OS khul raha hai...
+          BoloKhata khul raha hai...
         </div>
       </div>
     );

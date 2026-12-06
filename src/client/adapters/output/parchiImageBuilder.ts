@@ -221,7 +221,7 @@ export async function generateDigitalParchiPngBlob(params: {
   ctx.textAlign = 'center';
   ctx.fillStyle = '#5C6B80';
   ctx.font = 'bold 13px system-ui, sans-serif';
-  ctx.fillText('Generated cleanly with BoloKhata Voice OS', W / 2, H - 42);
+  ctx.fillText('Generated cleanly with BoloKhata • Smart Ledger', W / 2, H - 42);
 
   return new Promise((resolve, reject) => {
     canvas.toBlob((blob) => {

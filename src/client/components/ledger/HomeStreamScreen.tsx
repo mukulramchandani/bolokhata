@@ -217,6 +217,15 @@ export const HomeStreamScreen: React.FC<Props> = ({ onOpenManualEntry, onOpenCam
     })
       .then(async (res) => {
         appStore.applyVoiceTurnResolved(turn.idempotencyKey, res.data, Date.now(), tempTxId);
+        const invUpdates =
+          res.data.updatedInventoryItems && res.data.updatedInventoryItems.length > 0
+            ? res.data.updatedInventoryItems
+            : res.data.intent === 'WALK_TALK_STOCK' && res.data.stockQueryItems && res.data.stockQueryItems.length > 0
+              ? res.data.stockQueryItems
+              : [];
+        if (invUpdates.length > 0) {
+          void localStore.upsertInventoryItems(invUpdates).catch(() => undefined);
+        }
         appStore.finishLiveActivity(
           activityId,
           'EMERALD',

@@ -49,6 +49,8 @@ export interface OptimisticSnapshot {
   todayTransactions: TransactionCardDto[];
   todayExpenses: ExpenseDto[];
   openJobCards: JobCardDto[];
+  inventoryItems: InventoryItemDto[];
+  lowStockCount: number;
   pendingStaging: StockStagingDto[];
   todayGalla: GallaSummaryDto | null;
   parties: PartySummaryDto[];
@@ -257,6 +259,22 @@ function upsertAtTop<T extends { id: string }>(list: T[], item: T): T[] {
   return next;
 }
 
+function upsertInventoryItemsIntoList(
+  existing: InventoryItemDto[],
+  incoming: InventoryItemDto[]
+): InventoryItemDto[] {
+  if (incoming.length === 0) return existing;
+  const incomingById = new Map(incoming.map((it) => [it.id, it]));
+  const updatedExisting = existing.map((it) => incomingById.get(it.id) ?? it);
+  const existingIds = new Set(existing.map((it) => it.id));
+  const brandNew = incoming.filter((it) => !existingIds.has(it.id));
+  return [...brandNew, ...updatedExisting];
+}
+
+function computeLowStockCount(items: InventoryItemDto[]): number {
+  return items.filter((i) => i.trackQuantity && i.currentQtyMilli <= i.lowStockThresholdMilli).length;
+}
+
 export const appStore = {
   getState(): AppState {
     return state;
@@ -340,6 +358,8 @@ export const appStore = {
     let nextTx = state.todayTransactions;
     let nextExpenses = state.todayExpenses;
     let nextJobs = state.openJobCards;
+    let nextInventory = state.inventoryItems;
+    let nextLowStock = state.lowStockCount;
     let nextStaging = state.pendingStaging;
     let nextVerifyId = state.verifyStagingSheetId;
     let nextGalla = state.todayGalla;
@@ -394,6 +414,18 @@ export const appStore = {
       nextGalla = out.reconciledGalla;
     }
 
+    const invUpdates =
+      out.updatedInventoryItems && out.updatedInventoryItems.length > 0
+        ? out.updatedInventoryItems
+        : out.intent === 'WALK_TALK_STOCK' && out.stockQueryItems && out.stockQueryItems.length > 0
+          ? out.stockQueryItems
+          : [];
+    if (invUpdates.length > 0) {
+      nextInventory = upsertInventoryItemsIntoList(nextInventory, invUpdates);
+      nextLowStock = computeLowStockCount(nextInventory);
+      nextFirstSaved = true;
+    }
+
     let nextActivities = state.liveActivities;
     let voiceActivity: LiveActivityItem | null = null;
     if (out.committedTransaction) {
@@ -427,6 +459,18 @@ export const appStore = {
         status: 'DONE',
         tone: 'AMBER',
         text: 'Supplier bill verify ke liye ready',
+        createdAtMs: nowMs,
+      };
+    } else if (out.intent === 'WALK_TALK_STOCK' || invUpdates.length > 0) {
+      voiceActivity = {
+        id: `voice:${out.voiceTurnId}`,
+        status: 'DONE',
+        tone: 'EMERALD',
+        text:
+          out.tts.spokenText ||
+          (invUpdates[0]
+            ? `${invUpdates[0].canonicalName} stock update ho gaya!`
+            : 'Stock update ho gaya!'),
         createdAtMs: nowMs,
       };
     }
@@ -510,6 +554,8 @@ export const appStore = {
       todayTransactions: nextTx,
       todayExpenses: nextExpenses,
       openJobCards: nextJobs,
+      inventoryItems: nextInventory,
+      lowStockCount: nextLowStock,
       pendingStaging: nextStaging,
       verifyStagingSheetId: nextVerifyId,
       todayGalla: nextGalla,
@@ -826,6 +872,8 @@ export const appStore = {
       todayTransactions: state.todayTransactions,
       todayExpenses: state.todayExpenses,
       openJobCards: state.openJobCards,
+      inventoryItems: state.inventoryItems,
+      lowStockCount: state.lowStockCount,
       pendingStaging: state.pendingStaging,
       todayGalla: state.todayGalla,
       parties: state.parties,
@@ -998,6 +1046,31 @@ export const appStore = {
     };
     emit();
   },
+  upsertInventoryItemsLocally(items: InventoryItemDto[], replaceTempId?: string): void {
+    if (items.length === 0) return;
+    mutationSeq += 1;
+    const baseList = replaceTempId
+      ? state.inventoryItems.filter((it) => it.id !== replaceTempId)
+      : state.inventoryItems;
+    const nextInventory = upsertInventoryItemsIntoList(baseList, items);
+    state = {
+      ...state,
+      inventoryItems: nextInventory,
+      lowStockCount: computeLowStockCount(nextInventory),
+      firstBillSavedOnce: true,
+    };
+    emit();
+  },
+  removeInventoryItemLocally(itemId: string): void {
+    mutationSeq += 1;
+    const nextInventory = state.inventoryItems.filter((it) => it.id !== itemId);
+    state = {
+      ...state,
+      inventoryItems: nextInventory,
+      lowStockCount: computeLowStockCount(nextInventory),
+    };
+    emit();
+  },
   applyBootstrap(data: BootstrapDto): void {
     const hasBillsOrJobs = data.todayTransactions.length > 0 || data.openJobCards.length > 0;
     const nowMs = Date.now();
@@ -1098,7 +1171,9 @@ export async function fetchAndHydrateBootstrap(
   const run = async (): Promise<BootstrapDto | null> => {
     const dateIst = getCurrentIstDate();
     try {
-      const res = await apiFetchJson<BootstrapDto>(`/api/bootstrap?dateIst=${dateIst}`);
+      const res = await apiFetchJson<BootstrapDto>(`/api/bootstrap?dateIst=${dateIst}`, {
+        cache: 'no-store',
+      });
       if (mutationSeq > startSeq) {
         // Another optimistic bill resolved while bootstrap was in flight — fetch fresh state once
         inFlightBootstrap = null;

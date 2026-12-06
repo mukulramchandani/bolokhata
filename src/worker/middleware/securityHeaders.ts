@@ -47,6 +47,11 @@ export const securityHeadersMiddleware = createMiddleware<HonoAppEnv>(async (c, 
 
   await next();
 
+  const reqPath = new URL(c.req.url).pathname;
+  if (method === 'GET' && reqPath.startsWith('/api/') && !reqPath.startsWith('/api/media/')) {
+    c.header('Cache-Control', 'no-store');
+  }
+
   c.header('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
   c.header('X-Content-Type-Options', 'nosniff');
   c.header('X-Frame-Options', 'DENY');

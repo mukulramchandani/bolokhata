@@ -1,19 +1,22 @@
 // src/client/components/inventory/InventoryScreen.tsx
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   AlertTriangle,
   Camera,
+  ChevronRight,
   GitMerge,
   Mic,
   Package,
+  Plus,
   Radar,
   Search,
   Sparkles,
   Square,
+  Truck,
   X,
 } from 'lucide-react';
-import type { StockStagingDto } from '@shared/contracts';
+import type { InventoryItemDto, StockStagingDto } from '@shared/contracts';
 import { formatInr, formatQtyMilli } from '@shared/currency';
 import { getCurrentIstDate } from '@shared/istDate';
 import { usePlatform } from '../../adapters/PlatformProvider';
@@ -26,6 +29,7 @@ import {
 } from '../../state/appStore';
 import { findPotentialDuplicateSkus } from '../../utils/skuDuplicates';
 import { BoloKhataMicEmblem } from '../layout/BoloKhataLogo';
+import { SkuDetailSheet } from './SkuDetailSheet';
 import { VerifyStockInSheet } from './VerifyStockInSheet';
 
 export const InventoryScreen: React.FC = () => {
@@ -40,6 +44,40 @@ export const InventoryScreen: React.FC = () => {
   const [mergeTargetId, setMergeTargetId] = useState('');
   const [walkPhotoFile, setWalkPhotoFile] = useState<File | null>(null);
   const [recordingWalk, setRecordingWalk] = useState(false);
+  const [skuSheet, setSkuSheet] = useState<{ open: boolean; item: InventoryItemDto | null }>({
+    open: false,
+    item: null,
+  });
+
+  useEffect(() => {
+    let active = true;
+    const startSeq = appStore.getMutationSeq();
+    void apiFetchJson<{ items: InventoryItemDto[]; pendingStaging: StockStagingDto[] }>(
+      '/api/inventory',
+      { cache: 'no-store' },
+    )
+      .then((res) => {
+        if (!active || !res.data || appStore.getMutationSeq() !== startSeq) return;
+        const nextItems = res.data.items ?? [];
+        const lowCount = nextItems.filter(
+          (i) => i.trackQuantity && i.currentQtyMilli <= i.lowStockThresholdMilli,
+        ).length;
+        appStore.setState({
+          inventoryItems: nextItems,
+          pendingStaging: res.data.pendingStaging ?? [],
+          lowStockCount: lowCount,
+        });
+        if (nextItems.length > 0) {
+          void localStore.upsertInventoryItems(nextItems).catch(() => undefined);
+        }
+      })
+      .catch(() => {
+        // Offline / local Dexie snapshot keeps displaying smoothly
+      });
+    return () => {
+      active = false;
+    };
+  }, [localStore]);
 
   const duplicatePairs = useMemo(
     () => findPotentialDuplicateSkus(inventoryItems),
@@ -89,10 +127,18 @@ export const InventoryScreen: React.FC = () => {
         if (audioBlob) fd.append('audio', audioBlob, 'walk.webm');
         fd.append('businessDateIst', getCurrentIstDate());
 
-        await apiFetchJson('/api/inventory/walk-talk-photo', {
+        const res = await apiFetchJson<{
+          shelfPhotoUrl: string;
+          updatedItems: InventoryItemDto[];
+          transcript: string | null;
+        }>('/api/inventory/walk-talk-photo', {
           method: 'POST',
           body: fd,
         });
+        if (res.data.updatedItems?.length) {
+          appStore.upsertInventoryItemsLocally(res.data.updatedItems);
+          void localStore.upsertInventoryItems(res.data.updatedItems).catch(() => undefined);
+        }
         appStore.finishLiveActivity(activityId, 'EMERALD', 'Shelf photo & stock update ho gaya!');
         void fetchAndHydrateBootstrap(localStore.hydrateFromBootstrap);
       } catch (err) {
@@ -168,7 +214,7 @@ export const InventoryScreen: React.FC = () => {
       {/* Top Obsidian Walk & Talk Aisle Radar */}
       <div className="obsidian-glass rounded-[26px] p-4 text-white shadow-xl space-y-3">
         <div className="flex items-start justify-between gap-2">
-          <div>
+          <div className="min-w-0">
             <div className="text-[10px] font-bold uppercase tracking-wider text-[#00E5FF] flex items-center gap-1.5">
               <Radar className="w-3.5 h-3.5" /> Walk &amp; Talk Aisle Radar
             </div>
@@ -176,22 +222,31 @@ export const InventoryScreen: React.FC = () => {
               {inventoryItems.length} Active SKUs
             </h2>
             <p className="text-[11px] text-slate-300">
-              Shelf ki photo lo &amp; ginti bolo — AI stock update kar dega
+              Shelf ki photo lo, ginti bolo, ya SKU tap karke cost/supplier badlein
             </p>
           </div>
-          {lowStockCount > 0 && (
+          <div className="flex items-center gap-1.5 shrink-0">
+            {lowStockCount > 0 && (
+              <button
+                type="button"
+                onClick={() => setLowStockOnly((v) => !v)}
+                className={`px-2.5 py-1 rounded-full text-[10px] font-bold flex items-center gap-1 shrink-0 cursor-pointer ${
+                  lowStockOnly
+                    ? 'bg-[#F43F5E] text-white'
+                    : 'bg-[#FFE4E6] text-[#881337]'
+                }`}
+              >
+                <AlertTriangle className="w-3 h-3" /> {lowStockCount} Low
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => setLowStockOnly((v) => !v)}
-              className={`px-2.5 py-1 rounded-full text-[10px] font-bold flex items-center gap-1 shrink-0 ${
-                lowStockOnly
-                  ? 'bg-[#F43F5E] text-white'
-                  : 'bg-[#FFE4E6] text-[#881337]'
-              }`}
+              onClick={() => setSkuSheet({ open: true, item: null })}
+              className="px-2.5 py-1 rounded-full bg-[#00F5A0] text-[#080C14] text-[11px] font-bold flex items-center gap-1 shadow-sm active:scale-95 transition-transform cursor-pointer"
             >
-              <AlertTriangle className="w-3 h-3" /> {lowStockCount} Low
+              <Plus className="w-3.5 h-3.5 stroke-[2.5]" /> Add SKU
             </button>
-          )}
+          </div>
         </div>
 
         <div className="grid grid-cols-2 gap-2">
@@ -304,14 +359,21 @@ export const InventoryScreen: React.FC = () => {
       {/* SKU Bento Rows */}
       <div className="space-y-2.5">
         {filtered.length === 0 ? (
-          <div className="frosted-alabaster rounded-3xl p-8 text-center space-y-2">
+          <div className="frosted-alabaster rounded-3xl p-8 text-center space-y-3">
             <Package className="w-8 h-8 text-[#5C6B80] mx-auto" />
             <div className="font-display text-base font-bold text-[#0F172A]">
               Koi matching item nahi mila
             </div>
             <p className="text-xs text-[#5C6B80]">
-              Voice se bikri ya supplier parchi scan karne par inventory apne-aap ban jaati hai.
+              Voice se bikri, shelf count ya + Add SKU se naya item jodein.
             </p>
+            <button
+              type="button"
+              onClick={() => setSkuSheet({ open: true, item: null })}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#080C14] text-[#00F5A0] text-xs font-bold cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" /> Naya SKU Add Karein
+            </button>
           </div>
         ) : (
           filtered.map((it) => {
@@ -320,10 +382,12 @@ export const InventoryScreen: React.FC = () => {
             const fillPct = Math.min(100, Math.max(8, Math.round((it.currentQtyMilli / thresholdSafe) * 100)));
 
             return (
-              <motion.div
+              <motion.button
                 key={it.id}
+                type="button"
                 layout
-                className={`frosted-alabaster rounded-3xl p-3.5 flex items-center gap-3 ${
+                onClick={() => setSkuSheet({ open: true, item: it })}
+                className={`w-full text-left frosted-alabaster rounded-3xl p-3.5 flex items-center gap-3 hover:border-[#047857]/45 active:scale-[0.99] transition-all cursor-pointer ${
                   isLow ? 'border-[#F43F5E]/40 bg-[#FFF1F2]/70' : ''
                 }`}
               >
@@ -350,32 +414,42 @@ export const InventoryScreen: React.FC = () => {
                     <span className="font-bold text-sm text-[#0F172A] truncate">
                       {it.canonicalName}
                     </span>
-                    {it.trackQuantity ? (
-                      <span
-                        className={`font-display text-sm font-bold tabular-nums shrink-0 ${
-                          isLow ? 'text-[#881337]' : 'text-[#047857]'
-                        }`}
-                      >
-                        {formatQtyMilli(it.currentQtyMilli)} {it.unitLabel}
-                      </span>
-                    ) : (
-                      <span className="text-[11px] text-[#5C6B80] shrink-0">Untracked</span>
-                    )}
+                    <div className="flex items-center gap-1 shrink-0">
+                      {it.trackQuantity ? (
+                        <span
+                          className={`font-display text-sm font-bold tabular-nums ${
+                            isLow ? 'text-[#881337]' : 'text-[#047857]'
+                          }`}
+                        >
+                          {formatQtyMilli(it.currentQtyMilli)} {it.unitLabel}
+                        </span>
+                      ) : (
+                        <span className="text-[11px] text-[#5C6B80]">Untracked</span>
+                      )}
+                      <ChevronRight className="w-3.5 h-3.5 text-[#5C6B80]" />
+                    </div>
                   </div>
 
                   <div className="flex items-center justify-between gap-2 text-[11px] text-[#5C6B80]">
-                    <span className="tabular-nums">
+                    <span className="tabular-nums truncate">
                       Rate {formatInr(it.sellingPricePaise)}/{it.unitLabel}
                       {it.lastPurchasePricePaise > 0
                         ? ` • Cost ${formatInr(it.lastPurchasePricePaise)}`
-                        : ''}
+                        : ' • Cost daalein'}
                     </span>
                     {isLow && (
-                      <span className="px-2 py-0.5 rounded-full bg-[#FFE4E6] text-[#881337] text-[10px] font-bold uppercase">
+                      <span className="px-2 py-0.5 rounded-full bg-[#FFE4E6] text-[#881337] text-[10px] font-bold uppercase shrink-0">
                         LOW STOCK
                       </span>
                     )}
                   </div>
+
+                  {it.preferredSupplierName && (
+                    <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#E8EEF7] text-[#334155] text-[10px] font-semibold max-w-full truncate">
+                      <Truck className="w-2.5 h-2.5 text-[#047857] shrink-0" />
+                      <span className="truncate">{it.preferredSupplierName}</span>
+                    </div>
+                  )}
 
                   {it.trackQuantity && (
                     <div className="h-1.5 rounded-full bg-[#E8EEF7] overflow-hidden">
@@ -388,11 +462,19 @@ export const InventoryScreen: React.FC = () => {
                     </div>
                   )}
                 </div>
-              </motion.div>
+              </motion.button>
             );
           })
         )}
       </div>
+
+      {/* Interactive SKU Detail / Edit / Add / Delete Modal */}
+      {skuSheet.open && (
+        <SkuDetailSheet
+          item={skuSheet.item}
+          onClose={() => setSkuSheet({ open: false, item: null })}
+        />
+      )}
 
       {/* Verify Stock-In Sheet when Staging Active */}
       {activeVerifyStaging && (

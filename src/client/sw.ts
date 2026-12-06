@@ -44,7 +44,7 @@ registerRoute(
       url.pathname.startsWith('/api/transactions')),
   new NetworkFirst({
     cacheName: 'bk-api-read-v1',
-    networkTimeoutSeconds: 2.5,
+    networkTimeoutSeconds: 10,
     plugins: [
       new ExpirationPlugin({
         maxEntries: 50,

@@ -1,6 +1,6 @@
 // tests/optimisticVoiceStore.test.ts
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { BootstrapDto, GallaSummaryDto, PartySummaryDto, TransactionCardDto, VoiceTurnResponseDto } from '@shared/contracts';
+import type { BootstrapDto, GallaSummaryDto, InventoryItemDto, PartySummaryDto, TransactionCardDto, VoiceTurnResponseDto } from '@shared/contracts';
 import { getCurrentIstDate } from '@shared/istDate';
 import { appStore, fetchAndHydrateBootstrap } from '../src/client/state/appStore';
 import { transitionVoiceOrb } from '../src/client/state/voiceOrbMachine';
@@ -481,5 +481,70 @@ describe('Optimistic Parallel Voice Queue & Per-Card 10s Undo Store', () => {
     expect(appStore.getState().todayTransactions.map((t) => t.id)).toEqual(['committed-clarify-tx']);
     expect(appStore.getState().todayGalla?.upiTotalInPaise).toBe(30_000);
     expect(appStore.getState().todayGalla?.cashSalesInPaise).toBe(0);
+  });
+
+  it('immediately syncs inventoryItems and lowStockCount on WALK_TALK_STOCK voice turns and local CRUD helpers', () => {
+    const t0 = 1_796_510_000_000;
+    const newSku: InventoryItemDto = {
+      id: '01M92Y00000000000000009001',
+      canonicalName: 'Maggi Masala 70g',
+      normalizedKey: 'maggimasala70g',
+      aliases: ['maggi'],
+      unitLabel: 'pkt',
+      sellingPricePaise: 1400,
+      lastPurchasePricePaise: 1100,
+      mrpPaise: 1500,
+      gstRateBps: 500,
+      trackQuantity: true,
+      currentQtyMilli: 24_000,
+      lowStockThresholdMilli: 5000,
+      preferredSupplierPartyId: null,
+      preferredSupplierName: 'Mahaveer Agencies',
+      shelfPhotoUrl: null,
+      usageFrequency: 1,
+    };
+
+    appStore.addOptimisticVoiceTurn({
+      idempotencyKey: 'walk-key-1',
+      createdAtMs: t0,
+      durationMs: 1600,
+      status: 'PROCESSING',
+      label: 'Bill (1.6s) process ho raha hai...',
+    });
+
+    appStore.applyVoiceTurnResolved(
+      'walk-key-1',
+      {
+        voiceTurnId: 'vt-walk-1',
+        intent: 'WALK_TALK_STOCK',
+        gateOutcome: 'COMMITTED',
+        transcript: 'Maggi 24 packet stock add karo',
+        confidence: 0.96,
+        stockQueryItems: [newSku],
+        updatedInventoryItems: [newSku],
+        tts: {
+          mode: 'CLIENT_SPEECH_SYNTHESIS',
+          provider: 'client-webspeech',
+          locale: 'hi-IN',
+          spokenText: 'Maggi Masala 70g 24 pkt stock mein save ho gaya.',
+        },
+      },
+      t0 + 150,
+    );
+
+    expect(appStore.getState().optimisticVoiceTurns).toHaveLength(0);
+    expect(appStore.getState().inventoryItems.map((i) => i.id)).toEqual([newSku.id]);
+    expect(appStore.getState().inventoryItems[0]?.currentQtyMilli).toBe(24_000);
+    expect(appStore.getState().lowStockCount).toBe(0);
+    expect(appStore.getState().liveActivities[0]?.text).toContain('Maggi Masala');
+
+    // Local update lowering stock below threshold increments lowStockCount immediately
+    appStore.upsertInventoryItemsLocally([{ ...newSku, currentQtyMilli: 2000 }]);
+    expect(appStore.getState().lowStockCount).toBe(1);
+
+    // Local delete clears SKU immediately
+    appStore.removeInventoryItemLocally(newSku.id);
+    expect(appStore.getState().inventoryItems).toHaveLength(0);
+    expect(appStore.getState().lowStockCount).toBe(0);
   });
 });

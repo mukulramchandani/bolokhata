@@ -372,6 +372,7 @@ export interface VoiceTurnResponseDto {
   updatedShopProfile?: ShopProfileDto;
   dueReminders?: PartySummaryDto[];
   stockQueryItems?: InventoryItemDto[];
+  updatedInventoryItems?: InventoryItemDto[];
   undoToken?: {
     entityType: 'TRANSACTION' | 'JOB_CARD' | 'EXPENSE';
     entityId: string;
@@ -698,10 +699,13 @@ export interface InventoryItemDto {
   unitLabel: string;
   sellingPricePaise: number;
   lastPurchasePricePaise: number;
+  mrpPaise?: number | null;
   gstRateBps: number;
   trackQuantity: boolean;
   currentQtyMilli: number;
   lowStockThresholdMilli: number;
+  preferredSupplierPartyId?: string | null;
+  preferredSupplierName?: string | null;
   shelfPhotoUrl: string | null;
   usageFrequency: number;
 }
@@ -861,6 +865,47 @@ export const QuickSetItemCostReqSchema = z.object({
   purchaseUnitPricePaise: z.number().int().positive(),
   sellingUnitPricePaise: z.number().int().positive().optional(),
 });
+
+export const CreateInventoryItemReqSchema = z.object({
+  canonicalName: z.string().trim().min(1).max(120),
+  unitLabel: z.string().trim().min(1).max(16).default('pcs'),
+  sellingPricePaise: z.number().int().min(0).default(0),
+  lastPurchasePricePaise: z.number().int().min(0).default(0),
+  mrpPaise: z.number().int().min(0).nullable().optional(),
+  gstRateBps: GstRateBpsSchema.default(0),
+  trackQuantity: z.boolean().default(true),
+  currentQtyMilli: z.number().int().min(-100_000_000).max(1_000_000_000).default(0),
+  lowStockThresholdMilli: z.number().int().min(0).max(100_000_000).default(3000),
+  preferredSupplierPartyId: UlidSchema.nullable().optional(),
+  supplierName: z.string().trim().max(80).nullable().optional(),
+  aliases: z.array(z.string().trim().min(1).max(60)).max(20).optional(),
+});
+
+export const UpdateInventoryItemReqSchema = z.object({
+  canonicalName: z.string().trim().min(1).max(120).optional(),
+  unitLabel: z.string().trim().min(1).max(16).optional(),
+  sellingPricePaise: z.number().int().min(0).optional(),
+  lastPurchasePricePaise: z.number().int().min(0).optional(),
+  mrpPaise: z.number().int().min(0).nullable().optional(),
+  gstRateBps: GstRateBpsSchema.optional(),
+  trackQuantity: z.boolean().optional(),
+  currentQtyMilli: z.number().int().min(-100_000_000).max(1_000_000_000).optional(),
+  lowStockThresholdMilli: z.number().int().min(0).max(100_000_000).optional(),
+  preferredSupplierPartyId: UlidSchema.nullable().optional(),
+  supplierName: z.string().trim().max(80).nullable().optional(),
+  aliases: z.array(z.string().trim().min(1).max(60)).max(20).optional(),
+});
+
+export interface InventoryMovementDto {
+  id: string;
+  movementType: string;
+  deltaQtyMilli: number;
+  qtyAfterMilli: number;
+  unitCostOrPricePaise: number | null;
+  referenceType: string | null;
+  businessDateIst: string;
+  createdAtMs: number;
+}
 
 export interface StoreAnalyticsOverviewDto {
   range: AnalyticsRange;

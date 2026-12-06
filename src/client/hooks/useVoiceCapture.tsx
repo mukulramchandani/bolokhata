@@ -133,6 +133,15 @@ export const VoiceCaptureProvider: React.FC<{ children: React.ReactNode }> = ({ 
         appStore.showToast('AMBER', out.tts.spokenText || 'Shoor zyada tha — dobara bolein.');
       } else {
         appStore.applyVoiceTurnResolved(idempotencyKey, out);
+        const invUpdates =
+          out.updatedInventoryItems && out.updatedInventoryItems.length > 0
+            ? out.updatedInventoryItems
+            : out.intent === 'WALK_TALK_STOCK' && out.stockQueryItems && out.stockQueryItems.length > 0
+              ? out.stockQueryItems
+              : [];
+        if (invUpdates.length > 0) {
+          void localStore.upsertInventoryItems(invUpdates).catch(() => undefined);
+        }
       }
 
       void fetchAndHydrateBootstrap((d) => localStore.hydrateFromBootstrap(d)).catch(() => undefined);
