@@ -44,6 +44,7 @@ export const PhotoPlusBoloModal: React.FC<Props> = ({ onClose }) => {
   const [cameraError, setCameraError] = useState(false);
 
   const fileRef = useRef<HTMLInputElement>(null);
+  const cameraFileRef = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
 
@@ -110,7 +111,7 @@ export const PhotoPlusBoloModal: React.FC<Props> = ({ onClose }) => {
   const handleCaptureFrame = () => {
     const video = videoRef.current;
     if (!video || video.readyState < 2) {
-      fileRef.current?.click();
+      cameraFileRef.current?.click();
       return;
     }
     const canvas = document.createElement('canvas');
@@ -132,6 +133,7 @@ export const PhotoPlusBoloModal: React.FC<Props> = ({ onClose }) => {
 
   const onFilePicked = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
     const previewUrl = URL.createObjectURL(file);
     dispatch({ type: 'PHOTO_SELECTED', file, previewUrl });
@@ -166,59 +168,61 @@ export const PhotoPlusBoloModal: React.FC<Props> = ({ onClose }) => {
       return;
     }
     const rawFile = state.rawFile;
+    const previewUrl = state.previewUrl;
     dispatch({ type: 'START_COMPRESSION' });
 
-    const compressed = await cameraBridge.compressShopPhotoUnder300KB(rawFile);
-    const activeAudio = voiceClipOverride ?? recordedVoice;
-    const idempotencyKey = generateUlid();
-    const businessDateIst = getCurrentIstDate();
-
-    if (!navigator.onLine) {
-      if (shop) {
-        Earcons.offlineQueued();
-        await syncCoordinator.enqueueAndTryFlush({
-          idempotencyKey,
-          shopId: shop.id,
-          opType: 'SNAP_ANALYZE',
-          businessDateIst,
-          createdAtMs: Date.now(),
-          imageBlob: compressed.blob,
-          imageMimeType: compressed.mimeType,
-          audioBlob: activeAudio?.blob,
-          audioMimeType: activeAudio?.mimeType,
-          jsonPayload: {
-            documentRoleHint: roleHint,
-            focusedPartyId,
-          },
-          optimisticLabel: `Parchi Photo — ${formatIstTimeLabel(Date.now())}`,
-          status: 'PENDING',
-          retryCount: 0,
-          nextRetryAtMs: Date.now(),
-        });
-        appStore.showToast('AMBER', 'Parchi offline queue mein save ho gayi.');
-      }
-      onClose();
-      return;
-    }
-
-    dispatch({ type: 'START_UPLOAD' });
-    const fd = new FormData();
-    fd.append('image', compressed.blob, 'bill.jpg');
-    if (activeAudio) {
-      fd.append('audio', activeAudio.blob, 'voice-note.webm');
-    }
-    fd.append(
-      'meta',
-      JSON.stringify({
-        idempotencyKey,
-        businessDateIst,
-        documentRoleHint: roleHint,
-        focusedPartyId,
-        offlineReplayed: false,
-      }),
-    );
-
     try {
+      const compressed = await cameraBridge.compressShopPhotoUnder300KB(rawFile);
+      const activeAudio = voiceClipOverride ?? recordedVoice;
+      const idempotencyKey = generateUlid();
+      const businessDateIst = getCurrentIstDate();
+
+      if (!navigator.onLine) {
+        if (shop) {
+          Earcons.offlineQueued();
+          await syncCoordinator.enqueueAndTryFlush({
+            idempotencyKey,
+            shopId: shop.id,
+            opType: 'SNAP_ANALYZE',
+            businessDateIst,
+            createdAtMs: Date.now(),
+            imageBlob: compressed.blob,
+            imageMimeType: compressed.mimeType,
+            audioBlob: activeAudio?.blob,
+            audioMimeType: activeAudio?.mimeType,
+            jsonPayload: {
+              documentRoleHint: roleHint,
+              focusedPartyId,
+            },
+            optimisticLabel: `Parchi Photo — ${formatIstTimeLabel(Date.now())}`,
+            status: 'PENDING',
+            retryCount: 0,
+            nextRetryAtMs: Date.now(),
+          });
+          appStore.showToast('AMBER', 'Parchi offline queue mein save ho gayi.');
+        }
+        onClose();
+        return;
+      }
+
+      dispatch({ type: 'START_UPLOAD' });
+      const fd = new FormData();
+      const imgFileName = compressed.mimeType === 'image/webp' ? 'bill.webp' : 'bill.jpg';
+      fd.append('image', compressed.blob, imgFileName);
+      if (activeAudio) {
+        fd.append('audio', activeAudio.blob, 'voice-note.webm');
+      }
+      fd.append(
+        'meta',
+        JSON.stringify({
+          idempotencyKey,
+          businessDateIst,
+          documentRoleHint: roleHint,
+          focusedPartyId,
+          offlineReplayed: false,
+        }),
+      );
+
       const res = await apiFetchJson<SnapAnalyzeResponseDto>('/api/snap/analyze', {
         method: 'POST',
         body: fd,
@@ -249,9 +253,9 @@ export const PhotoPlusBoloModal: React.FC<Props> = ({ onClose }) => {
     } catch (err) {
       appStore.showToast(
         'CRIMSON',
-        err instanceof Error ? err.message : 'Parchi padh nahi paaye, dobara photo lein.',
+        err instanceof Error ? err.message : 'Parchi padh nahi paaye, dobara try karein.',
       );
-      onClose();
+      dispatch({ type: 'ANALYZE_FAILED', file: rawFile, previewUrl });
     }
   };
 
@@ -346,14 +350,24 @@ export const PhotoPlusBoloModal: React.FC<Props> = ({ onClose }) => {
                     Camera preview browser mein blocked hai — phone camera ya gallery se photo chunein.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => fileRef.current?.click()}
-                  className="px-6 py-3.5 rounded-full bg-gradient-to-r from-[#00E5FF] to-[#3B82F6] text-[#080C14] font-bold text-sm inline-flex items-center gap-2 shadow-lg"
-                >
-                  <ImagePlus className="w-4 h-4" />
-                  <span>Photo Chunein</span>
-                </button>
+                <div className="flex flex-wrap items-center justify-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => fileRef.current?.click()}
+                    className="px-5 py-3.5 rounded-full bg-gradient-to-r from-[#00E5FF] to-[#3B82F6] text-[#080C14] font-bold text-sm inline-flex items-center gap-2 shadow-lg cursor-pointer"
+                  >
+                    <ImagePlus className="w-4 h-4" />
+                    <span>Gallery / Photos Se Chunein</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => cameraFileRef.current?.click()}
+                    className="px-4 py-3.5 rounded-full bg-white/10 border border-white/20 text-white font-bold text-sm inline-flex items-center gap-2 cursor-pointer"
+                  >
+                    <Camera className="w-4 h-4 text-[#00E5FF]" />
+                    <span>Camera Kholein</span>
+                  </button>
+                </div>
               </div>
             ) : (
               <>
@@ -404,8 +418,17 @@ export const PhotoPlusBoloModal: React.FC<Props> = ({ onClose }) => {
             </div>
           )}
 
+          {/* Gallery Photo Picker (no forced capture so iOS/Android Photos library opens cleanly) */}
           <input
             ref={fileRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={onFilePicked}
+          />
+          {/* Direct Hardware Camera Input Fallback (when WebRTC preview unavailable) */}
+          <input
+            ref={cameraFileRef}
             type="file"
             accept="image/*"
             capture="environment"
@@ -439,10 +462,11 @@ export const PhotoPlusBoloModal: React.FC<Props> = ({ onClose }) => {
               <button
                 type="button"
                 onClick={() => fileRef.current?.click()}
-                className="w-12 h-12 rounded-2xl bg-white/10 border border-white/15 flex items-center justify-center text-slate-200"
+                className="px-3 py-2 rounded-2xl bg-white/10 border border-white/15 flex flex-col items-center justify-center gap-0.5 text-slate-200 hover:bg-white/15 active:scale-95 transition-transform cursor-pointer"
                 aria-label="Choose from gallery"
               >
-                <ImagePlus className="w-5 h-5" />
+                <ImagePlus className="w-5 h-5 text-[#00E5FF]" />
+                <span className="text-[10px] font-bold leading-none">Gallery</span>
               </button>
 
               <button

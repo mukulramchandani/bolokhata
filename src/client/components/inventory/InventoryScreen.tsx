@@ -256,9 +256,11 @@ export const InventoryScreen: React.FC = () => {
             <input
               type="file"
               accept="image/*"
-              capture="environment"
               className="hidden"
-              onChange={(e) => setWalkPhotoFile(e.target.files?.[0] || null)}
+              onChange={(e) => {
+                setWalkPhotoFile(e.target.files?.[0] || null);
+                e.target.value = '';
+              }}
             />
           </label>
           <button

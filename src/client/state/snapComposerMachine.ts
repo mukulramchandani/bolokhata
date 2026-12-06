@@ -22,6 +22,7 @@ export type SnapComposerEvent =
   | { type: 'START_COMPRESSION' }
   | { type: 'START_UPLOAD' }
   | { type: 'ANALYZE_SUCCEEDED'; analysis: SnapAnalyzeResponseDto }
+  | { type: 'ANALYZE_FAILED'; file: File | Blob; previewUrl: string }
   | { type: 'MARK_COMMITTED' }
   | { type: 'CLOSE_RESET' };
 
@@ -77,6 +78,13 @@ export function transitionSnapComposer(
       return {
         phase: 'MATH_MISMATCH_SHEET',
         analysis: event.analysis,
+      };
+
+    case 'ANALYZE_FAILED':
+      return {
+        phase: 'PHOTO_CAPTURED_HOLD_MIC_READY',
+        rawFile: event.file,
+        previewUrl: event.previewUrl,
       };
 
     case 'MARK_COMMITTED':

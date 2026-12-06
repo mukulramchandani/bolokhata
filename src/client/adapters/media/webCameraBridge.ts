@@ -4,44 +4,87 @@
 import jsQR from 'jsqr';
 import type { ICameraBridge, ScannedUpiStandee } from '../interfaces';
 
+async function loadDrawableImage(
+  file: File | Blob
+): Promise<{ source: ImageBitmap | HTMLImageElement; width: number; height: number; cleanup: () => void }> {
+  try {
+    const bitmap = await createImageBitmap(file);
+    return {
+      source: bitmap,
+      width: bitmap.width,
+      height: bitmap.height,
+      cleanup: () => bitmap.close(),
+    };
+  } catch {
+    const objUrl = URL.createObjectURL(file);
+    try {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error('Could not decode selected image file.'));
+        el.src = objUrl;
+      });
+      return {
+        source: img,
+        width: img.naturalWidth || img.width || 1080,
+        height: img.naturalHeight || img.height || 1440,
+        cleanup: () => URL.revokeObjectURL(objUrl),
+      };
+    } catch (err) {
+      URL.revokeObjectURL(objUrl);
+      throw err;
+    }
+  }
+}
+
 export async function compressShopPhotoUnder300KB(
   file: File | Blob
 ): Promise<{ blob: Blob; mimeType: string }> {
-  const bitmap = await createImageBitmap(file);
-  const maxDim = 1440;
-  const scale = Math.min(1, maxDim / Math.max(bitmap.width, bitmap.height));
-  const width = Math.max(1, Math.round(bitmap.width * scale));
-  const height = Math.max(1, Math.round(bitmap.height * scale));
-
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) {
-    bitmap.close();
-    throw new Error('Canvas 2D unavailable');
-  }
-
-  // Slight contrast boost (+8%) sharpens faint blue ballpoint ink on lined kaccha paper
-  ctx.filter = 'contrast(1.08)';
-  ctx.drawImage(bitmap, 0, 0, width, height);
-  bitmap.close();
-
-  const tryEncode = (type: string, quality: number) =>
+  const loaded = await loadDrawableImage(file);
+  const tryEncode = (canvas: HTMLCanvasElement, type: string, quality: number) =>
     new Promise<Blob | null>((res) => canvas.toBlob((b) => res(b), type, quality));
 
-  for (const mimeType of ['image/webp', 'image/jpeg']) {
-    for (const quality of [0.78, 0.66, 0.54]) {
-      const encoded = await tryEncode(mimeType, quality);
-      if (encoded && encoded.size > 0 && encoded.size <= 295_000) {
-        return { blob: encoded, mimeType };
+  try {
+    let lastFallback: Blob | null = null;
+    for (const maxDim of [1440, 1080, 820]) {
+      const scale = Math.min(1, maxDim / Math.max(loaded.width, loaded.height));
+      const width = Math.max(1, Math.round(loaded.width * scale));
+      const height = Math.max(1, Math.round(loaded.height * scale));
+
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('Canvas 2D unavailable');
+
+      // Slight contrast boost (+8%) sharpens faint blue ballpoint ink on lined kaccha paper
+      try {
+        ctx.filter = 'contrast(1.08)';
+      } catch {
+        // Older WebKit may ignore canvas filter
+      }
+      ctx.drawImage(loaded.source, 0, 0, width, height);
+
+      for (const mimeType of ['image/webp', 'image/jpeg']) {
+        for (const quality of [0.78, 0.64, 0.5]) {
+          const encoded = await tryEncode(canvas, mimeType, quality);
+          if (encoded && encoded.size > 0 && encoded.size <= 295_000) {
+            return { blob: encoded, mimeType };
+          }
+          if (encoded && encoded.size > 0) {
+            lastFallback = encoded;
+          }
+        }
       }
     }
-  }
 
-  const fallback = await tryEncode('image/jpeg', 0.45);
-  if (!fallback) throw new Error('Image compression failed');
-  return { blob: fallback, mimeType: 'image/jpeg' };
+    if (lastFallback && lastFallback.size <= 350_000) {
+      return { blob: lastFallback, mimeType: lastFallback.type || 'image/jpeg' };
+    }
+    throw new Error('Photo compress nahi ho paya (<300KB). Koi aur photo chunein.');
+  } finally {
+    loaded.cleanup();
+  }
 }
 
 export function parseUpiPayUri(rawText: string): ScannedUpiStandee | null {
