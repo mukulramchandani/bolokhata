@@ -370,7 +370,7 @@ export class VoiceTurnOrchestrator {
 
       const aiStartMs = Date.now();
       let extraction: VoiceExtractionResult;
-      let primaryModel = 'gemini-3-flash-preview';
+      let primaryModel = 'gemini-4-hydrogen';
       let escalatedAsrProvider: string | null = null;
       let disagreementChips: [ClarificationChip, ClarificationChip] | undefined;
       let disagreementQuestion: string | undefined;

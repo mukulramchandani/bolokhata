@@ -784,6 +784,16 @@ export interface UsageQuotaDto {
   voiceTurnsLimit: number;
   snapScansUsed: number;
   snapScansLimit: number;
+  ttsCharsUsed?: number;
+}
+
+export interface AiUsageSummaryDto {
+  quota: UsageQuotaDto;
+  voiceTurnsTotal: number;
+  avgAiLatencyMs: number | null;
+  asrEscalationsCount: number;
+  lastPrimaryModel: string | null;
+  lastTtsProvider: string | null;
 }
 
 export interface BootstrapDto {

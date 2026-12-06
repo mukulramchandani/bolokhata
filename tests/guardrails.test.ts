@@ -1,5 +1,5 @@
 // tests/guardrails.test.ts
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   auditBillArithmetic,
   computeEffectiveConfidence,
@@ -13,6 +13,8 @@ import {
   type PartyCandidate,
 } from '../src/worker/domain/guardrails';
 import type { VoiceExtractionResult } from '../src/worker/ai/schemas';
+import { GeminiMultimodalAdapter } from '../src/worker/ai/geminiAdapter';
+import { ResilientTtsChain } from '../src/worker/ai/ttsChain';
 
 describe('Colloquial Indian Number & Fractional Unit Normalizer', () => {
   it('detects colloquial Hindi/regional fractional money phrases accurately', () => {
@@ -296,5 +298,175 @@ describe('Confidence Gate & Cross-Model Disagreement Clamping', () => {
         activeScreenContext: 'KHATA',
       }),
     ).toBeNull();
+  });
+});
+
+describe('Gemini 4 Hydrogen & Resilient TTS Upgrades', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const sampleVoiceJson = JSON.stringify({
+    detected_locale: 'hi-IN',
+    acoustic_quality: 'CLEAN',
+    raw_transcript: 'Aaj ka hisaab kitna?',
+    intent: 'QUERY_STORE_ANALYTICS',
+    intent_confidence: 0.96,
+    amount_confidence: 0.9,
+    party_confidence: 0.9,
+    payment_mode_confidence: 0.9,
+    items: [],
+    payment_splits: [],
+    expenses: [],
+    clarification_options: [],
+    analytics_query: { focus: 'SALES_TREND', time_range: 'TODAY' },
+    spoken_confirmation_draft: 'Aaj ka hisaab dekh rahe hain.',
+  });
+
+  const sampleSnapJson = JSON.stringify({
+    document_role: 'CUSTOMER_KACCHA_BILL',
+    legibility: 'CLEAR',
+    detected_locale: 'hi-IN',
+    items: [
+      {
+        raw_text: 'Atta 10kg 450',
+        normalized_name: 'Atta 10kg',
+        qty: 1,
+        unit: 'bag',
+        unit_price_inr: 450,
+        written_line_total_inr: 450,
+        confidence: 0.97,
+      },
+    ],
+    written_grand_total_inr: 450,
+    payment_status_hint: 'UPI',
+    overall_confidence: 0.96,
+    spoken_summary_draft: '₹450 UPI bill.',
+  });
+
+  it('targets gemini-4-hydrogen with LOW/MEDIUM thinking levels and falls back to gemini-3-flash-preview on 404', async () => {
+    const seenUrls: string[] = [];
+    const seenConfigs: Array<{ thinkingLevel?: string; maxOutputTokens?: number }> = [];
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
+      seenUrls.push(url);
+      const parsedBody = JSON.parse(String(init?.body ?? '{}')) as {
+        generationConfig?: {
+          maxOutputTokens?: number;
+          thinkingConfig?: { thinkingLevel?: string };
+        };
+      };
+      seenConfigs.push({
+        thinkingLevel: parsedBody.generationConfig?.thinkingConfig?.thinkingLevel,
+        maxOutputTokens: parsedBody.generationConfig?.maxOutputTokens,
+      });
+
+      if (url.includes('gemini-4-hydrogen') && seenUrls.length === 1) {
+        // First voice call succeeds directly on gemini-4-hydrogen
+        return new Response(
+          JSON.stringify({ candidates: [{ content: { parts: [{ text: sampleVoiceJson }] } }] }),
+          { status: 200 },
+        );
+      }
+      if (url.includes('gemini-4-hydrogen') && url.includes('generateContent')) {
+        // Second call (snap) simulates model unavailable 404 on first attempt to verify fallback
+        if (seenUrls.length === 2) {
+          return new Response(
+            JSON.stringify({ candidates: [{ content: { parts: [{ text: sampleSnapJson }] } }] }),
+            { status: 200 },
+          );
+        }
+        return new Response('Not found', { status: 404 });
+      }
+      return new Response(
+        JSON.stringify({ candidates: [{ content: { parts: [{ text: sampleVoiceJson }] } }] }),
+        { status: 200 },
+      );
+    });
+
+    const adapter = new GeminiMultimodalAdapter({
+      geminiApiKey: 'test-gemini-key',
+      gcpRegion: 'asia-south1',
+    });
+
+    const voiceRes = await adapter.extractVoiceTurn({
+      audioBytes: new Uint8Array([1, 2, 3]).buffer,
+      mimeType: 'audio/webm',
+      shopContext: { compactContextBlock: 'SHOP: Test', keyterms: [] },
+      shopLocale: 'hi-IN',
+      activeScreenContext: 'ANALYTICS',
+    });
+    expect(voiceRes.model).toBe('gemini-4-hydrogen');
+    expect(seenUrls[0]).toContain('/models/gemini-4-hydrogen:generateContent');
+    expect(seenConfigs[0]).toEqual({ thinkingLevel: 'LOW', maxOutputTokens: 1200 });
+
+    const snapRes = await adapter.extractSnapBill({
+      imageBytes: new Uint8Array([0xff, 0xd8, 0xff]).buffer,
+      imageMimeType: 'image/jpeg',
+      audioBytes: null,
+      audioMimeType: null,
+      shopContext: { compactContextBlock: 'SHOP: Test', keyterms: [] },
+      shopLocale: 'hi-IN',
+      documentRoleHint: 'AUTO',
+    });
+    expect(snapRes.model).toBe('gemini-4-hydrogen');
+    expect(seenConfigs[1]).toEqual({ thinkingLevel: 'MEDIUM', maxOutputTokens: 2048 });
+
+    // Third call hits 404 on Hydrogen -> falls back cleanly to Gemini 3 Flash Preview ('minimal')
+    const fallbackRes = await adapter.extractVoiceTurn({
+      audioBytes: new Uint8Array([1, 2, 3]).buffer,
+      mimeType: 'audio/webm',
+      shopContext: { compactContextBlock: 'SHOP: Test', keyterms: [] },
+      shopLocale: 'hi-IN',
+      activeScreenContext: 'HOME',
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(4);
+    expect(fallbackRes.model).toBe('gemini-3-flash-preview');
+    expect(seenUrls[3]).toContain('/models/gemini-3-flash-preview:generateContent');
+    expect(seenConfigs[3]).toEqual({ thinkingLevel: 'minimal', maxOutputTokens: 1200 });
+  });
+
+  it('uses Gemini TTS fallback tier when Cloud TTS returns 503', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
+      if (url.includes('texttospeech.googleapis.com')) {
+        return new Response('Service Unavailable', { status: 503 });
+      }
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    inlineData: {
+                      mimeType: 'audio/L16;rate=24000',
+                      data: Buffer.from([1, 2, 3, 4]).toString('base64'),
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    });
+
+    const tts = new ResilientTtsChain({
+      gcpTtsApiKey: 'test-tts-key',
+      geminiApiKey: 'test-gemini-key',
+    });
+    const out = await tts.synthesize({
+      text: 'Aaj ka hisaab ready hai',
+      locale: 'hi-IN',
+      suppressAudio: false,
+    });
+    expect(out.payload.provider).toBe('gemini-tts');
+    expect(out.payload.mimeType).toBe('audio/wav');
+    expect(out.payload.audioBase64).toBeTruthy();
+    const header = Buffer.from(out.payload.audioBase64!, 'base64').subarray(0, 4).toString('ascii');
+    expect(header).toBe('RIFF');
   });
 });

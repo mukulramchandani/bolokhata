@@ -1,5 +1,5 @@
 // src/worker/ai/geminiAdapter.ts
-// Primary Gemini 3 Flash Voice & Multimodal Photo+Bolo Extractor
+// Primary Gemini 4 Hydrogen & Fallback Gemini 3 Flash Voice + Multimodal Photo+Bolo Extractor
 
 import type { SupportedLocale } from '@shared/contracts';
 import type { IMultimodalExtractor, ShopPromptContext } from './interfaces';
@@ -13,7 +13,15 @@ import {
 } from './schemas';
 import { getGcpAccessToken } from './gcpAuth';
 
-const GEMINI_VOICE_MODEL = 'gemini-3-flash-preview';
+const GEMINI_PRIMARY_MODEL = 'gemini-4-hydrogen';
+const GEMINI_FALLBACK_MODEL = 'gemini-3-flash-preview';
+
+type HydrogenThinkingLevel = 'LOW' | 'MEDIUM' | 'HIGH' | 'XHIGH';
+type Gemini3ThinkingLevel = 'minimal' | 'low';
+
+function toFallbackThinkingLevel(level: HydrogenThinkingLevel): Gemini3ThinkingLevel {
+  return level === 'LOW' ? 'minimal' : 'low';
+}
 
 const VOICE_SYSTEM_PROMPT = `You are BoloKhata AI, an Indian shopkeeper's voice billing, khata, job card, stock & cash-drawer parser.
 CRITICAL RULES:
@@ -58,13 +66,14 @@ export class GeminiMultimodalAdapter implements IMultimodalExtractor {
     }
   ) {}
 
-  private async invokeGemini(
+  private async invokeSingleModel(
+    modelId: string,
     contents: Array<{ role: string; parts: Array<Record<string, unknown>> }>,
     systemInstruction: string,
     responseSchema: Record<string, unknown>,
     timeoutMs: number,
-    thinkingLevel: 'minimal' | 'low' = 'minimal',
-    maxOutputTokens: number = 900
+    thinkingLevel: HydrogenThinkingLevel | Gemini3ThinkingLevel,
+    maxOutputTokens: number
   ): Promise<string> {
     const body = JSON.stringify({
       systemInstruction: { parts: [{ text: systemInstruction }] },
@@ -84,17 +93,18 @@ export class GeminiMultimodalAdapter implements IMultimodalExtractor {
 
     if (this.config.gcpVertexServiceAccountJson) {
       const { accessToken, projectId } = await getGcpAccessToken(this.config.gcpVertexServiceAccountJson);
-      const location = GEMINI_VOICE_MODEL === 'gemini-3-flash-preview'
-        ? 'global'
-        : (this.config.gcpRegion || 'global');
+      const location =
+        modelId === GEMINI_PRIMARY_MODEL || modelId === GEMINI_FALLBACK_MODEL
+          ? 'global'
+          : (this.config.gcpRegion || 'global');
       const host = location === 'global'
         ? 'aiplatform.googleapis.com'
         : `${location}-aiplatform.googleapis.com`;
       const proj = projectId ?? '';
-      url = `https://${host}/v1/projects/${proj}/locations/${location}/publishers/google/models/${GEMINI_VOICE_MODEL}:generateContent`;
+      url = `https://${host}/v1/projects/${proj}/locations/${location}/publishers/google/models/${modelId}:generateContent`;
       headers['Authorization'] = `Bearer ${accessToken}`;
     } else if (this.config.geminiApiKey) {
-      url = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_VOICE_MODEL}:generateContent?key=${encodeURIComponent(
+      url = `https://generativelanguage.googleapis.com/v1beta/models/${modelId}:generateContent?key=${encodeURIComponent(
         this.config.geminiApiKey
       )}`;
     } else {
@@ -114,7 +124,11 @@ export class GeminiMultimodalAdapter implements IMultimodalExtractor {
 
       if (!res.ok) {
         const errBody = await res.text();
-        throw new Error(`Gemini HTTP ${res.status}: ${errBody.slice(0, 240)}`);
+        const err = new Error(`Gemini HTTP ${res.status}: ${errBody.slice(0, 240)}`) as Error & {
+          httpStatus?: number;
+        };
+        err.httpStatus = res.status;
+        throw err;
       }
 
       const payload = (await res.json()) as {
@@ -125,6 +139,44 @@ export class GeminiMultimodalAdapter implements IMultimodalExtractor {
       return text;
     } finally {
       clearTimeout(timer);
+    }
+  }
+
+  private async invokeGemini(
+    contents: Array<{ role: string; parts: Array<Record<string, unknown>> }>,
+    systemInstruction: string,
+    responseSchema: Record<string, unknown>,
+    timeoutMs: number,
+    thinkingLevel: HydrogenThinkingLevel = 'LOW',
+    maxOutputTokens: number = 1200
+  ): Promise<{ text: string; model: string }> {
+    try {
+      const text = await this.invokeSingleModel(
+        GEMINI_PRIMARY_MODEL,
+        contents,
+        systemInstruction,
+        responseSchema,
+        timeoutMs,
+        thinkingLevel,
+        maxOutputTokens
+      );
+      return { text, model: GEMINI_PRIMARY_MODEL };
+    } catch (primaryErr) {
+      const status = (primaryErr as { httpStatus?: number }).httpStatus;
+      if (status !== 400 && status !== 403 && status !== 404 && status !== 429) {
+        throw primaryErr;
+      }
+      // Graceful downgrade to Gemini 3 Flash Preview if Hydrogen is unavailable/throttled
+      const text = await this.invokeSingleModel(
+        GEMINI_FALLBACK_MODEL,
+        contents,
+        systemInstruction,
+        responseSchema,
+        timeoutMs,
+        toFallbackThinkingLevel(thinkingLevel),
+        maxOutputTokens
+      );
+      return { text, model: GEMINI_FALLBACK_MODEL };
     }
   }
 
@@ -149,7 +201,7 @@ export class GeminiMultimodalAdapter implements IMultimodalExtractor {
       `Listen to the merchant audio clip and extract the structured JSON.`,
     ].join('\n');
 
-    const rawJson = await this.invokeGemini(
+    const { text: rawJson, model } = await this.invokeGemini(
       [
         {
           role: 'user',
@@ -162,14 +214,14 @@ export class GeminiMultimodalAdapter implements IMultimodalExtractor {
       VOICE_SYSTEM_PROMPT,
       VOICE_EXTRACTION_JSON_SCHEMA as unknown as Record<string, unknown>,
       20_000,
-      'minimal',
-      900
+      'LOW',
+      1200
     );
 
     const parsed = VoiceExtractionResultSchema.parse(JSON.parse(rawJson));
     return {
       result: parsed,
-      model: GEMINI_VOICE_MODEL,
+      model,
       latencyMs: Date.now() - startMs,
     };
   }
@@ -201,19 +253,19 @@ export class GeminiMultimodalAdapter implements IMultimodalExtractor {
       .filter(Boolean)
       .join('\n');
 
-    const rawJson = await this.invokeGemini(
+    const { text: rawJson, model } = await this.invokeGemini(
       [{ role: 'user', parts: [{ text: promptText }] }],
       VOICE_SYSTEM_PROMPT,
       VOICE_EXTRACTION_JSON_SCHEMA as unknown as Record<string, unknown>,
       14_000,
-      'minimal',
-      600
+      'LOW',
+      1024
     );
 
     const parsed = VoiceExtractionResultSchema.parse(JSON.parse(rawJson));
     return {
       result: parsed,
-      model: `${GEMINI_VOICE_MODEL}+reconcile`,
+      model: `${model}+reconcile`,
       latencyMs: Date.now() - startMs,
     };
   }
@@ -256,19 +308,19 @@ export class GeminiMultimodalAdapter implements IMultimodalExtractor {
       });
     }
 
-    const rawJson = await this.invokeGemini(
+    const { text: rawJson, model } = await this.invokeGemini(
       [{ role: 'user', parts }],
       SNAP_SYSTEM_PROMPT,
       SNAP_EXTRACTION_JSON_SCHEMA as unknown as Record<string, unknown>,
       22_000,
-      'low',
-      1400
+      'MEDIUM',
+      2048
     );
 
     const parsed = SnapExtractionResultSchema.parse(JSON.parse(rawJson));
     return {
       result: parsed,
-      model: GEMINI_VOICE_MODEL,
+      model,
       latencyMs: Date.now() - startMs,
     };
   }

@@ -4,6 +4,7 @@ import { applyD1Migrations, env, SELF, type D1Migration } from 'cloudflare:test'
 import {
   DPDP_NOTICE_VERSION,
   getCanonicalDpdpNoticeString,
+  type AiUsageSummaryDto,
   type GallaSummaryDto,
   type InventoryItemDto,
   type JobCardDto,
@@ -1183,5 +1184,65 @@ describe('Sonic Lumina Features & Enhancements', () => {
     expect(out.response.updatedInventoryItems?.[0]?.canonicalName).toBe('Surf Excel');
     expect(out.response.updatedInventoryItems?.[0]?.currentQtyMilli).toBe(30_000);
     expect(out.response.updatedInventoryItems?.[0]?.preferredSupplierName).toContain('Mahaveer Distributors');
+  });
+
+  it('exposes monthly quota, ttsCharsUsed, and voice_turns telemetry via GET /api/privacy/ai-usage', async () => {
+    const guestRes = await apiJson<{ sessionId: string }>('/api/auth/guest', {
+      method: 'POST',
+      body: {
+        deviceInstallId: `ai-usage-${generateUlid()}`,
+        preferredLocale: 'hi-IN',
+        turnstileToken: 'test-pass',
+      },
+    });
+    const cookie = extractSessionCookie(guestRes.res);
+    const consentHash = await sha256Hex(getCanonicalDpdpNoticeString('hi-IN'));
+    await apiJson('/api/onboarding/consent', {
+      method: 'POST',
+      cookie,
+      body: {
+        noticeVersion: DPDP_NOTICE_VERSION,
+        noticeLocale: 'hi-IN',
+        noticeTextSha256: consentHash,
+        micEphemeralConsented: true,
+        cameraOcrConsented: true,
+        dataRightsAcknowledged: true,
+      },
+    });
+    const bootRes = await apiJson<{ shop: { id: string } }>('/api/bootstrap', { cookie });
+    const shopId = bootRes.json.data.shop.id;
+    const nowMs = Date.now();
+
+    await typedEnv.DB.batch([
+      typedEnv.DB
+        .prepare(
+          `INSERT INTO voice_turns (
+            id, shop_id, idempotency_key, turn_modality, primary_model,
+            escalated_asr_provider, tts_provider_used, detected_locale,
+            transcript_redacted, detected_intent, overall_confidence, gate_outcome,
+            spoken_reply_text, latency_total_ms, latency_ai_ms, latency_tts_ms, created_at_ms
+          ) VALUES (?1, ?2, ?3, 'VOICE_ONLY', 'gemini-4-hydrogen', NULL, 'gcp-chirp3-hd', 'hi-IN',
+            'Aaj ka hisaab?', 'QUERY_STORE_ANALYTICS', 0.96, 'QUERY_ANSWERED',
+            'Aaj bikri ₹1,200', 420, 290, 90, ?4)`
+        )
+        .bind(generateUlid(nowMs), shopId, generateUlid(nowMs), nowMs),
+      typedEnv.DB
+        .prepare(
+          `INSERT OR REPLACE INTO usage_quotas (
+            shop_id, year_month, tier_code, voice_turns_used, voice_turns_limit,
+            snap_scans_used, snap_scans_limit, tts_chars_used, updated_at_ms
+          ) VALUES (?1, ?2, 'GUEST_TRIAL', 1, 100, 0, 25, 42, ?3)`
+        )
+        .bind(shopId, getCurrentIstDate().slice(0, 7), nowMs),
+    ]);
+
+    const usageRes = await apiJson<AiUsageSummaryDto>('/api/privacy/ai-usage', { cookie });
+    expect(usageRes.status).toBe(200);
+    expect(usageRes.json.data.quota.voiceTurnsUsed).toBe(1);
+    expect(usageRes.json.data.quota.ttsCharsUsed).toBe(42);
+    expect(usageRes.json.data.voiceTurnsTotal).toBe(1);
+    expect(usageRes.json.data.avgAiLatencyMs).toBe(290);
+    expect(usageRes.json.data.lastPrimaryModel).toBe('gemini-4-hydrogen');
+    expect(usageRes.json.data.lastTtsProvider).toBe('gcp-chirp3-hd');
   });
 });

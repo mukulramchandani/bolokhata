@@ -25,7 +25,7 @@ export async function getOrInitShopQuota(
   const nowMs = Date.now();
 
   const existing = await c.env.DB.prepare(
-    `SELECT year_month, tier_code, voice_turns_used, voice_turns_limit, snap_scans_used, snap_scans_limit
+    `SELECT year_month, tier_code, voice_turns_used, voice_turns_limit, snap_scans_used, snap_scans_limit, tts_chars_used
      FROM usage_quotas
      WHERE shop_id = ?1 AND year_month = ?2`
   )
@@ -37,6 +37,7 @@ export async function getOrInitShopQuota(
       voice_turns_limit: number;
       snap_scans_used: number;
       snap_scans_limit: number;
+      tts_chars_used: number;
     }>();
 
   if (existing) {
@@ -64,6 +65,7 @@ export async function getOrInitShopQuota(
         voiceTurnsLimit: effectiveVoiceLimit,
         snapScansUsed: existing.snap_scans_used,
         snapScansLimit: effectiveSnapLimit,
+        ttsCharsUsed: existing.tts_chars_used ?? 0,
       };
     }
     return {
@@ -73,6 +75,7 @@ export async function getOrInitShopQuota(
       voiceTurnsLimit: existing.voice_turns_limit,
       snapScansUsed: existing.snap_scans_used,
       snapScansLimit: existing.snap_scans_limit,
+      ttsCharsUsed: existing.tts_chars_used ?? 0,
     };
   }
 
@@ -91,6 +94,7 @@ export async function getOrInitShopQuota(
     voiceTurnsLimit: voiceLimit,
     snapScansUsed: 0,
     snapScansLimit: snapLimit,
+    ttsCharsUsed: 0,
   };
 }
 

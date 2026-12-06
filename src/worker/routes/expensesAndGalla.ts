@@ -174,6 +174,7 @@ gallaRoutes.get('/briefing', async (c) => {
   });
 
   const tts = new ResilientTtsChain({
+    gcpVertexServiceAccountJson: c.env.GCP_VERTEX_SERVICE_ACCOUNT_JSON,
     gcpSpeechServiceAccountJson: c.env.GCP_SPEECH_SERVICE_ACCOUNT_JSON,
     gcpTtsApiKey: c.env.GCP_TTS_API_KEY,
     sarvamApiKey: c.env.SARVAM_API_KEY,

@@ -2,7 +2,9 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { generateUlid } from '@shared/ulid';
+import type { AiUsageSummaryDto } from '@shared/contracts';
 import type { HonoAppEnv } from '../env';
+import { getOrInitShopQuota } from '../middleware/quotaGuard';
 import { sha256Hex } from '../middleware/requestContext';
 import { clearSessionCookie, sessionAuthMiddleware } from '../middleware/sessionAuth';
 
@@ -58,6 +60,58 @@ mediaRoutes.get('/*', async (c) => {
 
 export const privacyRoutes = new Hono<HonoAppEnv>();
 privacyRoutes.use('*', sessionAuthMiddleware);
+
+privacyRoutes.get('/ai-usage', async (c) => {
+  const auth = c.get('auth')!;
+  const [quota, stats, latest] = await Promise.all([
+    getOrInitShopQuota(c, auth.shop.id, auth.shop.isGuest),
+    c.env.DB.prepare(
+      `SELECT
+         COUNT(*) AS total_turns,
+         ROUND(AVG(latency_ai_ms)) AS avg_ai_ms,
+         SUM(CASE WHEN escalated_asr_provider IS NOT NULL THEN 1 ELSE 0 END) AS asr_count
+       FROM voice_turns
+       WHERE shop_id = ?1`
+    )
+      .bind(auth.shop.id)
+      .first<{
+        total_turns: number | null;
+        avg_ai_ms: number | null;
+        asr_count: number | null;
+      }>(),
+    c.env.DB.prepare(
+      `SELECT primary_model, tts_provider_used
+       FROM voice_turns
+       WHERE shop_id = ?1
+       ORDER BY created_at_ms DESC
+       LIMIT 1`
+    )
+      .bind(auth.shop.id)
+      .first<{
+        primary_model: string | null;
+        tts_provider_used: string | null;
+      }>(),
+  ]);
+
+  const data: AiUsageSummaryDto = {
+    quota,
+    voiceTurnsTotal: Number(stats?.total_turns ?? 0),
+    avgAiLatencyMs:
+      stats?.avg_ai_ms !== null && stats?.avg_ai_ms !== undefined
+        ? Number(stats.avg_ai_ms)
+        : null,
+    asrEscalationsCount: Number(stats?.asr_count ?? 0),
+    lastPrimaryModel: latest?.primary_model ?? null,
+    lastTtsProvider: latest?.tts_provider_used ?? null,
+  };
+
+  return c.json({
+    ok: true,
+    requestId: c.get('requestId'),
+    serverTimeMs: Date.now(),
+    data,
+  });
+});
 
 privacyRoutes.get('/export', async (c) => {
   const auth = c.get('auth')!;

@@ -30,6 +30,7 @@ function createOrchestrator(env: HonoAppEnv['Bindings']): VoiceTurnOrchestrator 
       region: env.GCP_REGION || 'asia-south1',
     }),
     tts: new ResilientTtsChain({
+      gcpVertexServiceAccountJson: env.GCP_VERTEX_SERVICE_ACCOUNT_JSON,
       gcpSpeechServiceAccountJson: env.GCP_SPEECH_SERVICE_ACCOUNT_JSON,
       gcpTtsApiKey: env.GCP_TTS_API_KEY,
       sarvamApiKey: env.SARVAM_API_KEY,
@@ -150,6 +151,7 @@ voiceRoutes.post('/turn', async (c) => {
 voiceRoutes.post('/tts', async (c) => {
   const body = SynthesizeTtsReqSchema.parse(await c.req.json());
   const tts = new ResilientTtsChain({
+    gcpVertexServiceAccountJson: c.env.GCP_VERTEX_SERVICE_ACCOUNT_JSON,
     gcpSpeechServiceAccountJson: c.env.GCP_SPEECH_SERVICE_ACCOUNT_JSON,
     gcpTtsApiKey: c.env.GCP_TTS_API_KEY,
     sarvamApiKey: c.env.SARVAM_API_KEY,

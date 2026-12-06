@@ -19,7 +19,12 @@ import {
   Wifi,
   X,
 } from 'lucide-react';
-import type { ShopProfileDto, SupportedLocale, TradeCategory } from '@shared/contracts';
+import type {
+  AiUsageSummaryDto,
+  ShopProfileDto,
+  SupportedLocale,
+  TradeCategory,
+} from '@shared/contracts';
 import { TRADE_VERTICAL_CONFIG } from '@shared/contracts';
 import { buildUpiUri } from '@shared/whatsappTemplates';
 import { usePlatform } from '../../adapters/PlatformProvider';
@@ -42,7 +47,7 @@ const LOCALE_OPTIONS: Array<{ id: SupportedLocale; label: string; native: string
 
 export const SettingsPrivacyScreen: React.FC = () => {
   const { localStore, printBridge, syncCoordinator } = usePlatform();
-  const { shop, outboundQueue, isOnline } = useAppState();
+  const { shop, quota, outboundQueue, isOnline } = useAppState();
 
   const [shopName, setShopName] = useState(shop?.shopName ?? '');
   const [ownerName, setOwnerName] = useState(shop?.ownerName ?? '');
@@ -69,6 +74,31 @@ export const SettingsPrivacyScreen: React.FC = () => {
   const [otpBusy, setOtpBusy] = useState(false);
   const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
   const [turnstileReset, setTurnstileReset] = useState(0);
+
+  // AI usage & quota telemetry
+  const [aiUsage, setAiUsage] = useState<AiUsageSummaryDto | null>(null);
+  const [loadingUsage, setLoadingUsage] = useState(false);
+
+  const loadAiUsage = useCallback(async () => {
+    setLoadingUsage(true);
+    try {
+      const res = await apiFetchJson<AiUsageSummaryDto>('/api/privacy/ai-usage', {
+        cache: 'no-store',
+      });
+      setAiUsage(res.data);
+      if (res.data.quota) {
+        appStore.setState({ quota: res.data.quota });
+      }
+    } catch {
+      // Fall back cleanly to cached bootstrap quota
+    } finally {
+      setLoadingUsage(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadAiUsage();
+  }, [loadAiUsage]);
 
   // DPDP erase confirmation modal
   const [showEraseModal, setShowEraseModal] = useState(false);
@@ -357,6 +387,114 @@ export const SettingsPrivacyScreen: React.FC = () => {
           </div>
         )}
       </div>
+
+      {/* Monthly Voice, Parchi OCR & Gemini AI Usage Meter */}
+      {(aiUsage?.quota ?? quota) && (() => {
+        const activeQuota = aiUsage?.quota ?? quota!;
+        const voicePct = Math.min(
+          100,
+          Math.round((activeQuota.voiceTurnsUsed / Math.max(1, activeQuota.voiceTurnsLimit)) * 100),
+        );
+        const snapPct = Math.min(
+          100,
+          Math.round((activeQuota.snapScansUsed / Math.max(1, activeQuota.snapScansLimit)) * 100),
+        );
+        const ttsChars = activeQuota.ttsCharsUsed ?? 0;
+
+        return (
+          <section
+            data-testid="settings-ai-usage-card"
+            className="frosted-alabaster rounded-3xl p-4 space-y-3 border border-[#DCE4F0]"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <Sparkles className="w-4 h-4 text-[#047857] shrink-0" />
+                <span className="text-xs font-bold uppercase tracking-wider text-[#5C6B80] truncate">
+                  AI Usage &amp; Monthly Quota
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <span className="px-2.5 py-0.5 rounded-full bg-[#080C14] text-[#00F5A0] font-mono text-[10px] font-bold">
+                  {activeQuota.tierCode === 'GUEST_TRIAL' ? 'Guest Trial' : 'Free Plan'} •{' '}
+                  {activeQuota.yearMonth}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void loadAiUsage()}
+                  disabled={loadingUsage}
+                  aria-label="Refresh AI usage"
+                  className="w-7 h-7 rounded-full bg-white border border-[#DCE4F0] flex items-center justify-center text-[#475569] cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${loadingUsage ? 'animate-spin' : ''}`} />
+                </button>
+              </div>
+            </div>
+
+            {/* Progress Bars */}
+            <div className="space-y-2.5">
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-xs font-bold text-[#0F172A] tabular-nums">
+                  <span>Voice Turns (Mic + Analyst)</span>
+                  <span>
+                    {activeQuota.voiceTurnsUsed} / {activeQuota.voiceTurnsLimit}
+                  </span>
+                </div>
+                <div className="h-2 rounded-full bg-[#E8EEF7] overflow-hidden">
+                  <div
+                    style={{ width: `${Math.max(activeQuota.voiceTurnsUsed > 0 ? 4 : 0, voicePct)}%` }}
+                    className={`h-full rounded-full transition-all ${
+                      voicePct >= 85
+                        ? 'bg-[#FF512F]'
+                        : 'bg-gradient-to-r from-[#059669] to-[#00F5A0]'
+                    }`}
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-xs font-bold text-[#0F172A] tabular-nums">
+                  <span>Parchi Scans (Vision OCR)</span>
+                  <span>
+                    {activeQuota.snapScansUsed} / {activeQuota.snapScansLimit}
+                  </span>
+                </div>
+                <div className="h-2 rounded-full bg-[#E8EEF7] overflow-hidden">
+                  <div
+                    style={{ width: `${Math.max(activeQuota.snapScansUsed > 0 ? 4 : 0, snapPct)}%` }}
+                    className={`h-full rounded-full transition-all ${
+                      snapPct >= 85
+                        ? 'bg-[#FF512F]'
+                        : 'bg-gradient-to-r from-[#3B82F6] to-[#00E5FF]'
+                    }`}
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Model & Telemetry Strip */}
+            <div className="grid grid-cols-3 gap-2 pt-2 border-t border-[#DCE4F0] text-center">
+              <div className="rounded-2xl bg-white/80 px-2 py-2 border border-[#DCE4F0]">
+                <div className="text-[9px] font-bold uppercase text-[#5C6B80]">AI Engine</div>
+                <div className="font-mono text-[10px] font-bold text-[#047857] truncate mt-0.5">
+                  {aiUsage?.lastPrimaryModel || 'gemini-4-hydrogen'}
+                </div>
+              </div>
+              <div className="rounded-2xl bg-white/80 px-2 py-2 border border-[#DCE4F0]">
+                <div className="text-[9px] font-bold uppercase text-[#5C6B80]">Avg Speed</div>
+                <div className="font-mono text-[11px] font-bold text-[#0F172A] tabular-nums mt-0.5">
+                  {aiUsage?.avgAiLatencyMs ? `${aiUsage.avgAiLatencyMs} ms` : '—'}
+                </div>
+              </div>
+              <div className="rounded-2xl bg-white/80 px-2 py-2 border border-[#DCE4F0]">
+                <div className="text-[9px] font-bold uppercase text-[#5C6B80]">TTS Chars</div>
+                <div className="font-mono text-[11px] font-bold text-[#0F172A] tabular-nums mt-0.5">
+                  {ttsChars.toLocaleString('en-IN')}
+                </div>
+              </div>
+            </div>
+          </section>
+        );
+      })()}
 
       {/* Live Obsidian-Amber Offline Queue Shield */}
       <div

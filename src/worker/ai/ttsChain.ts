@@ -67,6 +67,7 @@ function clampSpokenWords(text: string, maxWords: number = 15): string {
 export class ResilientTtsChain implements ITtsProvider {
   constructor(
     private readonly config: {
+      gcpVertexServiceAccountJson?: string;
       gcpSpeechServiceAccountJson?: string;
       gcpTtsApiKey?: string;
       sarvamApiKey?: string;
@@ -162,23 +163,43 @@ export class ResilientTtsChain implements ITtsProvider {
     }
   }
 
-  private async callGeminiTts(text: string, timeoutMs: number): Promise<string | null> {
-    if (!this.config.geminiApiKey) return null;
+  private async callGeminiTts(
+    text: string,
+    locale: SupportedLocale,
+    timeoutMs: number
+  ): Promise<string | null> {
+    const vertexSaJson =
+      this.config.gcpVertexServiceAccountJson || this.config.gcpSpeechServiceAccountJson;
+    if (!vertexSaJson && !this.config.geminiApiKey) return null;
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    let timer: ReturnType<typeof setTimeout> | null = null;
     try {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${encodeURIComponent(
-        this.config.geminiApiKey
-      )}`;
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      let url: string;
+
+      if (vertexSaJson) {
+        const { accessToken, projectId } = await getGcpAccessToken(vertexSaJson);
+        if (!projectId) return null;
+        url = `https://aiplatform.googleapis.com/v1/projects/${projectId}/locations/global/publishers/google/models/gemini-2.5-flash-tts:generateContent`;
+        headers['Authorization'] = `Bearer ${accessToken}`;
+      } else {
+        url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${encodeURIComponent(
+          this.config.geminiApiKey!
+        )}`;
+      }
+
+      const controller = new AbortController();
+      timer = setTimeout(() => controller.abort(), timeoutMs);
+
       const res = await fetch(url, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({
           contents: [{ role: 'user', parts: [{ text }] }],
           generationConfig: {
             responseModalities: ['AUDIO'],
             speechConfig: {
+              languageCode: locale,
               voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Kore' } },
             },
           },
@@ -282,7 +303,7 @@ export class ResilientTtsChain implements ITtsProvider {
       };
     }
 
-    const geminiWav = await this.callGeminiTts(spokenText, 800);
+    const geminiWav = await this.callGeminiTts(spokenText, params.locale, 1500);
     if (geminiWav) {
       return {
         payload: {
